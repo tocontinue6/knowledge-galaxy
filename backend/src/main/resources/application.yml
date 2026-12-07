@@ -5,6 +5,11 @@ server:
 spring:
   application:
     name: research-os
+  # 从仓库根的 .env.local 读取 DB/Redis/JWT 等本地配置：
+  # 便于在 IDEA 中直接运行 main，无需手动配置环境变量；文件不存在时忽略，
+  # 且操作系统环境变量优先级更高，生产仍以注入的环境变量为准。
+  config:
+    import: optional:file:./.env.local[.properties]
   profiles:
     active: ${APP_ENV:dev}
   datasource:

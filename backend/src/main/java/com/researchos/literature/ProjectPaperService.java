@@ -1,0 +1,209 @@
+package com.researchos.literature;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.researchos.common.exception.BusinessException;
+import com.researchos.common.result.PageResult;
+import com.researchos.common.result.ResultCode;
+import com.researchos.common.util.JsonUtils;
+import com.researchos.literature.dto.GlobalPaperItem;
+import com.researchos.literature.dto.LinkPaperRequest;
+import com.researchos.literature.dto.PaperListRow;
+import com.researchos.literature.dto.ProjectPaperItem;
+import com.researchos.literature.dto.ProjectPaperRow;
+import com.researchos.literature.dto.ProjectPaperUpdateRequest;
+import com.researchos.literature.mapper.PaperMapper;
+import com.researchos.literature.mapper.ProjectPaperMapper;
+import com.researchos.project.ProjectAccessGuard;
+import org.springframework.stereotype.Service;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 文献中心用例：项目文献列表、关联/解除关联、阅读属性、全局文献。
+ * 关联是软删除：解除一个项目的关联不影响其他项目，也不删除文献本体。
+ */
+@Service
+public class ProjectPaperService {
+
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final Set<String> READING_STATUS = Set.of("UNREAD", "READING", "READ");
+
+    private final ProjectPaperMapper projectPaperMapper;
+    private final PaperMapper paperMapper;
+    private final ProjectAccessGuard accessGuard;
+
+    public ProjectPaperService(ProjectPaperMapper projectPaperMapper, PaperMapper paperMapper,
+                               ProjectAccessGuard accessGuard) {
+        this.projectPaperMapper = projectPaperMapper;
+        this.paperMapper = paperMapper;
+        this.accessGuard = accessGuard;
+    }
+
+    public PageResult<ProjectPaperItem> listByProject(Long projectId, Long userId, String roleCode,
+                                                      String keyword, String readingStatus, Boolean favorite,
+                                                      int pageNum, int pageSize) {
+        accessGuard.require(projectId, userId, roleCode);
+        int safePageNum = Math.max(pageNum, 1);
+        int safePageSize = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
+        Integer favoriteValue = favorite == null ? null : (favorite ? 1 : 0);
+        String normalizedKeyword = (keyword == null || keyword.isBlank()) ? null : keyword.trim();
+        String normalizedStatus = (readingStatus == null || readingStatus.isBlank()) ? null : readingStatus;
+
+        IPage<ProjectPaperRow> page = projectPaperMapper.selectProjectPapers(
+                new Page<>(safePageNum, safePageSize), projectId,
+                normalizedKeyword, normalizedStatus, favoriteValue);
+        List<ProjectPaperItem> records = page.getRecords().stream().map(this::toItem).toList();
+        return new PageResult<>(records, page.getTotal(), safePageNum, safePageSize);
+    }
+
+    public ProjectPaperItem link(Long projectId, Long userId, String roleCode, LinkPaperRequest request) {
+        accessGuard.require(projectId, userId, roleCode);
+        Paper paper = paperMapper.selectById(request.paperId());
+        if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "文献不存在或已删除");
+        }
+        assertPaperAccessible(paper, userId, roleCode);
+
+        Long exists = projectPaperMapper.selectCount(new LambdaQueryWrapper<ProjectPaper>()
+                .eq(ProjectPaper::getProjectId, projectId)
+                .eq(ProjectPaper::getPaperId, paper.getId())
+                .eq(ProjectPaper::getDeleted, 0L));
+        if (exists != null && exists > 0) {
+            throw new BusinessException(ResultCode.STATE_CONFLICT, "该文献已在当前项目中");
+        }
+
+        ProjectPaper link = new ProjectPaper();
+        link.setProjectId(projectId);
+        link.setPaperId(paper.getId());
+        link.setAddedBy(userId);
+        link.setReadingStatus("UNREAD");
+        link.setIsFavorite(0);
+        link.setCreatedBy(userId);
+        link.setUpdatedBy(userId);
+        projectPaperMapper.insert(link);
+
+        ProjectPaperRow row = toRow(link, paper);
+        return toItem(row);
+    }
+
+    public ProjectPaperItem updateLink(Long projectId, Long paperId, Long userId, String roleCode,
+                                       ProjectPaperUpdateRequest request) {
+        accessGuard.require(projectId, userId, roleCode);
+        ProjectPaper link = requireLink(projectId, paperId);
+        String status = request.readingStatus();
+        if (status != null && !READING_STATUS.contains(status)) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "不支持的阅读状态：" + status);
+        }
+
+        ProjectPaper patch = new ProjectPaper();
+        patch.setId(link.getId());
+        patch.setReadingStatus(status);
+        patch.setTags(request.tags() == null ? null : JsonUtils.toJson(request.tags()));
+        patch.setIsFavorite(request.isFavorite() == null ? null : (request.isFavorite() ? 1 : 0));
+        patch.setLastReadPage(request.lastReadPage());
+        patch.setUpdatedBy(userId);
+        projectPaperMapper.updateById(patch);
+
+        Paper paper = paperMapper.selectById(paperId);
+        return toItem(toRow(requireLink(projectId, paperId), paper));
+    }
+
+    public void unlink(Long projectId, Long paperId, Long userId, String roleCode) {
+        accessGuard.require(projectId, userId, roleCode);
+        ProjectPaper link = requireLink(projectId, paperId);
+        ProjectPaper patch = new ProjectPaper();
+        patch.setId(link.getId());
+        patch.setDeleted(link.getId());
+        patch.setUpdatedBy(userId);
+        projectPaperMapper.updateById(patch);
+    }
+
+    public PageResult<GlobalPaperItem> listGlobal(Long userId, String roleCode, String keyword,
+                                                  int pageNum, int pageSize) {
+        int safePageNum = Math.max(pageNum, 1);
+        int safePageSize = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
+        String normalizedKeyword = (keyword == null || keyword.isBlank()) ? null : keyword.trim();
+        Long scopeUserId = "ADMIN".equals(roleCode) ? null : userId;
+
+        IPage<PaperListRow> page = projectPaperMapper.selectAccessiblePapers(
+                new Page<>(safePageNum, safePageSize), scopeUserId, normalizedKeyword);
+        List<GlobalPaperItem> records = page.getRecords().stream()
+                .map(row -> new GlobalPaperItem(row.getId(), row.getTitle(), toList(row.getAuthors()),
+                        row.getPublicationYear(), row.getJournal(), row.getParseStatus(), row.getPageCount(),
+                        row.getProjectCount(), row.getCreatedAt()))
+                .toList();
+        return new PageResult<>(records, page.getTotal(), safePageNum, safePageSize);
+    }
+
+    /**
+     * 文献可访问性：创建者本人始终可访问；否则需有任一项目关联对当前用户可见。
+     * 这条兜底保证「解除全部关联」后文献不会变成无法再关联的孤儿。
+     */
+    private void assertPaperAccessible(Paper paper, Long userId, String roleCode) {
+        if (paper.getCreatedBy() != null && paper.getCreatedBy().equals(userId)) {
+            return;
+        }
+        List<ProjectPaper> links = projectPaperMapper.selectList(new LambdaQueryWrapper<ProjectPaper>()
+                .eq(ProjectPaper::getPaperId, paper.getId())
+                .eq(ProjectPaper::getDeleted, 0L));
+        for (ProjectPaper link : links) {
+            try {
+                accessGuard.require(link.getProjectId(), userId, roleCode);
+                return;
+            } catch (BusinessException ignored) {
+                // 尝试下一个可见项目
+            }
+        }
+        throw new BusinessException(ResultCode.FORBIDDEN, "无权访问该文献");
+    }
+
+    private ProjectPaper requireLink(Long projectId, Long paperId) {
+        List<ProjectPaper> links = projectPaperMapper.selectList(new LambdaQueryWrapper<ProjectPaper>()
+                .eq(ProjectPaper::getProjectId, projectId)
+                .eq(ProjectPaper::getPaperId, paperId)
+                .eq(ProjectPaper::getDeleted, 0L)
+                .last("LIMIT 1"));
+        if (links.isEmpty()) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "该文献未关联到当前项目");
+        }
+        return links.get(0);
+    }
+
+    private ProjectPaperRow toRow(ProjectPaper link, Paper paper) {
+        ProjectPaperRow row = new ProjectPaperRow();
+        row.setLinkId(link.getId());
+        row.setPaperId(paper.getId());
+        row.setTitle(paper.getTitle());
+        row.setAuthors(paper.getAuthors());
+        row.setPublicationYear(paper.getPublicationYear());
+        row.setJournal(paper.getJournal());
+        row.setDoi(paper.getDoi());
+        row.setParseStatus(paper.getParseStatus());
+        row.setPageCount(paper.getPageCount());
+        row.setReadingStatus(link.getReadingStatus());
+        row.setTags(link.getTags());
+        row.setIsFavorite(link.getIsFavorite());
+        row.setLastReadPage(link.getLastReadPage());
+        row.setAddedAt(link.getCreatedAt());
+        return row;
+    }
+
+    private ProjectPaperItem toItem(ProjectPaperRow row) {
+        return new ProjectPaperItem(row.getLinkId(), row.getPaperId(), row.getTitle(),
+                toList(row.getAuthors()), row.getPublicationYear(), row.getJournal(), row.getDoi(),
+                row.getParseStatus(), row.getPageCount(), row.getReadingStatus(), toList(row.getTags()),
+                row.getIsFavorite() != null && row.getIsFavorite() == 1, row.getLastReadPage(), row.getAddedAt());
+    }
+
+    private List<String> toList(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        String[] values = JsonUtils.fromJson(json, String[].class);
+        return values == null ? List.of() : Arrays.asList(values);
+    }
+}

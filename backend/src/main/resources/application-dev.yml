@@ -1,0 +1,23 @@
+# 开发环境：打印 SQL、开放健康详情、加载演示数据
+spring:
+  flyway:
+    locations: classpath:db/migration
+
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+logging:
+  level:
+    com.researchos: DEBUG
+    org.springframework.jdbc.core: DEBUG
+
+management:
+  endpoint:
+    health:
+      show-details: always
+
+app:
+  mail:
+    # 开发环境无真实 SMTP，验证码随响应回传便于自测；test/prod 默认关闭
+    debug-code: ${MAIL_DEBUG_CODE:true}

@@ -1,0 +1,161 @@
+package com.researchos.literature;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.researchos.common.exception.BusinessException;
+import com.researchos.common.result.ResultCode;
+import com.researchos.common.util.JsonUtils;
+import com.researchos.literature.dto.OutlineItem;
+import com.researchos.literature.dto.PaperPageResponse;
+import com.researchos.literature.dto.PaperResponse;
+import com.researchos.literature.dto.PaperUpdateRequest;
+import com.researchos.literature.mapper.PaperChunkMapper;
+import com.researchos.literature.mapper.PaperMapper;
+import com.researchos.literature.mapper.PaperPageMapper;
+import com.researchos.literature.mapper.ProjectPaperMapper;
+import com.researchos.project.ProjectAccessGuard;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 文献读取用例。访问控制必须经 biz_project_paper 关联到项目，
+ * 因为 paper 本身不带 project_id。
+ */
+@Service
+public class PaperService {
+
+    private final PaperMapper paperMapper;
+    private final PaperPageMapper paperPageMapper;
+    private final PaperChunkMapper paperChunkMapper;
+    private final ProjectPaperMapper projectPaperMapper;
+    private final ProjectAccessGuard accessGuard;
+
+    public PaperService(PaperMapper paperMapper, PaperPageMapper paperPageMapper,
+                        PaperChunkMapper paperChunkMapper, ProjectPaperMapper projectPaperMapper,
+                        ProjectAccessGuard accessGuard) {
+        this.paperMapper = paperMapper;
+        this.paperPageMapper = paperPageMapper;
+        this.paperChunkMapper = paperChunkMapper;
+        this.projectPaperMapper = projectPaperMapper;
+        this.accessGuard = accessGuard;
+    }
+
+    public PaperResponse get(Long paperId, Long userId, String roleCode) {
+        Paper paper = requireAccessible(paperId, userId, roleCode);
+        return toResponse(paper);
+    }
+
+    public PaperPageResponse page(Long paperId, int pageNumber, Long userId, String roleCode) {
+        Paper paper = requireAccessible(paperId, userId, roleCode);
+        if (pageNumber < 1 || (paper.getPageCount() != null && pageNumber > paper.getPageCount())) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "页码超出范围");
+        }
+        List<PaperPage> pages = paperPageMapper.selectList(new LambdaQueryWrapper<PaperPage>()
+                .eq(PaperPage::getPaperId, paperId)
+                .eq(PaperPage::getPageNumber, pageNumber)
+                .eq(PaperPage::getDeleted, 0L)
+                .last("LIMIT 1"));
+        if (pages.isEmpty()) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "该页文本不存在");
+        }
+        PaperPage page = pages.get(0);
+        return new PaperPageResponse(page.getPageNumber(), page.getPageText(), page.getCharCount());
+    }
+
+    /**
+     * 阅读器目录：按分块顺序聚合章节标题，取每个章节首次出现的页码。
+     */
+    public List<OutlineItem> outline(Long paperId, Long userId, String roleCode) {
+        requireAccessible(paperId, userId, roleCode);
+        List<PaperChunk> chunks = paperChunkMapper.selectList(new LambdaQueryWrapper<PaperChunk>()
+                .eq(PaperChunk::getPaperId, paperId)
+                .eq(PaperChunk::getDeleted, 0L)
+                .orderByAsc(PaperChunk::getChunkIndex));
+        Map<String, Integer> firstPage = new LinkedHashMap<>();
+        for (PaperChunk chunk : chunks) {
+            String title = chunk.getSectionTitle();
+            if (title != null && !title.isBlank()) {
+                firstPage.putIfAbsent(title, chunk.getPageNumber());
+            }
+        }
+        List<OutlineItem> items = new ArrayList<>();
+        firstPage.forEach((title, page) -> items.add(new OutlineItem(title, page)));
+        return items;
+    }
+
+    public PaperResponse findByFile(Long fileId, Long userId, String roleCode) {
+        List<Paper> papers = paperMapper.selectList(new LambdaQueryWrapper<Paper>()
+                .eq(Paper::getFileId, fileId)
+                .eq(Paper::getDeleted, 0L)
+                .last("LIMIT 1"));
+        if (papers.isEmpty()) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "该文件尚未解析为文献");
+        }
+        return toResponse(requireAccessible(papers.get(0).getId(), userId, roleCode));
+    }
+
+    /**
+     * 人工修正元数据。文献是跨项目共享实体，修改对所有关联项目生效。
+     */
+    public PaperResponse updateMetadata(Long paperId, Long userId, String roleCode, PaperUpdateRequest request) {
+        requireAccessible(paperId, userId, roleCode);
+        Paper patch = new Paper();
+        patch.setId(paperId);
+        patch.setTitle(request.title().trim());
+        patch.setAuthors(request.authors() == null ? null : JsonUtils.toJson(request.authors()));
+        patch.setKeywords(request.keywords() == null ? null : JsonUtils.toJson(request.keywords()));
+        patch.setPublicationYear(request.publicationYear());
+        patch.setJournal(request.journal());
+        patch.setDoi(request.doi());
+        patch.setAbstractText(request.abstractText());
+        patch.setMetadataSource("MANUAL");
+        paperMapper.updateById(patch);
+        return toResponse(paperMapper.selectById(paperId));
+    }
+
+    public Paper requireAccessible(Long paperId, Long userId, String roleCode) {
+        Paper paper = paperMapper.selectById(paperId);
+        if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "文献不存在或已删除");
+        }
+        // 创建者始终可访问：解除全部项目关联后文献仍可读、可重新关联
+        if (paper.getCreatedBy() != null && paper.getCreatedBy().equals(userId)) {
+            return paper;
+        }
+        List<ProjectPaper> links = projectPaperMapper.selectList(new LambdaQueryWrapper<ProjectPaper>()
+                .eq(ProjectPaper::getPaperId, paperId)
+                .eq(ProjectPaper::getDeleted, 0L));
+        if (links.isEmpty()) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "文献未关联任何项目");
+        }
+        for (ProjectPaper link : links) {
+            try {
+                accessGuard.require(link.getProjectId(), userId, roleCode);
+                return paper;
+            } catch (BusinessException ignored) {
+                // 继续尝试用户可见的其他项目
+            }
+        }
+        throw new BusinessException(ResultCode.FORBIDDEN, "无权访问该文献");
+    }
+
+    private PaperResponse toResponse(Paper paper) {
+        return new PaperResponse(paper.getId(), paper.getFileId(), paper.getTitle(),
+                toList(paper.getAuthors()), paper.getAbstractText(), toList(paper.getKeywords()),
+                paper.getPublicationYear(), paper.getJournal(), paper.getDoi(), paper.getLanguage(),
+                paper.getParseStatus(), paper.getPageCount(), paper.getChunkCount(),
+                paper.getMetadataSource(), paper.getCreatedAt());
+    }
+
+    private List<String> toList(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        String[] values = JsonUtils.fromJson(json, String[].class);
+        return values == null ? List.of() : Arrays.asList(values);
+    }
+}

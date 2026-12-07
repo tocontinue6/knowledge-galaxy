@@ -1,0 +1,282 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { fetchProjects, removeProject, updateProject } from '@/api/project'
+import { isApiError, ResultCode } from '@/request/error'
+import { usePagination } from '@/composables/usePagination'
+import type { Project, ProjectStatus } from '@/types/project'
+import { formatDateTime } from '@/utils/format'
+import StateWrapper from '@/components/common/StateWrapper.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import ErrorState from '@/components/common/ErrorState.vue'
+import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
+import ProjectStatusTag from '@/components/project/ProjectStatusTag.vue'
+import ProjectFormDialog from './components/ProjectFormDialog.vue'
+
+const router = useRouter()
+
+const records = ref<Project[]>([])
+const loading = ref(true)
+const errorMessage = ref('')
+const keyword = ref('')
+const statusFilter = ref<ProjectStatus | ''>('')
+const dialogVisible = ref(false)
+const editingProject = ref<Project | null>(null)
+
+const { pageNum, pageSize, total, applyPage } = usePagination()
+
+const isEmpty = computed(() => !loading.value && !errorMessage.value && records.value.length === 0)
+
+/** 统一错误文案：优先展示后端 message */
+function resolveErrorMessage(error: unknown, fallback: string): string {
+  return isApiError(error) && error.message ? error.message : fallback
+}
+
+async function loadProjects(): Promise<void> {
+  loading.value = true
+  errorMessage.value = ''
+  try {
+    const result = await fetchProjects({
+      status: statusFilter.value,
+      keyword: keyword.value,
+      pageNum: pageNum.value,
+      pageSize: pageSize.value,
+    })
+    records.value = result.records
+    applyPage(result)
+  } catch (error) {
+    records.value = []
+    errorMessage.value = resolveErrorMessage(error, '项目列表加载失败，请稍后重试')
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 关键字防抖 300ms，避免每次输入都请求 */
+let keywordTimer = 0
+watch(keyword, () => {
+  window.clearTimeout(keywordTimer)
+  keywordTimer = window.setTimeout(() => {
+    pageNum.value = 1
+    void loadProjects()
+  }, 300)
+})
+
+watch(statusFilter, () => {
+  pageNum.value = 1
+  void loadProjects()
+})
+
+onMounted(loadProjects)
+onBeforeUnmount(() => window.clearTimeout(keywordTimer))
+
+function handlePageChange(value: number): void {
+  // 切换每页条数时组件会同时触发 current-change，页码一致则跳过避免重复请求
+  if (value === pageNum.value) {
+    return
+  }
+  pageNum.value = value
+  void loadProjects()
+}
+
+function handleSizeChange(value: number): void {
+  pageSize.value = value
+  pageNum.value = 1
+  void loadProjects()
+}
+
+function openCreate(): void {
+  editingProject.value = null
+  dialogVisible.value = true
+}
+
+function openEdit(project: Project): void {
+  editingProject.value = project
+  dialogVisible.value = true
+}
+
+function openOverview(project: Project): void {
+  void router.push(`/projects/${project.id}/overview`)
+}
+
+/** 版本冲突：提示数据已过期并重载列表，避免用旧数据覆盖 */
+function handleConflict(): void {
+  ElMessage.warning('数据已被修改，请刷新后重试')
+  void loadProjects()
+}
+
+/** 保存、归档、删除的失败统一处理 */
+function handleMutationError(error: unknown, fallback: string): void {
+  if (isApiError(error) && error.code === ResultCode.VERSION_CONFLICT) {
+    handleConflict()
+    return
+  }
+  ElMessage.error(resolveErrorMessage(error, fallback))
+}
+
+async function handleArchive(project: Project): Promise<void> {
+  try {
+    await updateProject(project.id, {
+      name: project.name,
+      description: project.description,
+      researchField: project.researchField,
+      status: 'ARCHIVED',
+      startDate: project.startDate,
+      endDate: project.endDate,
+      version: project.version,
+    })
+    ElMessage.success('项目已归档')
+    await loadProjects()
+  } catch (error) {
+    handleMutationError(error, '归档失败，请稍后重试')
+  }
+}
+
+async function handleDelete(project: Project): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `删除后「${project.name}」将同时隐藏项目下的文件与知识，且无法在列表中恢复显示。确认删除吗？`,
+      '删除项目',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await removeProject(project.id)
+    ElMessage.success('项目已删除')
+    // 删除当前页最后一条时回退一页，避免停留在空页
+    if (records.value.length === 1 && pageNum.value > 1) {
+      pageNum.value -= 1
+    }
+    await loadProjects()
+  } catch (error) {
+    handleMutationError(error, '删除失败，请稍后重试')
+  }
+}
+</script>
+
+<template>
+  <section class="project-list">
+    <header class="page-header">
+      <div>
+        <h2 class="page-title">我的项目</h2>
+        <p class="page-desc">项目是资料、文献与知识的唯一容器，数据仅项目内可见。</p>
+      </div>
+      <el-button type="primary" @click="openCreate">新建项目</el-button>
+    </header>
+
+    <el-card shadow="never" class="list-card">
+      <div class="toolbar">
+        <el-input v-model="keyword" class="toolbar-search" placeholder="搜索项目名称或研究领域" clearable />
+        <el-select v-model="statusFilter" class="toolbar-status" placeholder="全部状态" clearable>
+          <el-option label="进行中" value="ACTIVE" />
+          <el-option label="已归档" value="ARCHIVED" />
+        </el-select>
+      </div>
+
+      <StateWrapper :loading="loading" :error="errorMessage" :empty="isEmpty" @retry="loadProjects">
+        <template #loading>
+          <LoadingSkeleton :rows="6" />
+        </template>
+        <template #error>
+          <ErrorState :message="errorMessage" @retry="loadProjects" />
+        </template>
+        <template #empty>
+          <EmptyState title="暂无项目" description="点击右上角「新建项目」开始你的研究" />
+        </template>
+        <el-table :data="records" stripe>
+          <el-table-column prop="name" label="项目名称" min-width="200" show-overflow-tooltip />
+          <el-table-column label="研究领域" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.researchField || '未填写' }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <ProjectStatusTag :status="row.status" />
+            </template>
+          </el-table-column>
+          <el-table-column label="更新时间" width="170">
+            <template #default="{ row }">{{ formatDateTime(row.updatedAt) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="240" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openOverview(row)">进入</el-button>
+              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+              <el-button v-if="row.status === 'ACTIVE'" link type="warning" @click="handleArchive(row)">
+                归档
+              </el-button>
+              <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </StateWrapper>
+
+      <div v-if="total > 0" class="pager">
+        <el-pagination
+          :current-page="pageNum"
+          :page-size="pageSize"
+          :total="total"
+          :page-sizes="[10, 20, 50]"
+          layout="total, sizes, prev, pager, next"
+          background
+          @current-change="handlePageChange"
+          @size-change="handleSizeChange"
+        />
+      </div>
+    </el-card>
+
+    <ProjectFormDialog
+      v-model:visible="dialogVisible"
+      :project="editingProject"
+      @saved="loadProjects"
+      @conflict="handleConflict"
+    />
+  </section>
+</template>
+
+<style scoped>
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+
+.page-title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--font-size-xl);
+  color: var(--color-text-primary);
+}
+
+.page-desc {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-tertiary);
+}
+
+.list-card {
+  border-radius: var(--radius-lg);
+}
+
+.toolbar {
+  display: flex;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.toolbar-search {
+  width: 280px;
+}
+
+.toolbar-status {
+  width: 160px;
+}
+
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-4);
+}
+</style>

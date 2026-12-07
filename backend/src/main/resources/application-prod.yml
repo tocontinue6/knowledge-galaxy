@@ -1,0 +1,15 @@
+# 生产环境：关闭文档与 SQL 日志，仅执行迁移脚本，不加载演示数据
+spring:
+  flyway:
+    locations: classpath:db/migration
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+logging:
+  level:
+    root: INFO
+    com.researchos: INFO

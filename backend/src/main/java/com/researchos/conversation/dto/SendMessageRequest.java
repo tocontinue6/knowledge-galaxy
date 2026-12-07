@@ -1,0 +1,11 @@
+package com.researchos.conversation.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+/**
+ * 发送消息。只收用户输入，项目归属由会话决定，避免跨项目注入。
+ */
+public record SendMessageRequest(@NotBlank(message = "消息内容不能为空")
+                                 @Size(max = 4000, message = "消息内容不能超过 4000 字") String content) {
+}

@@ -1,0 +1,289 @@
+package com.researchos.task;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.researchos.common.exception.BusinessException;
+import com.researchos.common.result.PageResult;
+import com.researchos.common.result.ResultCode;
+import com.researchos.task.dto.TaskResponse;
+import com.researchos.task.mapper.TaskMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 任务用例。biz_task 是唯一事实源，Worker 通过数据库轮询领取任务，
+ * 领取时用「条件更新 + 状态判断」保证同一任务不会被重复执行。
+ */
+@Service
+public class TaskService {
+
+    private static final Logger log = LoggerFactory.getLogger(TaskService.class);
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final Set<String> ACTIVE_STATUS = Set.of("PENDING", "RUNNING");
+
+    private final TaskMapper taskMapper;
+
+    public TaskService(TaskMapper taskMapper) {
+        this.taskMapper = taskMapper;
+    }
+
+    /**
+     * 解析任务。去重依据是「同类型 + 同业务对象 + 进行中状态」，
+     * 不写 dedup_key：该列有唯一索引，写常量会导致同一对象第二次入队冲突。
+     */
+    public TaskRecord createParseTask(Long projectId, Long userId, Long fileId) {
+        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "PARSE")
+                .eq(TaskRecord::getBusinessId, fileId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS)
+                .last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setTaskType("PARSE");
+        task.setBusinessId(fileId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(3);
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("解析任务已创建 taskId={} fileId={}", task.getId(), fileId);
+        return task;
+    }
+
+    /**
+     * 文献摘要任务。同一文献存在进行中的摘要任务时直接复用。
+     */
+    public TaskRecord createSummaryTask(Long userId, Long paperId) {
+        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "SUMMARY")
+                .eq(TaskRecord::getBusinessId, paperId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS)
+                .last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setTaskType("SUMMARY");
+        task.setBusinessId(paperId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(2);
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("摘要任务已创建 taskId={} paperId={}", task.getId(), paperId);
+        return task;
+    }
+
+    /**
+     * @param force 兼容旧调用，当前不再区分：去重统一按「类型 + 业务对象 + 进行中」判断
+     */
+    public TaskRecord createParseTask(Long projectId, Long userId, Long fileId, boolean force) {
+        return createParseTask(projectId, userId, fileId);
+    }
+
+    /**
+     * 知识抽取任务。同一文献存在进行中的抽取任务时直接复用。
+     */
+    public TaskRecord createKnowledgeTask(Long projectId, Long userId, Long paperId) {
+        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "KNOWLEDGE")
+                .eq(TaskRecord::getBusinessId, paperId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS)
+                .last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setTaskType("KNOWLEDGE");
+        task.setBusinessId(paperId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(2);
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("知识抽取任务已创建 taskId={} paperId={}", task.getId(), paperId);
+        return task;
+    }
+
+    /**
+     * 向量生成任务。paperId 为空表示重建整个项目；同一对象存在进行中任务时复用。
+     */
+    public TaskRecord createEmbeddingTask(Long userId, Long projectId, Long paperId) {
+        long businessId = paperId == null ? 0L : paperId;
+        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "EMBEDDING")
+                .eq(TaskRecord::getBusinessId, businessId)
+                .eq(TaskRecord::getProjectId, projectId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS)
+                .last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setTaskType("EMBEDDING");
+        task.setBusinessId(businessId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(2);
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("向量任务已创建 taskId={} projectId={} paperId={}", task.getId(), projectId, businessId);
+        return task;
+    }
+
+    public PageResult<TaskResponse> list(Long userId, String status, int pageNum, int pageSize) {        int safePageNum = Math.max(pageNum, 1);
+        int safePageSize = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
+        Page<TaskRecord> page = taskMapper.selectPage(new Page<>(safePageNum, safePageSize),
+                new LambdaQueryWrapper<TaskRecord>()
+                        .eq(TaskRecord::getUserId, userId)
+                        .eq(TaskRecord::getDeleted, 0L)
+                        .eq(status != null && !status.isBlank(), TaskRecord::getStatus, status)
+                        .orderByDesc(TaskRecord::getId));
+        List<TaskResponse> records = page.getRecords().stream().map(this::toResponse).toList();
+        return new PageResult<>(records, page.getTotal(), safePageNum, safePageSize);
+    }
+
+    public TaskResponse get(Long taskId, Long userId) {
+        return toResponse(requireOwned(taskId, userId));
+    }
+
+    public TaskResponse retry(Long taskId, Long userId) {
+        TaskRecord task = requireOwned(taskId, userId);
+        if (!"FAILED".equals(task.getStatus())) {
+            throw new BusinessException(ResultCode.STATE_CONFLICT, "只有失败的任务可以重试");
+        }
+        int retryCount = task.getRetryCount() == null ? 0 : task.getRetryCount();
+        int maxRetry = task.getMaxRetry() == null ? 0 : task.getMaxRetry();
+        if (retryCount >= maxRetry) {
+            throw new BusinessException(ResultCode.STATE_CONFLICT, "重试次数已达上限");
+        }
+        taskMapper.update(null, new LambdaUpdateWrapper<TaskRecord>()
+                .eq(TaskRecord::getId, taskId)
+                .set(TaskRecord::getStatus, "PENDING")
+                .set(TaskRecord::getRetryCount, retryCount + 1)
+                .set(TaskRecord::getProgress, 0)
+                .set(TaskRecord::getErrorMessage, null)
+                .set(TaskRecord::getStartedAt, null)
+                .set(TaskRecord::getFinishedAt, null)
+                .set(TaskRecord::getUpdatedBy, userId));
+        return toResponse(taskMapper.selectById(taskId));
+    }
+
+    public TaskResponse cancel(Long taskId, Long userId) {
+        TaskRecord task = requireOwned(taskId, userId);
+        if (!ACTIVE_STATUS.contains(task.getStatus())) {
+            throw new BusinessException(ResultCode.STATE_CONFLICT, "当前状态不允许取消");
+        }
+        taskMapper.update(null, new LambdaUpdateWrapper<TaskRecord>()
+                .eq(TaskRecord::getId, taskId)
+                .set(TaskRecord::getStatus, "CANCELLED")
+                .set(TaskRecord::getFinishedAt, LocalDateTime.now())
+                .set(TaskRecord::getUpdatedBy, userId));
+        return toResponse(taskMapper.selectById(taskId));
+    }
+
+    public TaskResponse toResponse(TaskRecord task) {
+        return new TaskResponse(task.getId(), task.getProjectId(), task.getTaskType(), task.getBusinessId(),
+                task.getStatus(), task.getProgress(), task.getRetryCount(), task.getMaxRetry(),
+                task.getErrorMessage(), task.getStartedAt(), task.getFinishedAt(), task.getCreatedAt());
+    }
+
+    public TaskRecord requireOwned(Long taskId, Long userId) {
+        TaskRecord task = taskMapper.selectById(taskId);
+        if (task == null || (task.getDeleted() != null && task.getDeleted() != 0L)) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "任务不存在");
+        }
+        if (!task.getUserId().equals(userId)) {
+            throw new BusinessException(ResultCode.FORBIDDEN, "无权访问该任务");
+        }
+        return task;
+    }
+
+    public TaskRecord findLatestParseTask(Long fileId) {
+        List<TaskRecord> tasks = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getBusinessId, fileId)
+                .eq(TaskRecord::getTaskType, "PARSE")
+                .eq(TaskRecord::getDeleted, 0L)
+                .orderByDesc(TaskRecord::getId)
+                .last("LIMIT 1"));
+        return tasks.isEmpty() ? null : tasks.get(0);
+    }
+
+    // ---- Worker 使用的方法 ----
+
+    public TaskRecord claimNext() {
+        List<TaskRecord> pending = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getStatus, "PENDING")
+                .eq(TaskRecord::getDeleted, 0L)
+                .orderByAsc(TaskRecord::getId)
+                .last("LIMIT 1"));
+        if (pending.isEmpty()) {
+            return null;
+        }
+        TaskRecord candidate = pending.get(0);
+        int affected = taskMapper.update(null, new LambdaUpdateWrapper<TaskRecord>()
+                .eq(TaskRecord::getId, candidate.getId())
+                .eq(TaskRecord::getStatus, "PENDING")
+                .set(TaskRecord::getStatus, "RUNNING")
+                .set(TaskRecord::getProgress, 10)
+                .set(TaskRecord::getStartedAt, LocalDateTime.now()));
+        return affected == 1 ? taskMapper.selectById(candidate.getId()) : null;
+    }
+
+    public void markCompleted(Long taskId, int progress) {
+        taskMapper.update(null, new LambdaUpdateWrapper<TaskRecord>()
+                .eq(TaskRecord::getId, taskId)
+                .set(TaskRecord::getStatus, "COMPLETED")
+                .set(TaskRecord::getProgress, progress)
+                .set(TaskRecord::getFinishedAt, LocalDateTime.now()));
+    }
+
+    public void markFailed(Long taskId, String message) {
+        taskMapper.update(null, new LambdaUpdateWrapper<TaskRecord>()
+                .eq(TaskRecord::getId, taskId)
+                .set(TaskRecord::getStatus, "FAILED")
+                .set(TaskRecord::getErrorMessage, truncate(message))
+                .set(TaskRecord::getFinishedAt, LocalDateTime.now()));
+    }
+
+    public void updateProgress(Long taskId, int progress) {
+        taskMapper.update(null, new LambdaUpdateWrapper<TaskRecord>()
+                .eq(TaskRecord::getId, taskId)
+                .set(TaskRecord::getProgress, progress));
+    }
+
+    private String truncate(String message) {
+        if (message == null) {
+            return null;
+        }
+        return message.length() > 480 ? message.substring(0, 480) : message;
+    }
+}

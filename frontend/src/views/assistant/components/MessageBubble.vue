@@ -1,0 +1,191 @@
+<script setup lang="ts">
+import { ElMessage } from 'element-plus'
+import type { ChatMessage, CitationItem } from '@/types/assistant'
+
+interface Props {
+  message: ChatMessage
+  content: string
+  citations: CitationItem[]
+  isLastAssistant: boolean
+  streaming: boolean
+  stageLabel: string
+}
+
+const props = defineProps<Props>()
+
+const emit = defineEmits<{
+  regenerate: [message: ChatMessage]
+  save: [message: ChatMessage]
+  jump: [citation: CitationItem]
+}>()
+
+const STATUS_TEXT: Record<string, string> = {
+  STREAMING: '生成中',
+  WAITING_CONFIRMATION: '等待确认',
+  CANCELLED: '已停止',
+  FAILED: '生成失败',
+  SUPERSEDED: '已被新回答替代',
+}
+
+function statusText(): string {
+  return STATUS_TEXT[props.message.status] ?? ''
+}
+
+function isAssistant(): boolean {
+  return props.message.role === 'ASSISTANT'
+}
+
+function canAct(): boolean {
+  return isAssistant() && !props.streaming && props.content.trim().length > 0
+    && props.message.status !== 'FAILED'
+}
+
+function formatTime(value: string): string {
+  return value ? value.replace('T', ' ').slice(0, 16) : ''
+}
+
+async function copyAnswer(): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(props.content)
+    ElMessage.success('已复制回答')
+  } catch {
+    ElMessage.error('复制失败，请手动选择文本')
+  }
+}
+</script>
+
+<template>
+  <article class="message" :class="isAssistant() ? 'message--assistant' : 'message--user'">
+    <header class="message-header">
+      <span class="message-role">{{ isAssistant() ? 'AI 助手' : '我' }}</span>
+      <span v-if="statusText()" class="message-status">{{ statusText() }}</span>
+      <span class="message-time">{{ formatTime(message.createdAt) }}</span>
+    </header>
+
+    <div class="message-body">
+      <template v-if="content">
+        <p class="message-text">{{ content }}</p>
+      </template>
+      <p v-else-if="streaming" class="message-hint">
+        {{ stageLabel ? `正在${stageLabel}…` : '正在生成…' }}
+      </p>
+      <p v-else-if="isAssistant() && message.status === 'CANCELLED'" class="message-hint">
+        本次回答已停止，未生成内容
+      </p>
+      <p v-else-if="isAssistant() && message.status === 'FAILED'" class="message-hint message-hint--danger">
+        {{ message.content || '生成失败，请重新生成' }}
+      </p>
+    </div>
+
+    <div v-if="isAssistant() && citations.length > 0" class="message-citations">
+      <button
+        v-for="citation in citations"
+        :key="citation.id"
+        type="button"
+        class="citation-chip"
+        @click="emit('jump', citation)"
+      >
+        {{ citation.paperTitle || `文献 #${citation.paperId}` }} · 第 {{ citation.pageNumber }} 页
+      </button>
+    </div>
+
+    <footer v-if="isAssistant() && canAct()" class="message-actions">
+      <el-button v-if="isLastAssistant && message.status !== 'SUPERSEDED'" link type="primary" @click="emit('regenerate', message)">
+        重新生成
+      </el-button>
+      <el-button link type="primary" @click="copyAnswer">复制</el-button>
+      <el-button link type="primary" @click="emit('save', message)">保存为知识</el-button>
+    </footer>
+  </article>
+</template>
+
+<style scoped>
+.message {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+}
+
+.message--assistant {
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+}
+
+.message--user {
+  background-color: var(--color-primary-light, var(--color-bg-page));
+  border: 1px solid var(--color-border);
+}
+
+.message-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.message-role {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-secondary);
+}
+
+.message-status {
+  padding: 0 var(--space-1);
+  color: var(--color-warning, #b88230);
+  background-color: var(--color-bg-page);
+  border-radius: var(--radius-sm);
+}
+
+.message-time {
+  margin-left: auto;
+}
+
+.message-body {
+  margin-top: var(--space-2);
+}
+
+.message-text {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.75;
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.message-hint {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-tertiary);
+}
+
+.message-hint--danger {
+  color: var(--color-danger);
+}
+
+.message-citations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.citation-chip {
+  padding: 2px var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--color-primary);
+  cursor: pointer;
+  background-color: var(--color-bg-page);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.citation-chip:hover {
+  border-color: var(--color-primary);
+}
+
+.message-actions {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+</style>

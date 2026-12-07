@@ -1,0 +1,428 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { fetchProjectFiles, moveFile, removeFile, retryFile } from '@/api/file'
+import { fetchFolders } from '@/api/folder'
+import { fetchPaperByFile } from '@/api/paper'
+import { isApiError, ResultCode } from '@/request/error'
+import { usePagination } from '@/composables/usePagination'
+import type { FileItem, FileUploadResult, Folder } from '@/types/file'
+import { formatDateTime, formatFileSize } from '@/utils/format'
+import { ROOT_FOLDER_ID, ROOT_FOLDER_NAME } from '@/utils/folder'
+import StateWrapper from '@/components/common/StateWrapper.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import ErrorState from '@/components/common/ErrorState.vue'
+import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
+import StatusTag from '@/components/common/StatusTag.vue'
+import FolderTreePanel from './components/FolderTreePanel.vue'
+import FolderPickerDialog from './components/FolderPickerDialog.vue'
+import FileUploadDialog from './components/FileUploadDialog.vue'
+
+const route = useRoute()
+const router = useRouter()
+
+const folders = ref<Folder[]>([])
+const records = ref<FileItem[]>([])
+const loading = ref(true)
+const errorMessage = ref('')
+const keyword = ref('')
+const currentFolderId = ref(ROOT_FOLDER_ID)
+const uploadVisible = ref(false)
+const moveVisible = ref(false)
+const movingFile = ref<FileItem | null>(null)
+/** 正在换取 paperId 的文件，用于按钮 loading，避免重复点击 */
+const openingFileId = ref<number | null>(null)
+
+const { pageNum, pageSize, total, applyPage } = usePagination()
+
+const projectId = computed(() => Number(route.params.id ?? 0))
+const isEmpty = computed(() => !loading.value && !errorMessage.value && records.value.length === 0)
+const currentFolderName = computed(() => {
+  if (currentFolderId.value === ROOT_FOLDER_ID) {
+    return ROOT_FOLDER_NAME
+  }
+  return folders.value.find((folder) => folder.id === currentFolderId.value)?.name ?? ROOT_FOLDER_NAME
+})
+
+function resolveErrorMessage(error: unknown, fallback: string): string {
+  return isApiError(error) && error.message ? error.message : fallback
+}
+
+async function loadFolders(): Promise<void> {
+  try {
+    folders.value = await fetchFolders(projectId.value)
+  } catch (error) {
+    folders.value = []
+    ElMessage.error(resolveErrorMessage(error, '文件夹加载失败，请稍后重试'))
+  }
+}
+
+async function loadFiles(): Promise<void> {
+  loading.value = true
+  errorMessage.value = ''
+  try {
+    const result = await fetchProjectFiles(projectId.value, {
+      folderId: currentFolderId.value,
+      keyword: keyword.value,
+      pageNum: pageNum.value,
+      pageSize: pageSize.value,
+    })
+    records.value = result.records
+    applyPage(result)
+  } catch (error) {
+    records.value = []
+    errorMessage.value = resolveErrorMessage(error, '文件列表加载失败，请稍后重试')
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 切换目录后回到第一页，根目录展示 folderId=0 的文件 */
+watch(currentFolderId, () => {
+  pageNum.value = 1
+  void loadFiles()
+})
+
+// 关键字防抖 300ms，避免每次输入都请求
+let keywordTimer = 0
+watch(keyword, () => {
+  window.clearTimeout(keywordTimer)
+  keywordTimer = window.setTimeout(() => {
+    pageNum.value = 1
+    void loadFiles()
+  }, 300)
+})
+
+onMounted(() => {
+  void loadFolders()
+  void loadFiles()
+})
+
+onBeforeUnmount(() => window.clearTimeout(keywordTimer))
+
+/** 目录结构变化后刷新文件夹；若当前目录已被删除则回退到根目录 */
+async function handleFolderChanged(): Promise<void> {
+  await loadFolders()
+  if (
+    currentFolderId.value !== ROOT_FOLDER_ID &&
+    !folders.value.some((folder) => folder.id === currentFolderId.value)
+  ) {
+    currentFolderId.value = ROOT_FOLDER_ID
+  }
+}
+
+function handlePageChange(value: number): void {
+  if (value === pageNum.value) {
+    return
+  }
+  pageNum.value = value
+  void loadFiles()
+}
+
+function handleSizeChange(value: number): void {
+  pageSize.value = value
+  pageNum.value = 1
+  void loadFiles()
+}
+
+function openUpload(): void {
+  uploadVisible.value = true
+}
+
+function handleUploaded(_result: FileUploadResult): void {
+  uploadVisible.value = false
+  void loadFiles()
+}
+
+async function handleRetry(file: FileItem): Promise<void> {
+  try {
+    await retryFile(file.id)
+    ElMessage.success('已重新提交解析任务')
+    await loadFiles()
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '重试失败，请稍后重试'))
+  }
+}
+
+/**
+ * 进入阅读器：先用文件 id 换取 paperId，再跳转。
+ * 仅解析完成的文件可读，状态未就绪时给出明确提示。
+ */
+async function openReader(file: FileItem): Promise<void> {
+  if (file.processStatus !== 'COMPLETED') {
+    ElMessage.warning('文件解析完成后才能阅读')
+    return
+  }
+  if (openingFileId.value === file.id) {
+    return
+  }
+  openingFileId.value = file.id
+  try {
+    const paper = await fetchPaperByFile(file.id)
+    await router.push({ name: 'literature-read', params: { paperId: paper.id } })
+  } catch (error) {
+    if (isApiError(error) && error.code === ResultCode.NOT_FOUND) {
+      ElMessage.error('该文件尚未解析为文献，请稍后重试')
+    } else {
+      ElMessage.error(resolveErrorMessage(error, '打开阅读器失败，请稍后重试'))
+    }
+  } finally {
+    openingFileId.value = null
+  }
+}
+
+async function handleDelete(file: FileItem): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `删除「${file.fileName}」后，其解析结果也将一并移除，且无法恢复。确认删除吗？`,
+      '删除文件',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+
+  try {
+    await removeFile(file.id)
+    ElMessage.success('文件已删除')
+    // 删除当前页最后一条时回退一页，避免停留在空页
+    if (records.value.length === 1 && pageNum.value > 1) {
+      pageNum.value -= 1
+    }
+    await loadFiles()
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '删除失败，请稍后重试'))
+  }
+}
+
+function openMove(file: FileItem): void {
+  movingFile.value = file
+  moveVisible.value = true
+}
+
+async function handleMoveConfirm(folderId: number): Promise<void> {
+  const file = movingFile.value
+  if (!file) {
+    return
+  }
+  try {
+    await moveFile(file.id, folderId)
+    ElMessage.success('文件已移动')
+    moveVisible.value = false
+    await loadFiles()
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '移动失败，请稍后重试'))
+  }
+}
+</script>
+
+<template>
+  <section class="files-page">
+    <header class="page-header">
+      <div>
+        <h2 class="page-title">项目资料</h2>
+        <p class="page-desc">仅支持 PDF，单文件不超过 50MB；目录非空时无法删除。</p>
+      </div>
+      <el-button type="primary" @click="openUpload">上传文件</el-button>
+    </header>
+
+    <div class="files-body">
+      <el-card shadow="never" class="folder-card">
+        <FolderTreePanel
+          v-model:selected-id="currentFolderId"
+          :project-id="projectId"
+          :folders="folders"
+          @changed="handleFolderChanged"
+        />
+      </el-card>
+
+      <el-card shadow="never" class="file-card">
+        <div class="toolbar">
+          <span class="toolbar-folder">当前目录：{{ currentFolderName }}</span>
+          <el-input
+            v-model="keyword"
+            class="toolbar-search"
+            placeholder="搜索当前目录下的文件名"
+            clearable
+          />
+        </div>
+
+        <StateWrapper :loading="loading" :error="errorMessage" :empty="isEmpty" @retry="loadFiles">
+          <template #loading>
+            <LoadingSkeleton :rows="6" />
+          </template>
+          <template #error>
+            <ErrorState :message="errorMessage" @retry="loadFiles" />
+          </template>
+          <template #empty>
+            <EmptyState title="当前目录暂无文件" description="点击右上角「上传文件」上传 PDF" />
+          </template>
+          <el-table :data="records" stripe>
+            <el-table-column label="文件名" min-width="240">
+              <template #default="{ row }">
+                <div class="file-name">{{ row.fileName }}</div>
+                <div v-if="row.processStatus === 'FAILED'" class="file-error">
+                  {{ row.errorMessage || '处理失败，原因未知' }}
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="大小" width="100">
+              <template #default="{ row }">{{ formatFileSize(row.fileSize) }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="100">
+              <template #default="{ row }">
+                <StatusTag :status="row.processStatus" />
+              </template>
+            </el-table-column>
+            <el-table-column label="页数" width="80">
+              <template #default="{ row }">{{ row.pageCount ?? '—' }}</template>
+            </el-table-column>
+            <el-table-column label="上传时间" width="170">
+              <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="230" fixed="right">
+              <template #default="{ row }">
+                <el-tooltip
+                  :disabled="row.processStatus === 'COMPLETED'"
+                  content="解析完成后可阅读"
+                  placement="top"
+                >
+                  <span class="action-wrap">
+                    <el-button
+                      link
+                      type="primary"
+                      :disabled="row.processStatus !== 'COMPLETED'"
+                      :loading="openingFileId === row.id"
+                      @click="openReader(row)"
+                    >
+                      阅读
+                    </el-button>
+                  </span>
+                </el-tooltip>
+                <el-button
+                  v-if="row.processStatus === 'FAILED'"
+                  link
+                  type="primary"
+                  @click="handleRetry(row)"
+                >
+                  重试
+                </el-button>
+                <el-button link type="primary" @click="openMove(row)">移动</el-button>
+                <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </StateWrapper>
+
+        <div v-if="total > 0" class="pager">
+          <el-pagination
+            :current-page="pageNum"
+            :page-size="pageSize"
+            :total="total"
+            :page-sizes="[10, 20, 50]"
+            layout="total, sizes, prev, pager, next"
+            background
+            @current-change="handlePageChange"
+            @size-change="handleSizeChange"
+          />
+        </div>
+      </el-card>
+    </div>
+
+    <FileUploadDialog
+      v-model:visible="uploadVisible"
+      :project-id="projectId"
+      :folders="folders"
+      :default-folder-id="currentFolderId"
+      @uploaded="handleUploaded"
+    />
+
+    <FolderPickerDialog
+      v-model:visible="moveVisible"
+      title="移动文件"
+      :folders="folders"
+      :current-id="movingFile?.folderId ?? ROOT_FOLDER_ID"
+      @confirm="handleMoveConfirm"
+    />
+  </section>
+</template>
+
+<style scoped>
+.files-body {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.folder-card {
+  flex: none;
+  width: 260px;
+  border-radius: var(--radius-lg);
+}
+
+.file-card {
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--radius-lg);
+}
+
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+
+.page-title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--font-size-xl);
+  color: var(--color-text-primary);
+}
+
+.page-desc {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-tertiary);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.toolbar-folder {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.toolbar-search {
+  width: 260px;
+}
+
+.file-name {
+  color: var(--color-text-primary);
+}
+
+.file-error {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-xs);
+  color: var(--color-danger);
+}
+
+/* 禁用态按钮不触发鼠标事件，需要外层容器承载提示 */
+.action-wrap {
+  display: inline-flex;
+  margin-right: var(--space-3);
+}
+
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-4);
+}
+</style>

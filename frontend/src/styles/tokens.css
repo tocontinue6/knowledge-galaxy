@@ -1,0 +1,327 @@
+/**
+ * 设计令牌（黑白极简主题）
+ * 约束：组件样式只允许引用本文件变量，禁止在组件里散写色值、字号、圆角、阴影。
+ * 视觉基调：纸张暖白 + 墨色文本 + 发丝分割线，弱化品牌色，靠排版与留白建立层次。
+ */
+:root,
+:root[data-theme='light'] {
+  /* 品牌色：黑白主题下品牌色即墨色 */
+  --color-primary: #111111;
+  --color-primary-hover: #2b2b2b;
+  --color-primary-active: #000000;
+  --color-primary-soft: #f0f0ec;
+
+  /* 语义色：低饱和，保持黑白主体 */
+  --color-success: #2f6f4e;
+  --color-warning: #8a6118;
+  --color-danger: #9c3a32;
+  --color-info: #5c5c57;
+
+  /* 文本色 */
+  --color-text-primary: #141412;
+  --color-text-secondary: #5b5b55;
+  --color-text-tertiary: #8c8c85;
+  --color-text-inverse: #ffffff;
+
+  /* 背景色 */
+  --color-bg-page: #f6f6f3;
+  --color-bg-surface: #ffffff;
+  --color-bg-subtle: #f1f1ec;
+  --color-bg-hover: #efefea;
+  --color-bg-ink: #141412;
+
+  /* 边框与分割线 */
+  --color-border: #e4e4de;
+  --color-border-strong: #c9c9c1;
+  --color-border-ink: #141412;
+
+  /* 字体 */
+  --font-family-base: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  --font-family-display: 'Iowan Old Style', 'Palatino Linotype', 'Songti SC', Georgia, serif;
+  --font-family-mono: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+  --font-size-xs: 12px;
+  --font-size-sm: 13px;
+  --font-size-base: 14px;
+  --font-size-lg: 16px;
+  --font-size-xl: 22px;
+  --font-size-2xl: 28px;
+  --font-size-display: 40px;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-bold: 600;
+  --line-height-tight: 1.25;
+  --line-height-base: 1.65;
+
+  /* 间距 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+  --space-9: 48px;
+  --space-10: 64px;
+
+  /* 圆角：偏小，保持克制 */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+  --radius-pill: 999px;
+
+  /* 阴影：极轻，主要用发丝边框表达层级 */
+  --shadow-xs: 0 1px 0 rgba(20, 20, 18, 0.04);
+  --shadow-sm: 0 1px 2px rgba(20, 20, 18, 0.05);
+  --shadow-md: 0 10px 30px rgba(20, 20, 18, 0.08);
+  --shadow-lg: 0 24px 60px rgba(20, 20, 18, 0.12);
+
+  /* 缓动与时长 */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 320ms;
+
+  /* 布局尺寸 */
+  --layout-header-height: 60px;
+  --layout-sidebar-width: 236px;
+  --layout-content-max-width: 1600px;
+  --layout-content-padding: var(--space-7);
+
+  /* Element Plus 变量映射：第三方组件与设计令牌同源 */
+  --el-color-primary: var(--color-primary);
+  --el-color-primary-light-3: var(--color-primary-hover);
+  --el-color-primary-light-5: var(--color-primary-soft);
+  --el-color-primary-light-7: var(--color-bg-subtle);
+  --el-color-primary-light-9: var(--color-bg-subtle);
+  --el-color-primary-dark-2: var(--color-primary-active);
+  --el-color-success: var(--color-success);
+  --el-color-warning: var(--color-warning);
+  --el-color-danger: var(--color-danger);
+  --el-color-error: var(--color-danger);
+  --el-color-info: var(--color-info);
+  --el-text-color-primary: var(--color-text-primary);
+  --el-text-color-regular: var(--color-text-secondary);
+  --el-text-color-secondary: var(--color-text-tertiary);
+  --el-border-color: var(--color-border);
+  --el-border-color-light: var(--color-border);
+  --el-border-color-lighter: var(--color-border);
+  --el-border-color-extra-light: var(--color-border);
+  --el-bg-color: var(--color-bg-surface);
+  --el-bg-color-page: var(--color-bg-page);
+  --el-bg-color-overlay: var(--color-bg-surface);
+  --el-fill-color-blank: var(--color-bg-surface);
+  --el-fill-color-light: var(--color-bg-subtle);
+  --el-border-radius-base: var(--radius-md);
+  --el-border-radius-small: var(--radius-sm);
+  --el-box-shadow-light: var(--shadow-sm);
+  --el-font-family: var(--font-family-base);
+  --el-font-size-base: var(--font-size-base);
+}
+
+/* 全局基础样式 */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-family-base);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-base);
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-page);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+a {
+  color: var(--color-text-primary);
+  text-decoration: none;
+}
+
+a:hover {
+  color: var(--color-text-secondary);
+}
+
+::selection {
+  color: var(--color-text-inverse);
+  background-color: var(--color-bg-ink);
+}
+
+/* 滚动条：细、低对比 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--color-border-strong);
+  border-radius: var(--radius-pill);
+}
+
+*::-webkit-scrollbar-track {
+  background-color: transparent;
+}
+
+/* ---------------------------------------------------------------------------
+ * Element Plus 黑白化覆盖：只调整外观，不改组件行为
+ * ------------------------------------------------------------------------- */
+.el-button {
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.01em;
+  border-radius: var(--radius-md);
+}
+
+.el-button--primary {
+  --el-button-bg-color: var(--color-primary);
+  --el-button-border-color: var(--color-primary);
+  --el-button-hover-bg-color: var(--color-primary-hover);
+  --el-button-hover-border-color: var(--color-primary-hover);
+  --el-button-active-bg-color: var(--color-primary-active);
+  --el-button-active-border-color: var(--color-primary-active);
+  --el-button-text-color: var(--color-text-inverse);
+}
+
+.el-button--default {
+  --el-button-bg-color: var(--color-bg-surface);
+  --el-button-border-color: var(--color-border-strong);
+  --el-button-text-color: var(--color-text-primary);
+  --el-button-hover-bg-color: var(--color-bg-hover);
+  --el-button-hover-border-color: var(--color-text-primary);
+  --el-button-hover-text-color: var(--color-text-primary);
+}
+
+.el-card {
+  --el-card-border-color: var(--color-border);
+  --el-card-border-radius: var(--radius-lg);
+  --el-card-padding: var(--space-5);
+  box-shadow: none;
+}
+
+.el-card__header {
+  padding-bottom: var(--space-3);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+  background-color: transparent;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.el-table {
+  --el-table-border-color: var(--color-border);
+  --el-table-header-bg-color: var(--color-bg-subtle);
+  --el-table-header-text-color: var(--color-text-secondary);
+  --el-table-row-hover-bg-color: var(--color-bg-hover);
+  --el-table-text-color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+}
+
+.el-table th.el-table__cell {
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.02em;
+}
+
+.el-tabs__item {
+  color: var(--color-text-tertiary);
+  font-weight: var(--font-weight-medium);
+}
+
+.el-tabs__item.is-active {
+  color: var(--color-text-primary);
+}
+
+.el-tabs__active-bar {
+  background-color: var(--color-text-primary);
+}
+
+.el-tabs__nav-wrap::after {
+  background-color: var(--color-border);
+}
+
+.el-input__wrapper,
+.el-textarea__inner,
+.el-select__wrapper {
+  box-shadow: 0 0 0 1px var(--color-border) inset;
+  border-radius: var(--radius-md);
+}
+
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--color-text-primary) inset;
+}
+
+.el-dialog,
+.el-drawer {
+  --el-dialog-border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border);
+}
+
+.el-dialog__header,
+.el-drawer__header {
+  margin-right: 0;
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.el-dialog__title,
+.el-drawer__title {
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+}
+
+.el-tag {
+  border-radius: var(--radius-pill);
+  font-weight: var(--font-weight-medium);
+}
+
+.el-pagination {
+  --el-pagination-button-bg-color: transparent;
+  --el-pagination-hover-color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+}
+
+.el-message-box {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.el-popper {
+  border-radius: var(--radius-md);
+}
+
+.el-dropdown-menu__item:not(.is-disabled):focus {
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-hover);
+}
+
+/* 页面标题统一为衬线展示字体，组件内无需逐个声明 */
+#app h2.page-title {
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  letter-spacing: -0.01em;
+  color: var(--color-text-primary);
+}
+
+#app .page-desc {
+  max-width: 760px;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
+  color: var(--color-text-tertiary);
+}

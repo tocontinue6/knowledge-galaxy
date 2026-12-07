@@ -1,0 +1,220 @@
+package com.researchos.knowledge;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.researchos.common.exception.BusinessException;
+import com.researchos.common.result.ResultCode;
+import com.researchos.common.util.JsonUtils;
+import com.researchos.knowledge.mapper.KnowledgeItemMapper;
+import com.researchos.knowledge.mapper.KnowledgeSourceMapper;
+import com.researchos.literature.Paper;
+import com.researchos.literature.ProjectPaper;
+import com.researchos.literature.PaperService;
+import com.researchos.literature.analysis.LiteratureAnalysisService;
+import com.researchos.literature.mapper.PaperMapper;
+import com.researchos.literature.mapper.ProjectPaperMapper;
+import com.researchos.model.ModelClient;
+import com.researchos.model.PromptTemplates;
+import com.researchos.project.ProjectAccessGuard;
+import com.researchos.task.TaskRecord;
+import com.researchos.task.TaskService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 候选知识抽取：模型输出多条知识，全部以 PENDING 落库，等待人工审核。
+ * 审核通过前不会进入检索范围（L3 -> L4 的边界由 review_status 控制）。
+ */
+@Service
+public class KnowledgeExtractionService {
+
+    private static final Logger log = LoggerFactory.getLogger(KnowledgeExtractionService.class);
+    private static final int CONTEXT_CHARS = 5000;
+    private static final int MAX_ITEMS = 8;
+
+    private final ProjectAccessGuard accessGuard;
+    private final PaperService paperService;
+    private final PaperMapper paperMapper;
+    private final ProjectPaperMapper projectPaperMapper;
+    private final KnowledgeItemMapper itemMapper;
+    private final KnowledgeSourceMapper sourceMapper;
+    private final LiteratureAnalysisService analysisService;
+    private final ModelClient modelClient;
+    private final PromptTemplates promptTemplates;
+    private final TaskService taskService;
+
+    public KnowledgeExtractionService(ProjectAccessGuard accessGuard, PaperService paperService,
+                                      PaperMapper paperMapper, ProjectPaperMapper projectPaperMapper,
+                                      KnowledgeItemMapper itemMapper, KnowledgeSourceMapper sourceMapper,
+                                      LiteratureAnalysisService analysisService, ModelClient modelClient,
+                                      PromptTemplates promptTemplates, TaskService taskService) {
+        this.accessGuard = accessGuard;
+        this.paperService = paperService;
+        this.paperMapper = paperMapper;
+        this.projectPaperMapper = projectPaperMapper;
+        this.itemMapper = itemMapper;
+        this.sourceMapper = sourceMapper;
+        this.analysisService = analysisService;
+        this.modelClient = modelClient;
+        this.promptTemplates = promptTemplates;
+        this.taskService = taskService;
+    }
+
+    /**
+     * 发起抽取任务。项目必须归属当前用户，文献必须已解析并属于该项目。
+     */
+    public TaskRecord requestExtraction(Long projectId, Long paperId, Long userId, String roleCode) {
+        accessGuard.require(projectId, userId, roleCode);
+        Paper paper = paperService.requireAccessible(paperId, userId, roleCode);
+        if (!"COMPLETED".equals(paper.getParseStatus())) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "文献尚未解析完成，暂不能抽取知识");
+        }
+        Long linked = projectPaperMapper.selectCount(new LambdaQueryWrapper<ProjectPaper>()
+                .eq(ProjectPaper::getProjectId, projectId)
+                .eq(ProjectPaper::getPaperId, paperId)
+                .eq(ProjectPaper::getDeleted, 0L));
+        if (linked == null || linked == 0) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "该文献不属于当前项目");
+        }
+        return taskService.createKnowledgeTask(projectId, userId, paperId);
+    }
+
+    /**
+     * 任务执行入口，返回写入的候选知识条数。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public int extractForTask(Long projectId, Long paperId, Long userId) {
+        Paper paper = paperMapper.selectById(paperId);
+        if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "文献不存在或已删除");
+        }
+        String context = analysisService.contextForPaper(paperId, CONTEXT_CHARS);
+        String userPrompt = "标题：" + safe(paper.getTitle()) + "\n正文（含物理页标记）：\n" + context;
+
+        String raw = modelClient.complete(promptTemplates.knowledge(), userPrompt);
+        List<Map<String, Object>> items = parseItems(raw);
+        if (items.isEmpty()) {
+            raw = modelClient.complete(promptTemplates.knowledge(), userPrompt);
+            items = parseItems(raw);
+        }
+        if (items.isEmpty()) {
+            throw new BusinessException(ResultCode.MODEL_CALL_FAILED, "模型未返回可用的知识条目");
+        }
+
+        int created = 0;
+        for (Map<String, Object> node : items) {
+            String title = stringValue(node.get("title"));
+            String content = stringValue(node.get("content"));
+            if (title == null || content == null) {
+                continue;
+            }
+            KnowledgeItem item = new KnowledgeItem();
+            item.setProjectId(projectId);
+            item.setTitle(truncate(title, 255));
+            item.setContent(content);
+            item.setKnowledgeType(normalizeType(stringValue(node.get("knowledgeType"))));
+            item.setSourceType("AI_EXTRACTED");
+            item.setReviewStatus("PENDING");
+            item.setConfidence(toConfidence(node.get("confidence")));
+            item.setCreatedBy(userId);
+            item.setUpdatedBy(userId);
+            itemMapper.insert(item);
+
+            insertSources(item.getId(), paperId, node.get("sources"));
+            created++;
+        }
+        log.info("候选知识抽取完成 paperId={} created={}", paperId, created);
+        return created;
+    }
+
+    private void insertSources(Long knowledgeId, Long paperId, Object sourcesNode) {
+        if (!(sourcesNode instanceof List<?> list)) {
+            return;
+        }
+        for (Object element : list) {
+            if (!(element instanceof Map<?, ?> source)) {
+                continue;
+            }
+            KnowledgeSource entity = new KnowledgeSource();
+            entity.setKnowledgeId(knowledgeId);
+            entity.setPaperId(paperId);
+            entity.setPageNumber(toInteger(source.get("pageNumber")));
+            entity.setEvidenceText(truncate(stringValue(source.get("evidenceText")), 2000));
+            sourceMapper.insert(entity);
+        }
+    }
+
+    private List<Map<String, Object>> parseItems(String raw) {
+        if (raw == null) {
+            return List.of();
+        }
+        int start = raw.indexOf('{');
+        int end = raw.lastIndexOf('}');
+        if (start < 0 || end <= start) {
+            return List.of();
+        }
+        Map<?, ?> parsed = JsonUtils.fromJson(raw.substring(start, end + 1), Map.class);
+        if (parsed == null || !(parsed.get("items") instanceof List<?> list)) {
+            return List.of();
+        }
+        return list.stream()
+                .filter(Map.class::isInstance)
+                .map(node -> {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> typed = (Map<String, Object>) node;
+                    return typed;
+                })
+                .limit(MAX_ITEMS)
+                .toList();
+    }
+
+    private String normalizeType(String type) {
+        if (type == null) {
+            return "FINDING";
+        }
+        String upper = type.trim().toUpperCase();
+        return switch (upper) {
+            case "METHOD", "DATA", "CONCEPT", "FINDING" -> upper;
+            default -> "FINDING";
+        };
+    }
+
+    private BigDecimal toConfidence(Object value) {
+        if (value instanceof Number number) {
+            double raw = Math.max(0d, Math.min(1d, number.doubleValue()));
+            return BigDecimal.valueOf(raw).setScale(3, java.math.RoundingMode.HALF_UP);
+        }
+        return null;
+    }
+
+    private Integer toInteger(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        return null;
+    }
+
+    private String stringValue(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    private String safe(String value) {
+        return value == null ? "" : value;
+    }
+
+    private String truncate(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() > max ? value.substring(0, max) : value;
+    }
+}

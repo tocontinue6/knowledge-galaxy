@@ -1,0 +1,349 @@
+package com.researchos.knowledge;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.researchos.audit.AuditService;
+import com.researchos.common.exception.BusinessException;
+import com.researchos.common.result.PageResult;
+import com.researchos.common.result.ResultCode;
+import com.researchos.common.util.JsonUtils;
+import com.researchos.correction.AiCorrectionHistoryService;
+import com.researchos.correction.dto.CorrectionHistoryResponse;
+import com.researchos.knowledge.dto.KnowledgeCreateRequest;
+import com.researchos.knowledge.dto.KnowledgeResponse;
+import com.researchos.knowledge.dto.KnowledgeSourceInput;
+import com.researchos.knowledge.dto.KnowledgeSourceResponse;
+import com.researchos.knowledge.dto.KnowledgeUpdateRequest;
+import com.researchos.knowledge.mapper.KnowledgeItemMapper;
+import com.researchos.knowledge.mapper.KnowledgeSourceMapper;
+import com.researchos.literature.ProjectPaper;
+import com.researchos.literature.mapper.ProjectPaperMapper;
+import com.researchos.project.Project;
+import com.researchos.project.ProjectAccessGuard;
+import com.researchos.project.mapper.ProjectMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 知识库用例：CRUD、审核、来源。
+ * AI 提取的知识一律 PENDING，只有审核通过（APPROVED）才进入检索范围。
+ */
+@Service
+public class KnowledgeService {
+
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final Set<String> TYPES = Set.of("FINDING", "METHOD", "DATA", "CONCEPT");
+    private static final Set<String> REVIEW_STATUS = Set.of("PENDING", "APPROVED", "REJECTED");
+
+    private final KnowledgeItemMapper itemMapper;
+    private final KnowledgeSourceMapper sourceMapper;
+    private final ProjectMapper projectMapper;
+    private final ProjectPaperMapper projectPaperMapper;
+    private final ProjectAccessGuard accessGuard;
+    private final AuditService auditService;
+    private final AiCorrectionHistoryService correctionHistoryService;
+
+    public KnowledgeService(KnowledgeItemMapper itemMapper, KnowledgeSourceMapper sourceMapper,
+                            ProjectMapper projectMapper, ProjectPaperMapper projectPaperMapper,
+                            ProjectAccessGuard accessGuard, AuditService auditService,
+                            AiCorrectionHistoryService correctionHistoryService) {
+        this.itemMapper = itemMapper;
+        this.sourceMapper = sourceMapper;
+        this.projectMapper = projectMapper;
+        this.projectPaperMapper = projectPaperMapper;
+        this.accessGuard = accessGuard;
+        this.auditService = auditService;
+        this.correctionHistoryService = correctionHistoryService;
+    }
+
+    public PageResult<KnowledgeResponse> listByProject(Long projectId, Long userId, String roleCode,
+                                                       String keyword, String knowledgeType,
+                                                       String reviewStatus, int pageNum, int pageSize) {
+        accessGuard.require(projectId, userId, roleCode);
+        return page(new LambdaQueryWrapper<KnowledgeItem>()
+                .eq(KnowledgeItem::getProjectId, projectId), keyword, knowledgeType, reviewStatus,
+                pageNum, pageSize);
+    }
+
+    /**
+     * 全局知识：聚合当前用户所有项目的知识（ADMIN 不限项目）。
+     */
+    public PageResult<KnowledgeResponse> listGlobal(Long userId, String roleCode, Long projectId,
+                                                    String keyword, String knowledgeType,
+                                                    String reviewStatus, int pageNum, int pageSize) {
+        LambdaQueryWrapper<KnowledgeItem> wrapper = new LambdaQueryWrapper<>();
+        if (projectId != null) {
+            accessGuard.require(projectId, userId, roleCode);
+            wrapper.eq(KnowledgeItem::getProjectId, projectId);
+        } else if (!"ADMIN".equals(roleCode)) {
+            List<Long> projectIds = projectMapper.selectList(new LambdaQueryWrapper<Project>()
+                            .eq(Project::getUserId, userId)
+                            .eq(Project::getDeleted, 0L))
+                    .stream().map(Project::getId).toList();
+            if (projectIds.isEmpty()) {
+                return PageResult.empty(Math.max(pageNum, 1), Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE));
+            }
+            wrapper.in(KnowledgeItem::getProjectId, projectIds);
+        }
+        return page(wrapper, keyword, knowledgeType, reviewStatus, pageNum, pageSize);
+    }
+
+    public KnowledgeResponse get(Long knowledgeId, Long userId, String roleCode) {
+        KnowledgeItem item = requireAccessible(knowledgeId, userId, roleCode);
+        return toResponse(item, listSources(knowledgeId));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public KnowledgeResponse create(Long projectId, Long userId, String roleCode, KnowledgeCreateRequest request) {
+        accessGuard.require(projectId, userId, roleCode);
+        String type = normalizeType(request.knowledgeType());
+
+        KnowledgeItem item = new KnowledgeItem();
+        item.setProjectId(projectId);
+        item.setTitle(request.title().trim());
+        item.setContent(request.content().trim());
+        item.setKnowledgeType(type);
+        item.setResearchField(request.researchField());
+        item.setSourceType("MANUAL");
+        item.setReviewStatus("PENDING");
+        item.setTags(request.tags() == null ? null : JsonUtils.toJson(request.tags()));
+        item.setCreatedBy(userId);
+        item.setUpdatedBy(userId);
+        itemMapper.insert(item);
+
+        insertSources(item.getId(), projectId, request.sources(), userId);
+        return toResponse(itemMapper.selectById(item.getId()), listSources(item.getId()));
+    }
+
+    /**
+     * 供对话助手保存回答/笔记使用：默认进入待审核，来源证据由调用方校验后传入。
+     */
+    public KnowledgeResponse createDraft(Long projectId, Long userId, String roleCode, String title,
+                                         String content, String knowledgeType, String sourceType,
+                                         List<KnowledgeSourceInput> sources) {
+        accessGuard.require(projectId, userId, roleCode);
+        if (title == null || title.isBlank() || content == null || content.isBlank()) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "知识标题与内容不能为空");
+        }
+        String safeTitle = title.trim();
+        KnowledgeItem item = new KnowledgeItem();
+        item.setProjectId(projectId);
+        item.setTitle(safeTitle.length() > 255 ? safeTitle.substring(0, 255) : safeTitle);
+        item.setContent(content.trim());
+        item.setKnowledgeType(normalizeType(knowledgeType));
+        item.setSourceType(sourceType == null ? "ASSISTANT" : sourceType);
+        item.setReviewStatus("PENDING");
+        item.setCreatedBy(userId);
+        item.setUpdatedBy(userId);
+        itemMapper.insert(item);
+        insertSources(item.getId(), projectId, sources, userId);
+        return toResponse(itemMapper.selectById(item.getId()), listSources(item.getId()));
+    }
+
+    public KnowledgeResponse update(Long knowledgeId, Long userId, String roleCode, KnowledgeUpdateRequest request) {
+        KnowledgeItem before = requireAccessible(knowledgeId, userId, roleCode);
+        KnowledgeItem patch = new KnowledgeItem();
+        patch.setId(knowledgeId);
+        patch.setTitle(request.title().trim());
+        patch.setContent(request.content().trim());
+        patch.setKnowledgeType(normalizeType(request.knowledgeType()));
+        patch.setResearchField(request.researchField());
+        patch.setTags(request.tags() == null ? null : JsonUtils.toJson(request.tags()));
+        String note = trimToNull(request.correctionNote());
+        String historyNote = note == null ? "手动纠错" : truncate(note, 500);
+        patch.setCorrectedFlag(1);
+        patch.setCorrectedBy(userId);
+        patch.setCorrectedAt(LocalDateTime.now());
+        patch.setCorrectionNote(historyNote);
+        patch.setUpdatedBy(userId);
+        itemMapper.updateById(patch);
+        KnowledgeItem after = itemMapper.selectById(knowledgeId);
+        correctionHistoryService.record(AiCorrectionHistoryService.RESOURCE_KNOWLEDGE,
+                knowledgeId, after.getProjectId(), snapshot(before), snapshot(after), historyNote,
+                userId);
+        auditService.record(userId, "KNOWLEDGE_CORRECT", "KNOWLEDGE", knowledgeId,
+                Map.of("note", historyNote));
+        return toResponse(after, listSources(knowledgeId));
+    }
+
+    public List<CorrectionHistoryResponse> correctionHistory(Long knowledgeId, Long userId,
+                                                             String roleCode) {
+        requireAccessible(knowledgeId, userId, roleCode);
+        return correctionHistoryService.list(AiCorrectionHistoryService.RESOURCE_KNOWLEDGE,
+                knowledgeId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void delete(Long knowledgeId, Long userId, String roleCode) {
+        requireAccessible(knowledgeId, userId, roleCode);
+        KnowledgeItem patch = new KnowledgeItem();
+        patch.setId(knowledgeId);
+        patch.setDeleted(knowledgeId);
+        patch.setUpdatedBy(userId);
+        itemMapper.updateById(patch);
+        sourceMapper.update(null, new LambdaUpdateWrapper<KnowledgeSource>()
+                .eq(KnowledgeSource::getKnowledgeId, knowledgeId)
+                .eq(KnowledgeSource::getDeleted, 0L)
+                .set(KnowledgeSource::getDeleted, knowledgeId));
+    }
+
+    public KnowledgeResponse approve(Long knowledgeId, Long userId, String roleCode, String note) {
+        return review(knowledgeId, userId, roleCode, "APPROVED", note);
+    }
+
+    public KnowledgeResponse reject(Long knowledgeId, Long userId, String roleCode, String note) {
+        if (note == null || note.isBlank()) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "驳回必须填写原因");
+        }
+        return review(knowledgeId, userId, roleCode, "REJECTED", note);
+    }
+
+    public List<KnowledgeSourceResponse> sources(Long knowledgeId, Long userId, String roleCode) {
+        requireAccessible(knowledgeId, userId, roleCode);
+        return listSources(knowledgeId);
+    }
+
+    private KnowledgeResponse review(Long knowledgeId, Long userId, String roleCode,
+                                     String status, String note) {
+        requireAccessible(knowledgeId, userId, roleCode);
+        KnowledgeItem patch = new KnowledgeItem();
+        patch.setId(knowledgeId);
+        patch.setReviewStatus(status);
+        patch.setReviewedBy(userId);
+        patch.setReviewedAt(LocalDateTime.now());
+        patch.setReviewNote(note);
+        patch.setUpdatedBy(userId);
+        itemMapper.updateById(patch);
+        auditService.record(userId, "KNOWLEDGE_" + status, "KNOWLEDGE", knowledgeId,
+                Map.of("note", note == null ? "" : note));
+        return toResponse(itemMapper.selectById(knowledgeId), listSources(knowledgeId));
+    }
+
+    private PageResult<KnowledgeResponse> page(LambdaQueryWrapper<KnowledgeItem> wrapper, String keyword,
+                                               String knowledgeType, String reviewStatus,
+                                               int pageNum, int pageSize) {
+        int safePageNum = Math.max(pageNum, 1);
+        int safePageSize = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
+        wrapper.eq(KnowledgeItem::getDeleted, 0L)
+                .eq(knowledgeType != null && !knowledgeType.isBlank(), KnowledgeItem::getKnowledgeType, knowledgeType)
+                .eq(reviewStatus != null && !reviewStatus.isBlank(), KnowledgeItem::getReviewStatus, reviewStatus)
+                .orderByDesc(KnowledgeItem::getId);
+        if (keyword != null && !keyword.isBlank()) {
+            String trimmed = keyword.trim();
+            wrapper.and(w -> w.like(KnowledgeItem::getTitle, trimmed).or().like(KnowledgeItem::getContent, trimmed));
+        }
+        Page<KnowledgeItem> page = itemMapper.selectPage(new Page<>(safePageNum, safePageSize), wrapper);
+        List<KnowledgeResponse> records = page.getRecords().stream()
+                .map(item -> toResponse(item, List.of())).toList();
+        return new PageResult<>(records, page.getTotal(), safePageNum, safePageSize);
+    }
+
+    private void insertSources(Long knowledgeId, Long projectId, List<KnowledgeSourceInput> inputs, Long userId) {
+        if (inputs == null || inputs.isEmpty()) {
+            return;
+        }
+        for (KnowledgeSourceInput input : inputs) {
+            if (input.paperId() == null) {
+                throw new BusinessException(ResultCode.PARAM_INVALID, "来源必须指定文献");
+            }
+            assertPaperInProject(input.paperId(), projectId);
+            KnowledgeSource source = new KnowledgeSource();
+            source.setKnowledgeId(knowledgeId);
+            source.setPaperId(input.paperId());
+            source.setChunkId(input.chunkId());
+            source.setPageNumber(input.pageNumber());
+            source.setEvidenceText(input.evidenceText());
+            sourceMapper.insert(source);
+        }
+    }
+
+    private void assertPaperInProject(Long paperId, Long projectId) {
+        Long count = projectPaperMapper.selectCount(new LambdaQueryWrapper<ProjectPaper>()
+                .eq(ProjectPaper::getProjectId, projectId)
+                .eq(ProjectPaper::getPaperId, paperId)
+                .eq(ProjectPaper::getDeleted, 0L));
+        if (count == null || count == 0) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "来源文献不属于当前项目");
+        }
+    }
+
+    private KnowledgeItem requireAccessible(Long knowledgeId, Long userId, String roleCode) {
+        KnowledgeItem item = itemMapper.selectById(knowledgeId);
+        if (item == null || (item.getDeleted() != null && item.getDeleted() != 0L)) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "知识条目不存在或已删除");
+        }
+        accessGuard.require(item.getProjectId(), userId, roleCode);
+        return item;
+    }
+
+    private List<KnowledgeSourceResponse> listSources(Long knowledgeId) {
+        return sourceMapper.selectList(new LambdaQueryWrapper<KnowledgeSource>()
+                        .eq(KnowledgeSource::getKnowledgeId, knowledgeId)
+                        .eq(KnowledgeSource::getDeleted, 0L)
+                        .orderByAsc(KnowledgeSource::getId))
+                .stream()
+                .map(s -> new KnowledgeSourceResponse(s.getId(), s.getPaperId(), s.getChunkId(),
+                        s.getPageNumber(), s.getEvidenceText()))
+                .toList();
+    }
+
+    private String normalizeType(String type) {
+        if (type == null || type.isBlank()) {
+            return "FINDING";
+        }
+        String upper = type.trim().toUpperCase();
+        if (!TYPES.contains(upper)) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的知识类型：" + type);
+        }
+        return upper;
+    }
+
+    private KnowledgeResponse toResponse(KnowledgeItem item, List<KnowledgeSourceResponse> sources) {
+        return new KnowledgeResponse(item.getId(), item.getProjectId(), item.getTitle(), item.getContent(),
+                item.getKnowledgeType(), item.getResearchField(), item.getSourceType(), item.getReviewStatus(),
+                item.getConfidence(), toList(item.getTags()), item.getReviewedBy(), item.getReviewedAt(),
+                item.getReviewNote(), item.getCorrectedFlag() != null && item.getCorrectedFlag() == 1,
+                item.getCorrectedBy(), item.getCorrectedAt(), item.getCorrectionNote(),
+                item.getCreatedAt(), item.getUpdatedAt(), sources);
+    }
+
+    /** 纠错历史只记录可被人工修改的语义字段 */
+    private Map<String, Object> snapshot(KnowledgeItem item) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("title", item.getTitle());
+        snapshot.put("content", item.getContent());
+        snapshot.put("knowledgeType", item.getKnowledgeType());
+        snapshot.put("researchField", item.getResearchField());
+        snapshot.put("tags", toList(item.getTags()));
+        snapshot.put("reviewStatus", item.getReviewStatus());
+        return snapshot;
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private String truncate(String value, int max) {
+        return value.length() > max ? value.substring(0, max) : value;
+    }
+
+    private List<String> toList(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        String[] values = JsonUtils.fromJson(json, String[].class);
+        return values == null ? List.of() : Arrays.asList(values);
+    }
+}

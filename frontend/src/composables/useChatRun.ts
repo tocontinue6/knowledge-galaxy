@@ -1,0 +1,193 @@
+import { onBeforeUnmount, ref } from 'vue'
+import { openSseStream } from '@/request/sse'
+import type { AgentStreamEvent, SseHandle } from '@/request/sse'
+import { useSessionStore } from '@/stores/session'
+import type { AgentRunDetail, CitationItem, ToolCallView } from '@/types/assistant'
+
+/**
+ * 对话运行订阅：拼接增量正文、收集引用与工具调用，并在组件卸载时断开。
+ * 服务端会重放本次 run 的全部事件，因此重连时重置状态即可恢复完整内容。
+ */
+export function useChatRun() {
+  const session = useSessionStore()
+  const runId = ref<number | null>(null)
+  const messageId = ref<number | null>(null)
+  const content = ref('')
+  const stage = ref('')
+  const stageKey = ref('')
+  const running = ref(false)
+  const errorMessage = ref('')
+  const citations = ref<CitationItem[]>([])
+  const toolCalls = ref<ToolCallView[]>([])
+  let handle: SseHandle | null = null
+
+  function start(id: number): void {
+    stop()
+    runId.value = id
+    messageId.value = null
+    content.value = ''
+    citations.value = []
+    toolCalls.value = []
+    errorMessage.value = ''
+    stage.value = ''
+    stageKey.value = ''
+    running.value = true
+    handle = openSseStream({
+      path: `/v1/agent/runs/${id}/events`,
+      token: session.token,
+      onEvent: handleEvent,
+      onError: (error) => {
+        errorMessage.value = error.message
+        running.value = false
+      },
+      onClose: () => {
+        running.value = false
+      },
+    })
+  }
+
+  function handleEvent(event: AgentStreamEvent): void {
+    switch (event.event) {
+      case 'run_started':
+        running.value = true
+        break
+      case 'agent_status':
+        stageKey.value = event.data.stage
+        stage.value = event.data.label
+        break
+      case 'tool_started':
+        upsertTool({
+          toolCallId: String(event.data.toolCallId),
+          toolName: event.data.toolName,
+          status: 'RUNNING',
+          durationMs: null,
+        })
+        break
+      case 'tool_completed':
+        upsertTool({
+          toolCallId: String(event.data.toolCallId),
+          toolName: event.data.toolName,
+          status: event.data.success ? 'COMPLETED' : 'FAILED',
+          durationMs: event.data.durationMs,
+        })
+        break
+      case 'content_delta':
+        content.value += event.data.delta
+        break
+      case 'citation':
+        citations.value = [
+          ...citations.value,
+          {
+            id: Number(event.data.citationId),
+            paperId: Number(event.data.paperId),
+            paperTitle: event.data.paperTitle,
+            chunkId: null,
+            pageNumber: event.data.pageNumber,
+            evidenceText: event.data.evidenceText,
+            score: event.data.score,
+          },
+        ]
+        break
+      case 'run_completed':
+        running.value = false
+        messageId.value = Number(event.data.messageId)
+        handle = null
+        break
+      case 'run_failed':
+        errorMessage.value = event.data.message
+        running.value = false
+        break
+      default:
+        break
+    }
+  }
+
+  function upsertTool(tool: ToolCallView): void {
+    const index = toolCalls.value.findIndex((item) => item.toolCallId === tool.toolCallId)
+    if (index >= 0) {
+      toolCalls.value = toolCalls.value.map((item, i) => (i === index ? tool : item))
+      return
+    }
+    toolCalls.value = [...toolCalls.value, tool]
+  }
+
+  /** 用运行详情恢复状态（断线重连或查看历史回答） */
+  function hydrate(detail: AgentRunDetail): void {
+    stop()
+    runId.value = detail.runId
+    messageId.value = detail.messageId
+    content.value = detail.content ?? ''
+    citations.value = detail.citations ?? []
+    toolCalls.value = (detail.toolCalls ?? []).map((call) => ({
+      toolCallId: String(call.id),
+      toolName: call.toolName,
+      status: normalizeStatus(call.status),
+      durationMs: call.durationMs,
+    }))
+    stageKey.value = detail.currentStage ?? ''
+    stage.value = statusLabel(detail.status)
+    errorMessage.value = detail.errorMessage ?? ''
+    running.value = false
+  }
+
+  function stop(): void {
+    handle?.abort()
+    handle = null
+    running.value = false
+  }
+
+  /** 清空当前运行状态（切换会话或没有运行记录时调用） */
+  function reset(): void {
+    stop()
+    runId.value = null
+    messageId.value = null
+    content.value = ''
+    citations.value = []
+    toolCalls.value = []
+    stage.value = ''
+    stageKey.value = ''
+    errorMessage.value = ''
+  }
+
+  function normalizeStatus(status: string): ToolCallView['status'] {
+    if (status === 'RUNNING' || status === 'FAILED' || status === 'WAITING_CONFIRMATION') {
+      return status
+    }
+    return 'COMPLETED'
+  }
+
+  function statusLabel(status: string): string {
+    switch (status) {
+      case 'PENDING':
+        return '排队中'
+      case 'RUNNING':
+        return '执行中'
+      case 'WAITING_USER_CONFIRMATION':
+        return '等待确认'
+      case 'CANCELLED':
+        return '已取消'
+      case 'FAILED':
+        return '执行失败'
+      default:
+        return '已完成'
+    }
+  }
+
+  onBeforeUnmount(stop)
+
+  return {
+    runId,
+    messageId,
+    content,
+    stage,
+    stageKey,
+    running,
+    errorMessage,
+    citations,
+    toolCalls,
+    start,
+    hydrate,
+    stop,
+    reset,
+  }
+}

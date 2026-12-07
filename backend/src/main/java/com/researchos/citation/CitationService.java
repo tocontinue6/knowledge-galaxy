@@ -1,0 +1,211 @@
+package com.researchos.citation;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.researchos.conversation.Citation;
+import com.researchos.conversation.dto.CitationResponse;
+import com.researchos.conversation.mapper.CitationMapper;
+import com.researchos.literature.Paper;
+import com.researchos.literature.PaperChunk;
+import com.researchos.literature.ProjectPaper;
+import com.researchos.literature.mapper.PaperChunkMapper;
+import com.researchos.literature.mapper.PaperMapper;
+import com.researchos.literature.mapper.ProjectPaperMapper;
+import com.researchos.retrieval.dto.RetrievalItem;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 引用校验与落库。模型给出的引用必须通过五条校验，否则丢弃且不展示：
+ * 1) 文献属于当前项目；2) 分块存在且未删除；3) 页码在文献页数范围内；
+ * 4) 证据文本是分块原文的子串；5) 相关度达到阈值。
+ * 模型未给出有效引用时，回退为本次召回的分块证据，保证回答始终"可追溯"。
+ */
+@Service
+public class CitationService {
+
+    private static final Logger log = LoggerFactory.getLogger(CitationService.class);
+    private static final double MIN_SCORE = 0.001;
+    private static final int MAX_EVIDENCE_CHARS = 500;
+    private static final int MAX_FALLBACK_CITATIONS = 3;
+
+    private final CitationMapper citationMapper;
+    private final PaperChunkMapper paperChunkMapper;
+    private final PaperMapper paperMapper;
+    private final ProjectPaperMapper projectPaperMapper;
+
+    public CitationService(CitationMapper citationMapper, PaperChunkMapper paperChunkMapper,
+                           PaperMapper paperMapper, ProjectPaperMapper projectPaperMapper) {
+        this.citationMapper = citationMapper;
+        this.paperChunkMapper = paperChunkMapper;
+        this.paperMapper = paperMapper;
+        this.projectPaperMapper = projectPaperMapper;
+    }
+
+    /**
+     * 校验并保存引用，返回真正落库的引用列表。
+     */
+    public List<CitationResponse> validateAndSave(Long messageId, Long projectId,
+                                                  List<ModelCitation> modelCitations,
+                                                  List<RetrievalItem> retrievalItems) {
+        Map<Long, Double> scoreByChunk = new HashMap<>();
+        List<RetrievalItem> chunkItems = new ArrayList<>();
+        for (RetrievalItem item : retrievalItems == null ? List.<RetrievalItem>of() : retrievalItems) {
+            if ("CHUNK".equals(item.type()) && item.chunkId() != null) {
+                scoreByChunk.put(item.chunkId(), item.score());
+                chunkItems.add(item);
+            }
+        }
+
+        List<Validated> validated = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        for (ModelCitation citation : modelCitations == null ? List.<ModelCitation>of() : modelCitations) {
+            if (citation == null || citation.chunkId() == null || !seen.add(citation.chunkId())) {
+                continue;
+            }
+            Validated result = validateOne(projectId, citation.chunkId(), citation.quote(),
+                    scoreByChunk.getOrDefault(citation.chunkId(), 0d));
+            if (result != null) {
+                validated.add(result);
+            }
+        }
+
+        if (validated.isEmpty()) {
+            validated = fallback(projectId, chunkItems);
+        }
+        if (validated.isEmpty()) {
+            return List.of();
+        }
+
+        List<CitationResponse> responses = new ArrayList<>(validated.size());
+        for (Validated item : validated) {
+            Citation row = new Citation();
+            row.setMessageId(messageId);
+            row.setPaperId(item.paperId());
+            row.setChunkId(item.chunkId());
+            row.setPageNumber(item.pageNumber());
+            row.setEvidenceText(item.evidenceText());
+            row.setScore(BigDecimal.valueOf(item.score()).setScale(4, RoundingMode.HALF_UP));
+            citationMapper.insert(row);
+            responses.add(new CitationResponse(row.getId(), item.paperId(), item.paperTitle(),
+                    item.chunkId(), item.pageNumber(), item.evidenceText(), row.getScore()));
+        }
+        log.info("引用校验完成 messageId={} valid={} modelProvided={}", messageId, responses.size(),
+                modelCitations == null ? 0 : modelCitations.size());
+        return responses;
+    }
+
+    public List<CitationResponse> listByMessage(Long messageId) {
+        List<Citation> rows = citationMapper.selectList(new LambdaQueryWrapper<Citation>()
+                .eq(Citation::getMessageId, messageId)
+                .eq(Citation::getDeleted, 0L)
+                .orderByAsc(Citation::getId));
+        List<CitationResponse> result = new ArrayList<>(rows.size());
+        for (Citation row : rows) {
+            Paper paper = paperMapper.selectById(row.getPaperId());
+            result.add(new CitationResponse(row.getId(), row.getPaperId(),
+                    paper == null ? "" : safe(paper.getTitle()), row.getChunkId(),
+                    row.getPageNumber(), row.getEvidenceText(), row.getScore()));
+        }
+        return result;
+    }
+
+    private List<Validated> fallback(Long projectId, List<RetrievalItem> chunkItems) {
+        List<Validated> result = new ArrayList<>();
+        Set<Long> fallbackSeen = new HashSet<>();
+        for (RetrievalItem item : chunkItems) {
+            if (result.size() >= MAX_FALLBACK_CITATIONS) {
+                break;
+            }
+            if (item.chunkId() == null || !fallbackSeen.add(item.chunkId())) {
+                continue;
+            }
+            PaperChunk chunk = paperChunkMapper.selectById(item.chunkId());
+            if (chunk == null || chunk.getChunkText() == null) {
+                continue;
+            }
+            Validated validated = validateOne(projectId, item.chunkId(),
+                    truncate(chunk.getChunkText(), 160), item.score());
+            if (validated != null) {
+                result.add(validated);
+            }
+        }
+        return result;
+    }
+
+    private Validated validateOne(Long projectId, Long chunkId, String quote, double score) {
+        PaperChunk chunk = paperChunkMapper.selectById(chunkId);
+        if (chunk == null || (chunk.getDeleted() != null && chunk.getDeleted() != 0L)) {
+            return null;
+        }
+        Long paperId = chunk.getPaperId();
+        if (paperId == null || !paperInProject(paperId, projectId)) {
+            return null;
+        }
+        Paper paper = paperMapper.selectById(paperId);
+        if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
+            return null;
+        }
+        Integer pageNumber = chunk.getPageNumber();
+        if (pageNumber == null || pageNumber < 1) {
+            return null;
+        }
+        if (paper.getPageCount() != null && pageNumber > paper.getPageCount()) {
+            return null;
+        }
+        String normalizedQuote = normalize(quote);
+        if (normalizedQuote.isEmpty() || !normalize(chunk.getChunkText()).contains(normalizedQuote)) {
+            return null;
+        }
+        if (score < MIN_SCORE) {
+            return null;
+        }
+        return new Validated(paperId, safe(paper.getTitle()), chunkId, pageNumber,
+                truncate(quote.trim(), MAX_EVIDENCE_CHARS), score);
+    }
+
+    private boolean paperInProject(Long paperId, Long projectId) {
+        if (projectId == null) {
+            return false;
+        }
+        Long count = projectPaperMapper.selectCount(new LambdaQueryWrapper<ProjectPaper>()
+                .eq(ProjectPaper::getProjectId, projectId)
+                .eq(ProjectPaper::getPaperId, paperId)
+                .eq(ProjectPaper::getDeleted, 0L));
+        return count != null && count > 0;
+    }
+
+    private String normalize(String text) {
+        return text == null ? "" : text.replaceAll("\\s+", " ").trim();
+    }
+
+    private String truncate(String text, int max) {
+        if (text == null) {
+            return "";
+        }
+        return text.length() > max ? text.substring(0, max) : text;
+    }
+
+    private String safe(String text) {
+        return text == null ? "" : text;
+    }
+
+    private record Validated(Long paperId, String paperTitle, Long chunkId, Integer pageNumber,
+                             String evidenceText, double score) {
+    }
+
+    /**
+     * 模型输出的引用声明：只给分块编号与证据原文，其余信息由服务端回查，不信任模型给的页码。
+     */
+    public record ModelCitation(Long chunkId, String quote) {
+    }
+}

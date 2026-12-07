@@ -1,0 +1,13 @@
+# 测试环境：强制离线模型，避免用例依赖外部网络
+app:
+  model:
+    provider: mock
+
+spring:
+  flyway:
+    locations: classpath:db/migration
+
+logging:
+  level:
+    root: WARN
+    com.researchos: INFO

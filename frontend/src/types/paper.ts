@@ -1,0 +1,104 @@
+/** 文献解析状态，与后端 biz_paper.parse_status 取值一致 */
+export type PaperParseStatus = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED'
+
+/** 文献详情，字段与后端 PaperResponse 一一对应（id 均为数字） */
+export interface Paper {
+  id: number
+  fileId: number
+  title: string
+  authors: string[]
+  abstractText: string | null
+  keywords: string[]
+  publicationYear: number | null
+  journal: string | null
+  doi: string | null
+  language: string | null
+  parseStatus: PaperParseStatus
+  pageCount: number | null
+  chunkCount: number | null
+  metadataSource: string | null
+  createdAt: string
+}
+
+/** 单页文本，pageNumber 为 PDF 物理页序号（1 起），与阅读器跳转语义一致 */
+export interface PaperPage {
+  pageNumber: number
+  text: string
+  charCount: number
+}
+
+/** 阅读器目录项，pageNumber 同样是 PDF 物理页序号 */
+export interface OutlineItem {
+  title: string
+  pageNumber: number
+}
+
+/** 项目内阅读状态，与后端 biz_project_paper.reading_status 取值一致 */
+export type PaperReadingStatus = 'UNREAD' | 'READING' | 'READ'
+
+/** 项目视角的文献条目：文献元数据 + 本项目内的关联属性（id 均为数字） */
+export interface ProjectPaperItem {
+  linkId: number
+  paperId: number
+  title: string
+  authors: string[]
+  publicationYear: number | null
+  journal: string | null
+  doi: string | null
+  parseStatus: PaperParseStatus
+  pageCount: number | null
+  readingStatus: PaperReadingStatus
+  tags: string[]
+  isFavorite: boolean
+  lastReadPage: number | null
+  addedAt: string
+}
+
+/** 全局文献条目，projectCount 表示该文献关联的项目数 */
+export interface GlobalPaperItem {
+  id: number
+  title: string
+  authors: string[]
+  publicationYear: number | null
+  journal: string | null
+  parseStatus: PaperParseStatus
+  pageCount: number | null
+  projectCount: number
+  createdAt: string
+}
+
+/** 项目文献分页查询参数，pageNum 从 1 开始 */
+export interface ProjectPaperQuery {
+  keyword?: string
+  readingStatus?: PaperReadingStatus | ''
+  /** 仅看收藏，false 时不传参 */
+  favorite?: boolean
+  pageNum: number
+  pageSize: number
+}
+
+/** 全局文献分页查询参数 */
+export interface GlobalPaperQuery {
+  keyword?: string
+  pageNum: number
+  pageSize: number
+}
+
+/** 更新项目内阅读属性请求体，只影响当前项目 */
+export interface ProjectPaperUpdatePayload {
+  readingStatus?: PaperReadingStatus
+  tags?: string[]
+  isFavorite?: boolean
+  lastReadPage?: number
+}
+
+/** 文献元数据更新请求体，修改对所有关联项目生效 */
+export interface PaperUpdatePayload {
+  title: string
+  authors: string[]
+  keywords: string[]
+  publicationYear: number | null
+  journal: string | null
+  doi: string | null
+  abstractText: string | null
+}

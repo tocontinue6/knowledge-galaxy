@@ -1,0 +1,245 @@
+package com.researchos.conversation;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.researchos.agent.AgentOrchestrator;
+import com.researchos.agent.AgentRun;
+import com.researchos.agent.AgentRunService;
+import com.researchos.agent.dto.ConfirmRunResponse;
+import com.researchos.agent.tool.IntentDetector;
+import com.researchos.audit.AuditService;
+import com.researchos.citation.CitationService;
+import com.researchos.common.exception.BusinessException;
+import com.researchos.common.result.ResultCode;
+import com.researchos.conversation.dto.RegenerateResponse;
+import com.researchos.conversation.dto.SaveKnowledgeRequest;
+import com.researchos.conversation.dto.SendMessageRequest;
+import com.researchos.conversation.dto.SendMessageResponse;
+import com.researchos.conversation.mapper.ConversationMapper;
+import com.researchos.conversation.mapper.MessageMapper;
+import com.researchos.knowledge.KnowledgeService;
+import com.researchos.knowledge.dto.KnowledgeResponse;
+import com.researchos.knowledge.dto.KnowledgeSourceInput;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 对话用例：发送消息、重新生成、保存为知识、确认写操作。
+ * 发送只负责落库并立即返回 runId，真正的生成由 Agent 线程池异步执行，
+ * 因此浏览器断开不会中断回答。
+ */
+@Service
+public class ChatService {
+
+    private static final int TITLE_MAX_CHARS = 30;
+
+    private final ConversationService conversationService;
+    private final ConversationMapper conversationMapper;
+    private final MessageMapper messageMapper;
+    private final AgentRunService agentRunService;
+    private final AgentOrchestrator orchestrator;
+    private final IntentDetector intentDetector;
+    private final KnowledgeService knowledgeService;
+    private final CitationService citationService;
+    private final ThreadPoolTaskExecutor agentExecutor;
+    private final AuditService auditService;
+
+    public ChatService(ConversationService conversationService, ConversationMapper conversationMapper,
+                       MessageMapper messageMapper, AgentRunService agentRunService,
+                       AgentOrchestrator orchestrator, IntentDetector intentDetector,
+                       KnowledgeService knowledgeService, CitationService citationService,
+                       @Qualifier("agentExecutor") ThreadPoolTaskExecutor agentExecutor,
+                       AuditService auditService) {
+        this.conversationService = conversationService;
+        this.conversationMapper = conversationMapper;
+        this.messageMapper = messageMapper;
+        this.agentRunService = agentRunService;
+        this.orchestrator = orchestrator;
+        this.intentDetector = intentDetector;
+        this.knowledgeService = knowledgeService;
+        this.citationService = citationService;
+        this.agentExecutor = agentExecutor;
+        this.auditService = auditService;
+    }
+
+    public SendMessageResponse send(Long conversationId, Long userId, String roleCode,
+                                    SendMessageRequest request) {
+        Conversation conversation = conversationService.requireOwned(conversationId, userId, roleCode);
+        String content = request.content().trim();
+        Message userMessage = insertMessage(conversationId, "USER", content, "COMPLETED", null, null);
+        return startRun(conversation, userMessage, null, userId, roleCode);
+    }
+
+    public RegenerateResponse regenerate(Long messageId, Long userId, String roleCode) {
+        Message oldMessage = requireAssistantMessage(messageId, userId, roleCode);
+        Conversation conversation = conversationService.requireOwned(oldMessage.getConversationId(),
+                userId, roleCode);
+        Message userMessage = findUserMessage(oldMessage);
+        if (userMessage == null) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "找不到可重新生成的用户提问");
+        }
+        Message patch = new Message();
+        patch.setId(oldMessage.getId());
+        patch.setStatus("SUPERSEDED");
+        messageMapper.updateById(patch);
+
+        SendMessageResponse response = startRun(conversation, userMessage, oldMessage.getId(), userId,
+                roleCode);
+        return new RegenerateResponse(response.userMessageId(), response.assistantMessageId(),
+                response.runId());
+    }
+
+    /**
+     * 用户显式确认后才把回答写入知识库；写入的知识默认 PENDING，仍需审核。
+     */
+    public KnowledgeResponse saveKnowledge(Long messageId, Long userId, String roleCode,
+                                           SaveKnowledgeRequest request) {
+        Message message = requireAssistantMessage(messageId, userId, roleCode);
+        Conversation conversation = conversationService.requireOwned(message.getConversationId(),
+                userId, roleCode);
+        if (conversation.getProjectId() == null) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "当前会话未绑定项目，无法保存为知识");
+        }
+        String title = request == null || request.title() == null || request.title().isBlank()
+                ? deriveTitle(message.getContent(), conversation.getTitle())
+                : request.title().trim();
+        String type = request == null ? null : request.knowledgeType();
+        KnowledgeResponse knowledge = knowledgeService.createDraft(conversation.getProjectId(), userId,
+                roleCode, title, message.getContent(), type, "ASSISTANT", sourcesOf(messageId));
+        auditService.record(userId, "KNOWLEDGE_SAVE", "KNOWLEDGE", knowledge.id(),
+                Map.of("messageId", messageId));
+        return knowledge;
+    }
+
+    /**
+     * 确认 Agent 的写操作：把等待确认的回答落为待审核知识，并结束 run。
+     */
+    public ConfirmRunResponse confirmRun(Long runId, Long userId, String roleCode) {
+        AgentRun run = agentRunService.requireOwned(runId, userId);
+        if (!"WAITING_USER_CONFIRMATION".equals(run.getStatus())) {
+            throw new BusinessException(ResultCode.STATE_CONFLICT, "当前运行不在等待确认状态");
+        }
+        Message message = agentRunService.assistantMessage(runId);
+        if (message == null) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "找不到待确认的回答");
+        }
+        Conversation conversation = conversationService.requireOwned(run.getConversationId(),
+                userId, roleCode);
+        if (conversation.getProjectId() == null) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "当前会话未绑定项目，无法保存为知识");
+        }
+        KnowledgeResponse knowledge = knowledgeService.createDraft(conversation.getProjectId(), userId,
+                roleCode, deriveTitle(run.getInputText(), conversation.getTitle()), message.getContent(),
+                "FINDING", "ASSISTANT", sourcesOf(message.getId()));
+
+        Message patch = new Message();
+        patch.setId(message.getId());
+        patch.setStatus("COMPLETED");
+        messageMapper.updateById(patch);
+        agentRunService.markCompleted(runId);
+        auditService.record(userId, "KNOWLEDGE_CONFIRM", "AGENT_RUN", runId,
+                Map.of("knowledgeId", knowledge.id()));
+        return new ConfirmRunResponse(runId, "COMPLETED", knowledge.id());
+    }
+
+    private SendMessageResponse startRun(Conversation conversation, Message userMessage,
+                                         Long parentMessageId, Long userId, String roleCode) {
+        String agentType = intentDetector.detect(userMessage.getContent());
+        Message assistant = insertMessage(conversation.getId(), "ASSISTANT", "", "STREAMING", null,
+                parentMessageId);
+        AgentRun run = agentRunService.createRun(conversation.getProjectId(), conversation.getId(),
+                userId, agentType, userMessage.getContent());
+
+        Message patch = new Message();
+        patch.setId(assistant.getId());
+        patch.setAgentRunId(run.getId());
+        messageMapper.updateById(patch);
+
+        auditService.record(userId, "AGENT_RUN_START", "AGENT_RUN", run.getId(),
+                Map.of("agentType", agentType, "conversationId", conversation.getId()));
+
+        updateConversation(conversation, userMessage.getContent(), userId);
+        agentExecutor.execute(() -> orchestrator.execute(run.getId(), roleCode));
+        return new SendMessageResponse(userMessage.getId(), assistant.getId(), run.getId());
+    }
+
+    private Message insertMessage(Long conversationId, String role, String content, String status,
+                                  Long agentRunId, Long parentMessageId) {
+        Message message = new Message();
+        message.setConversationId(conversationId);
+        message.setRole(role);
+        message.setContent(content);
+        message.setStatus(status);
+        message.setAgentRunId(agentRunId);
+        message.setParentMessageId(parentMessageId);
+        messageMapper.insert(message);
+        return message;
+    }
+
+    private void updateConversation(Conversation conversation, String content, Long userId) {
+        Conversation current = conversationMapper.selectById(conversation.getId());
+        int count = current == null || current.getMessageCount() == null ? 0 : current.getMessageCount();
+        Conversation patch = new Conversation();
+        patch.setId(conversation.getId());
+        patch.setMessageCount(count + 2);
+        patch.setLastMessageAt(LocalDateTime.now());
+        patch.setUpdatedBy(userId);
+        if (current != null && (current.getTitle() == null || current.getTitle().isBlank()
+                || "新会话".equals(current.getTitle()))) {
+            patch.setTitle(deriveTitle(content, null));
+        }
+        conversationMapper.updateById(patch);
+    }
+
+    private Message requireAssistantMessage(Long messageId, Long userId, String roleCode) {
+        Message message = messageMapper.selectById(messageId);
+        if (message == null || (message.getDeleted() != null && message.getDeleted() != 0L)) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "消息不存在或已删除");
+        }
+        if (!"ASSISTANT".equals(message.getRole())) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "只能对助手回答执行该操作");
+        }
+        conversationService.requireOwned(message.getConversationId(), userId, roleCode);
+        return message;
+    }
+
+    private Message findUserMessage(Message assistant) {
+        if (assistant.getParentMessageId() != null) {
+            Message parent = messageMapper.selectById(assistant.getParentMessageId());
+            if (parent != null && "USER".equals(parent.getRole())) {
+                return parent;
+            }
+        }
+        List<Message> users = messageMapper.selectList(new LambdaQueryWrapper<Message>()
+                .eq(Message::getConversationId, assistant.getConversationId())
+                .eq(Message::getRole, "USER")
+                .eq(Message::getDeleted, 0L)
+                .lt(Message::getId, assistant.getId())
+                .orderByDesc(Message::getId)
+                .last("LIMIT 1"));
+        return users.isEmpty() ? null : users.get(0);
+    }
+
+    private List<KnowledgeSourceInput> sourcesOf(Long messageId) {
+        return citationService.listByMessage(messageId).stream()
+                .map(citation -> new KnowledgeSourceInput(citation.paperId(), citation.chunkId(),
+                        citation.pageNumber(), citation.evidenceText()))
+                .toList();
+    }
+
+    private String deriveTitle(String content, String fallback) {
+        String text = content == null ? "" : content.trim();
+        int lineBreak = text.indexOf('\n');
+        if (lineBreak > 0) {
+            text = text.substring(0, lineBreak).trim();
+        }
+        if (text.isEmpty()) {
+            text = fallback == null || fallback.isBlank() ? "对话知识" : fallback;
+        }
+        return text.length() > TITLE_MAX_CHARS ? text.substring(0, TITLE_MAX_CHARS) : text;
+    }
+}

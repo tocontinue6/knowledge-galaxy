@@ -1,0 +1,27 @@
+# 环境与密钥
+.env
+.env.local
+.env.*.local
+
+# 后端
+backend/target/
+*.class
+*.log
+logs/
+
+# 前端
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# 运行数据
+data/storage/
+# 自检用的生成型夹具（可由脚本重建）
+data/test-fixtures/
+
+# IDE / 系统
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,225 @@
+package com.researchos.knowledge;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+/**
+ * 知识条目。必属单一项目；review_status=PENDING 的候选知识不进入检索范围，
+ * 只有 APPROVED 才是发布层（L4）内容。
+ */
+@TableName("biz_knowledge_item")
+public class KnowledgeItem {
+
+    @TableId(value = "id", type = IdType.AUTO)
+    private Long id;
+    private Long projectId;
+    private String title;
+    private String content;
+    private String knowledgeType;
+    private String researchField;
+    private String sourceType;
+    private String reviewStatus;
+    private BigDecimal confidence;
+    private String tags;
+    private Long reviewedBy;
+    private LocalDateTime reviewedAt;
+    private String reviewNote;
+    private Integer correctedFlag;
+    private Long correctedBy;
+    private LocalDateTime correctedAt;
+    private String correctionNote;
+    private LocalDateTime createdAt;
+    private LocalDateTime updatedAt;
+    private Long createdBy;
+    private Long updatedBy;
+    private Integer version;
+    private Long deleted;
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public Long getProjectId() {
+        return projectId;
+    }
+
+    public void setProjectId(Long projectId) {
+        this.projectId = projectId;
+    }
+
+    public String getTitle() {
+        return title;
+    }
+
+    public void setTitle(String title) {
+        this.title = title;
+    }
+
+    public String getContent() {
+        return content;
+    }
+
+    public void setContent(String content) {
+        this.content = content;
+    }
+
+    public String getKnowledgeType() {
+        return knowledgeType;
+    }
+
+    public void setKnowledgeType(String knowledgeType) {
+        this.knowledgeType = knowledgeType;
+    }
+
+    public String getResearchField() {
+        return researchField;
+    }
+
+    public void setResearchField(String researchField) {
+        this.researchField = researchField;
+    }
+
+    public String getSourceType() {
+        return sourceType;
+    }
+
+    public void setSourceType(String sourceType) {
+        this.sourceType = sourceType;
+    }
+
+    public String getReviewStatus() {
+        return reviewStatus;
+    }
+
+    public void setReviewStatus(String reviewStatus) {
+        this.reviewStatus = reviewStatus;
+    }
+
+    public BigDecimal getConfidence() {
+        return confidence;
+    }
+
+    public void setConfidence(BigDecimal confidence) {
+        this.confidence = confidence;
+    }
+
+    public String getTags() {
+        return tags;
+    }
+
+    public void setTags(String tags) {
+        this.tags = tags;
+    }
+
+    public Long getReviewedBy() {
+        return reviewedBy;
+    }
+
+    public void setReviewedBy(Long reviewedBy) {
+        this.reviewedBy = reviewedBy;
+    }
+
+    public LocalDateTime getReviewedAt() {
+        return reviewedAt;
+    }
+
+    public void setReviewedAt(LocalDateTime reviewedAt) {
+        this.reviewedAt = reviewedAt;
+    }
+
+    public String getReviewNote() {
+        return reviewNote;
+    }
+
+    public void setReviewNote(String reviewNote) {
+        this.reviewNote = reviewNote;
+    }
+
+    public Integer getCorrectedFlag() {
+        return correctedFlag;
+    }
+
+    public void setCorrectedFlag(Integer correctedFlag) {
+        this.correctedFlag = correctedFlag;
+    }
+
+    public Long getCorrectedBy() {
+        return correctedBy;
+    }
+
+    public void setCorrectedBy(Long correctedBy) {
+        this.correctedBy = correctedBy;
+    }
+
+    public LocalDateTime getCorrectedAt() {
+        return correctedAt;
+    }
+
+    public void setCorrectedAt(LocalDateTime correctedAt) {
+        this.correctedAt = correctedAt;
+    }
+
+    public String getCorrectionNote() {
+        return correctionNote;
+    }
+
+    public void setCorrectionNote(String correctionNote) {
+        this.correctionNote = correctionNote;
+    }
+
+    public LocalDateTime getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(LocalDateTime createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public LocalDateTime getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(LocalDateTime updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+
+    public Long getCreatedBy() {
+        return createdBy;
+    }
+
+    public void setCreatedBy(Long createdBy) {
+        this.createdBy = createdBy;
+    }
+
+    public Long getUpdatedBy() {
+        return updatedBy;
+    }
+
+    public void setUpdatedBy(Long updatedBy) {
+        this.updatedBy = updatedBy;
+    }
+
+    public Integer getVersion() {
+        return version;
+    }
+
+    public void setVersion(Integer version) {
+        this.version = version;
+    }
+
+    public Long getDeleted() {
+        return deleted;
+    }
+
+    public void setDeleted(Long deleted) {
+        this.deleted = deleted;
+    }
+}

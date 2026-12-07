@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties(prefix = "app.storage")
 public class StorageProperties {
 
-    private String root = "./data/storage";
+    private String root = "./database/storage";
     private long uploadMaxSizeMb = 50L;
 
     public String getRoot() {

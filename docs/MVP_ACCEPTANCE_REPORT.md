@@ -53,7 +53,7 @@ MVP 的完整业务闭环已打通并完成验收：
 
 ### 2.3 验收数据
 
-- 夹具：`data/test-fixtures/{sample.pdf,notext.pdf,corrupt.pdf,note.txt}`（3 页可解析 PDF、无文本层 PDF、损坏 PDF、非 PDF）。
+- 夹具：`database/test-fixtures/{sample.pdf,notext.pdf,corrupt.pdf,note.txt}`（3 页可解析 PDF、无文本层 PDF、损坏 PDF、非 PDF）。
 - 演示项目/文献/知识由验收脚本现场创建，覆盖空项目、跨项目、待审核/已审核等边界。
 
 ---

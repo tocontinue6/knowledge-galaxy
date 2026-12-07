@@ -1,10 +1,10 @@
 ﻿# 检索与 RAG 自检（切片 8 Gate）
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-retrieval.ps1
-# 依赖：data/test-fixtures/sample.pdf（由夹具生成脚本产出）
+# 依赖：database/test-fixtures/sample.pdf（由夹具生成脚本产出）
 
 param(
     [string]$BaseUrl = 'http://127.0.0.1:8080',
-    [string]$FixtureDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'data\test-fixtures')
+    [string]$FixtureDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'database\test-fixtures')
 )
 
 $ErrorActionPreference = 'Stop'

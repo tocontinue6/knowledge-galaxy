@@ -16,7 +16,7 @@ $client.Timeout = [TimeSpan]::FromSeconds(120)
 $failures = 0
 $observations = New-Object System.Collections.ArrayList
 $root = Split-Path -Parent $PSScriptRoot
-$fixtureDir = Join-Path $root 'data/test-fixtures'
+$fixtureDir = Join-Path $root 'database/test-fixtures'
 
 function Send-Json {
     param([string]$Method, [string]$Path, $Body, [string]$Token)

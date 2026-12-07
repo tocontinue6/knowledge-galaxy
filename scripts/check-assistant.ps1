@@ -1,10 +1,10 @@
 ﻿# AI 对话、Agent 与引用自检（切片 9 Gate）
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-assistant.ps1
-# 依赖：data/test-fixtures/sample.pdf
+# 依赖：database/test-fixtures/sample.pdf
 
 param(
     [string]$BaseUrl = 'http://127.0.0.1:8080',
-    [string]$FixtureDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'data\test-fixtures')
+    [string]$FixtureDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'database\test-fixtures')
 )
 
 $ErrorActionPreference = 'Stop'

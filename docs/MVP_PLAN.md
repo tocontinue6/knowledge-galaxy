@@ -198,7 +198,7 @@ frontend/
 
 | 环境 | 数据库 | 存储 | 模型 | 演示数据 |
 |---|---|---|---|---|
-| dev | 本机 MySQL | `./data/storage` | `mock`（当前默认），拿到 Key 后切 `bailian` | 加载 seed |
+| dev | 本机 MySQL | `./database/storage` | `mock`（当前默认），拿到 Key 后切 `bailian` | 加载 seed |
 | test | 独立 schema | 临时目录 | `mock` 强制 | 加载 seed，用例自清理 |
 | prod | 环境变量 | 对象存储（预留 S3 实现） | 真实 key | **不加载** |
 

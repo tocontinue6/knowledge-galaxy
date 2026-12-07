@@ -52,7 +52,7 @@ app:
     access-ttl-minutes: 30
     refresh-ttl-days: 7
   storage:
-    root: ${STORAGE_ROOT:./data/storage}
+    root: ${STORAGE_ROOT:./database/storage}
     upload-max-size-mb: ${UPLOAD_MAX_SIZE_MB:50}
   model:
     provider: ${MODEL_PROVIDER:mock}

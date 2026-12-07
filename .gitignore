@@ -15,9 +15,9 @@ frontend/dist/
 frontend/.vite/
 
 # 运行数据
-data/storage/
+database/storage/
 # 自检用的生成型夹具（可由脚本重建）
-data/test-fixtures/
+database/test-fixtures/
 
 # IDE / 系统
 .idea/

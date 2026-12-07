@@ -3,7 +3,7 @@
 
 param(
     [string]$BaseUrl = 'http://127.0.0.1:8080',
-    [string]$FixtureDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'data\test-fixtures')
+    [string]$FixtureDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'database\test-fixtures')
 )
 
 $ErrorActionPreference = 'Stop'

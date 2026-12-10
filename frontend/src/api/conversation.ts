@@ -99,9 +99,17 @@ export function fetchMessages(
   })
 }
 
-/** 发送消息：立即返回 runId，正文通过 SSE 订阅 */
-export function sendMessage(conversationId: number, content: string): Promise<SendMessageResult> {
-  return http.post<SendMessageResult>(`/v1/conversations/${conversationId}/messages`, { content })
+/** 发送消息：立即返回 runId，正文通过 SSE 订阅；modelProfileId 为空表示平台默认模型 */
+export function sendMessage(
+  conversationId: number,
+  content: string,
+  modelProfileId?: number | null,
+): Promise<SendMessageResult> {
+  const payload: { content: string; modelProfileId?: number } = { content }
+  if (modelProfileId) {
+    payload.modelProfileId = modelProfileId
+  }
+  return http.post<SendMessageResult>(`/v1/conversations/${conversationId}/messages`, payload)
 }
 
 /** 重新生成回答 */

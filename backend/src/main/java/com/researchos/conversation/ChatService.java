@@ -19,11 +19,13 @@ import com.researchos.conversation.mapper.MessageMapper;
 import com.researchos.knowledge.KnowledgeService;
 import com.researchos.knowledge.dto.KnowledgeResponse;
 import com.researchos.knowledge.dto.KnowledgeSourceInput;
+import com.researchos.model.ModelProfileService;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -47,13 +49,14 @@ public class ChatService {
     private final CitationService citationService;
     private final ThreadPoolTaskExecutor agentExecutor;
     private final AuditService auditService;
+    private final ModelProfileService modelProfileService;
 
     public ChatService(ConversationService conversationService, ConversationMapper conversationMapper,
                        MessageMapper messageMapper, AgentRunService agentRunService,
                        AgentOrchestrator orchestrator, IntentDetector intentDetector,
                        KnowledgeService knowledgeService, CitationService citationService,
                        @Qualifier("agentExecutor") ThreadPoolTaskExecutor agentExecutor,
-                       AuditService auditService) {
+                       AuditService auditService, ModelProfileService modelProfileService) {
         this.conversationService = conversationService;
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
@@ -64,14 +67,16 @@ public class ChatService {
         this.citationService = citationService;
         this.agentExecutor = agentExecutor;
         this.auditService = auditService;
+        this.modelProfileService = modelProfileService;
     }
 
     public SendMessageResponse send(Long conversationId, Long userId, String roleCode,
                                     SendMessageRequest request) {
         Conversation conversation = conversationService.requireOwned(conversationId, userId, roleCode);
+        modelProfileService.requireUsable(userId, request.modelProfileId());
         String content = request.content().trim();
         Message userMessage = insertMessage(conversationId, "USER", content, "COMPLETED", null, null);
-        return startRun(conversation, userMessage, null, userId, roleCode);
+        return startRun(conversation, userMessage, null, userId, roleCode, request.modelProfileId());
     }
 
     public RegenerateResponse regenerate(Long messageId, Long userId, String roleCode) {
@@ -87,8 +92,13 @@ public class ChatService {
         patch.setStatus("SUPERSEDED");
         messageMapper.updateById(patch);
 
+        Long modelProfileId = null;
+        if (oldMessage.getAgentRunId() != null) {
+            AgentRun oldRun = agentRunService.requireOwned(oldMessage.getAgentRunId(), userId);
+            modelProfileId = oldRun.getModelProfileId();
+        }
         SendMessageResponse response = startRun(conversation, userMessage, oldMessage.getId(), userId,
-                roleCode);
+                roleCode, modelProfileId);
         return new RegenerateResponse(response.userMessageId(), response.assistantMessageId(),
                 response.runId());
     }
@@ -146,21 +156,48 @@ public class ChatService {
         return new ConfirmRunResponse(runId, "COMPLETED", knowledge.id());
     }
 
+    /**
+     * 选区提问：由阅读器发起，与助手页共用同一会话、消息与运行记录，
+     * 断线后可通过运行详情恢复；上下文（所选文献与页码）写入 context_json。
+     */
+    public SendMessageResponse startSelectionAsk(Conversation conversation, String question, Long userId,
+                                                 String roleCode, Long modelProfileId, String contextJson) {
+        modelProfileService.requireUsable(userId, modelProfileId);
+        Message userMessage = insertMessage(conversation.getId(), "USER", question, "COMPLETED", null, null);
+        return startRun(conversation, userMessage, null, userId, roleCode, modelProfileId,
+                IntentDetector.SELECTION_ASK, contextJson);
+    }
+
     private SendMessageResponse startRun(Conversation conversation, Message userMessage,
-                                         Long parentMessageId, Long userId, String roleCode) {
-        String agentType = intentDetector.detect(userMessage.getContent());
+                                         Long parentMessageId, Long userId, String roleCode,
+                                         Long modelProfileId) {
+        return startRun(conversation, userMessage, parentMessageId, userId, roleCode, modelProfileId,
+                intentDetector.detect(userMessage.getContent()), null);
+    }
+
+    private SendMessageResponse startRun(Conversation conversation, Message userMessage,
+                                         Long parentMessageId, Long userId, String roleCode,
+                                         Long modelProfileId, String agentType, String contextJson) {
         Message assistant = insertMessage(conversation.getId(), "ASSISTANT", "", "STREAMING", null,
                 parentMessageId);
         AgentRun run = agentRunService.createRun(conversation.getProjectId(), conversation.getId(),
-                userId, agentType, userMessage.getContent());
+                userId, agentType, modelProfileId, userMessage.getContent());
+        if (contextJson != null) {
+            agentRunService.saveContext(run.getId(), contextJson);
+        }
 
         Message patch = new Message();
         patch.setId(assistant.getId());
         patch.setAgentRunId(run.getId());
         messageMapper.updateById(patch);
 
-        auditService.record(userId, "AGENT_RUN_START", "AGENT_RUN", run.getId(),
-                Map.of("agentType", agentType, "conversationId", conversation.getId()));
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("agentType", agentType);
+        detail.put("conversationId", conversation.getId());
+        if (modelProfileId != null) {
+            detail.put("modelProfileId", modelProfileId);
+        }
+        auditService.record(userId, "AGENT_RUN_START", "AGENT_RUN", run.getId(), detail);
 
         updateConversation(conversation, userMessage.getContent(), userId);
         agentExecutor.execute(() -> orchestrator.execute(run.getId(), roleCode));

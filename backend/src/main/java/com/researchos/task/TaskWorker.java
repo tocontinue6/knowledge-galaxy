@@ -1,11 +1,15 @@
 package com.researchos.task;
 
+import com.researchos.agent.document.DocumentArtifactService;
 import com.researchos.file.StoredFile;
 import com.researchos.file.mapper.FileMapper;
 import com.researchos.knowledge.KnowledgeExtractionService;
+import com.researchos.links.DocumentLinkService;
 import com.researchos.literature.analysis.LiteratureAnalysisService;
+import com.researchos.literature.parse.DocxParsePipeline;
 import com.researchos.literature.parse.PdfParsePipeline;
 import com.researchos.retrieval.embedding.EmbeddingService;
+import com.researchos.translation.DocumentTranslationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -27,17 +31,28 @@ public class TaskWorker {
     private final LiteratureAnalysisService analysisService;
     private final KnowledgeExtractionService knowledgeExtractionService;
     private final EmbeddingService embeddingService;
+    private final DocumentArtifactService documentArtifactService;
+    private final DocumentTranslationService translationService;
+    private final DocumentLinkService linkService;
+    private final DocxParsePipeline docxParsePipeline;
 
     public TaskWorker(TaskService taskService, FileMapper fileMapper, PdfParsePipeline parsePipeline,
                       LiteratureAnalysisService analysisService,
                       KnowledgeExtractionService knowledgeExtractionService,
-                      EmbeddingService embeddingService) {
+                      EmbeddingService embeddingService,
+                      DocumentArtifactService documentArtifactService,
+                      DocumentTranslationService translationService,
+                      DocumentLinkService linkService, DocxParsePipeline docxParsePipeline) {
         this.taskService = taskService;
         this.fileMapper = fileMapper;
         this.parsePipeline = parsePipeline;
         this.analysisService = analysisService;
         this.knowledgeExtractionService = knowledgeExtractionService;
         this.embeddingService = embeddingService;
+        this.documentArtifactService = documentArtifactService;
+        this.translationService = translationService;
+        this.linkService = linkService;
+        this.docxParsePipeline = docxParsePipeline;
     }
 
     @Scheduled(fixedDelayString = "${app.task.poll-interval-ms:1500}", initialDelay = 3000)
@@ -60,13 +75,17 @@ public class TaskWorker {
     private void execute(TaskRecord task) {
         try {
             if ("PARSE".equals(task.getTaskType())) {
-                parsePdf(task);
+                parseFile(task);
             } else if ("SUMMARY".equals(task.getTaskType())) {
                 generateSummary(task);
             } else if ("KNOWLEDGE".equals(task.getTaskType())) {
                 extractKnowledge(task);
             } else if ("EMBEDDING".equals(task.getTaskType())) {
                 generateEmbeddings(task);
+            } else if ("TRANSLATE".equals(task.getTaskType())) {
+                translateDocument(task);
+            } else if ("COLLECT_LINKS".equals(task.getTaskType())) {
+                collectLinks(task);
             } else {
                 taskService.markFailed(task.getId(), "未知任务类型：" + task.getTaskType());
             }
@@ -82,9 +101,12 @@ public class TaskWorker {
      */
     private void generateSummary(TaskRecord task) {
         taskService.updateProgress(task.getId(), 40);
-        String status = analysisService.generateSummaryForTask(task.getBusinessId(), task.getUserId());
+        LiteratureAnalysisService.SummaryTaskResult result =
+                analysisService.generateSummaryForTask(task.getBusinessId(), task.getUserId());
         taskService.markCompleted(task.getId(), 100);
-        log.info("摘要任务完成 taskId={} paperId={} status={}", task.getId(), task.getBusinessId(), status);
+        documentArtifactService.onSummaryTaskCompleted(task, result);
+        log.info("摘要任务完成 taskId={} paperId={} status={} summaryId={}", task.getId(),
+                task.getBusinessId(), result.status(), result.summaryId());
     }
 
     /**
@@ -110,7 +132,34 @@ public class TaskWorker {
                 task.getProjectId(), task.getBusinessId(), chunks);
     }
 
-    private void parsePdf(TaskRecord task) {        StoredFile file = fileMapper.selectById(task.getBusinessId());
+    /**
+     * 全文翻译：逐段翻译，失败时译文标记 FAILED，可由续译接口从断点继续。
+     */
+    private void translateDocument(TaskRecord task) {
+        taskService.updateProgress(task.getId(), 10);
+        DocumentTranslationService.TranslationTaskResult result =
+                translationService.translateForTask(task);
+        taskService.markCompleted(task.getId(), 100);
+        documentArtifactService.onTranslationTaskCompleted(task, result);
+        log.info("翻译任务完成 taskId={} translationId={} status={}", task.getId(),
+                result.translationId(), result.status());
+    }
+
+    /**
+     * 链接收集：仅从文献内提取，重复项由唯一键去重。
+     */
+    private void collectLinks(TaskRecord task) {
+        taskService.updateProgress(task.getId(), 40);
+        DocumentLinkService.LinkCollectResult result = linkService.collectForTask(task);
+        taskService.markCompleted(task.getId(), 100);
+        documentArtifactService.onLinksTaskCompleted(task, result);
+        log.info("链接收集任务完成 taskId={} paperId={} created={} total={}", task.getId(),
+                result.paperId(), result.created(), result.total());
+    }
+
+    /** 解析任务：按文件类型分发到 PDF / DOCX 流水线 */
+    private void parseFile(TaskRecord task) {
+        StoredFile file = fileMapper.selectById(task.getBusinessId());
         if (file == null || (file.getDeleted() != null && file.getDeleted() != 0L)) {
             taskService.markFailed(task.getId(), "文件不存在或已删除");
             return;
@@ -118,7 +167,9 @@ public class TaskWorker {
         updateFileStatus(file.getId(), "PROCESSING", null, null);
         taskService.updateProgress(task.getId(), 30);
 
-        int pages = parsePipeline.parse(file, task.getUserId());
+        int pages = "DOCX".equalsIgnoreCase(file.getFileType())
+                ? docxParsePipeline.parse(file, task.getUserId())
+                : parsePipeline.parse(file, task.getUserId());
 
         updateFileStatus(file.getId(), "COMPLETED", pages, null);
         taskService.markCompleted(task.getId(), 100);

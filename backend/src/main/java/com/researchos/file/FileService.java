@@ -37,6 +37,7 @@ public class FileService {
 
     private static final Logger log = LoggerFactory.getLogger(FileService.class);
     private static final byte[] PDF_MAGIC = {0x25, 0x50, 0x44, 0x46, 0x2D};
+    private static final byte[] ZIP_MAGIC = {0x50, 0x4B, 0x03, 0x04};
     private static final int MAX_PAGE_SIZE = 100;
 
     private final FileMapper fileMapper;
@@ -78,9 +79,14 @@ public class FileService {
         } catch (IOException ex) {
             throw new BusinessException(ResultCode.FILE_PROCESS_FAILED, "读取上传文件失败");
         }
-        if (!hasPdfMagic(bytes)) {
-            throw new BusinessException(ResultCode.PARAM_INVALID, "仅支持 PDF 文件");
+        String originalFilename = multipartFile.getOriginalFilename() == null ? ""
+                : multipartFile.getOriginalFilename().toLowerCase();
+        boolean pdf = originalFilename.endsWith(".pdf") && hasPdfMagic(bytes);
+        boolean docx = originalFilename.endsWith(".docx") && hasZipMagic(bytes);
+        if (!pdf && !docx) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "仅支持 PDF 与 DOCX 文件");
         }
+        String fileType = pdf ? "PDF" : "DOCX";
 
         String checksum = sha256(bytes);
         List<StoredFile> duplicated = fileMapper.selectList(new LambdaQueryWrapper<StoredFile>()
@@ -97,13 +103,14 @@ public class FileService {
         }
 
         String originalName = sanitizeFileName(multipartFile.getOriginalFilename());
-        String storageKey = "projects/" + projectId + "/files/" + UUID.randomUUID().toString().replace("-", "") + ".pdf";
+        String storageKey = "projects/" + projectId + "/files/"
+                + UUID.randomUUID().toString().replace("-", "") + (pdf ? ".pdf" : ".docx");
 
         StoredFile record = new StoredFile();
         record.setProjectId(projectId);
         record.setFolderId(targetFolderId);
         record.setFileName(originalName);
-        record.setFileType("PDF");
+        record.setFileType(fileType);
         record.setFileSize(multipartFile.getSize());
         record.setStorageKey(storageKey);
         record.setChecksum(checksum);
@@ -244,6 +251,13 @@ public class FileService {
             }
         }
         return true;
+    }
+
+    /** DOCX 是 ZIP 容器，检查 PK\\x03\\x04 魔术字节 */
+    private boolean hasZipMagic(byte[] bytes) {
+        return bytes.length >= ZIP_MAGIC.length
+                && bytes[0] == ZIP_MAGIC[0] && bytes[1] == ZIP_MAGIC[1]
+                && bytes[2] == ZIP_MAGIC[2] && bytes[3] == ZIP_MAGIC[3];
     }
 
     private String sha256(byte[] bytes) {

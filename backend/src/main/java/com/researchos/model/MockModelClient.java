@@ -16,6 +16,13 @@ public class MockModelClient implements ModelClient {
 
     @Override
     public String complete(String systemPrompt, String userPrompt) {
+        if (systemPrompt != null && systemPrompt.contains("模型调用演示")) {
+            return "离线模拟回答：我是 mock 模型，用于验证密钥、BaseURL 与调用链路；"
+                    + "在档案中填入真实服务地址与 API Key 后，这里会返回真实模型的回答。";
+        }
+        if (systemPrompt != null && systemPrompt.contains("paperTranslate")) {
+            return translateText();
+        }
         if (systemPrompt != null && systemPrompt.contains("paperSelection")) {
             return selectionText(userPrompt);
         }
@@ -41,6 +48,14 @@ public class MockModelClient implements ModelClient {
             return compareJson();
         }
         return summaryJson();
+    }
+
+    /**
+     * 全文翻译：返回纯文本占位译文，保持与真实实现相同的输出形态，
+     * 便于离线模式下验证分段、断点续译与缓存链路。
+     */
+    private String translateText() {
+        return "离线模拟译文：本段为占位翻译，接入真实模型后会输出符合学术表达的目标语言译文。";
     }
 
     /**

@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import type { ChatMessage, CitationItem } from '@/types/assistant'
+import type { ChatMessage, CitationItem, GlossaryHit } from '@/types/assistant'
 
 interface Props {
   message: ChatMessage
   content: string
   citations: CitationItem[]
+  /** 本次回答中被重述的项目术语，空数组表示没有命中 */
+  glossaryHits?: GlossaryHit[]
   isLastAssistant: boolean
   streaming: boolean
   stageLabel: string
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { glossaryHits: () => [] })
 
 const emit = defineEmits<{
   regenerate: [message: ChatMessage]
@@ -75,6 +77,23 @@ async function copyAnswer(): Promise<void> {
       <p v-else-if="isAssistant() && message.status === 'FAILED'" class="message-hint message-hint--danger">
         {{ message.content || '生成失败，请重新生成' }}
       </p>
+    </div>
+
+    <div v-if="isAssistant() && glossaryHits.length > 0" class="message-glossary">
+      <span class="glossary-label">术语重述</span>
+      <el-popover
+        v-for="hit in glossaryHits"
+        :key="hit.id"
+        trigger="click"
+        placement="top"
+        :width="260"
+      >
+        <template #reference>
+          <button type="button" class="glossary-chip">{{ hit.term }}</button>
+        </template>
+        <p class="glossary-def">{{ hit.definition || '暂无释义' }}</p>
+        <p class="glossary-meta">本次命中：{{ hit.matchedText }}</p>
+      </el-popover>
     </div>
 
     <div v-if="isAssistant() && citations.length > 0" class="message-citations">
@@ -167,6 +186,47 @@ async function copyAnswer(): Promise<void> {
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-3);
+}
+
+.message-glossary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin-top: var(--space-2);
+}
+
+.glossary-label {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.glossary-chip {
+  padding: 1px var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background-color: var(--color-bg-page);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.glossary-chip:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.glossary-def {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+  color: var(--color-text-primary);
+}
+
+.glossary-meta {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
 }
 
 .citation-chip {

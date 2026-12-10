@@ -96,9 +96,9 @@ public class LiteratureAnalysisService {
     }
 
     /**
-     * 任务执行入口：返回最终落库状态（COMPLETED / PARTIAL）。
+     * 任务执行入口：返回最终落库状态与摘要编号（COMPLETED / PARTIAL）。
      */
-    public String generateSummaryForTask(Long paperId, Long userId) {
+    public SummaryTaskResult generateSummaryForTask(Long paperId, Long userId) {
         Paper paper = paperMapper.selectById(paperId);
         if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
             throw new BusinessException(ResultCode.NOT_FOUND, "文献不存在或已删除");
@@ -117,17 +117,19 @@ public class LiteratureAnalysisService {
             parsed = tryParseJson(raw);
         }
         if (parsed != null && parsed.keySet().containsAll(REQUIRED_SUMMARY_FIELDS)) {
-            insertSummary(paperId, TYPE_STRUCTURED, JsonUtils.toJson(parsed), "COMPLETED", userId);
+            Long summaryId = insertSummary(paperId, TYPE_STRUCTURED, JsonUtils.toJson(parsed),
+                    "COMPLETED", userId);
             archiveSummaryReport(paper, userId, parsed);
-            return "COMPLETED";
+            return new SummaryTaskResult("COMPLETED", summaryId);
         }
         Map<String, Object> fallback = new LinkedHashMap<>();
         fallback.put("rawText", raw);
         fallback.put("notice", "模型输出不是合法结构化 JSON，已保留原文供人工修正");
-        insertSummary(paperId, TYPE_STRUCTURED, JsonUtils.toJson(fallback), "PARTIAL", userId);
+        Long summaryId = insertSummary(paperId, TYPE_STRUCTURED, JsonUtils.toJson(fallback),
+                "PARTIAL", userId);
         archiveSummaryReport(paper, userId, fallback);
         log.warn("摘要输出不合法，已降级为 PARTIAL paperId={}", paperId);
-        return "PARTIAL";
+        return new SummaryTaskResult("PARTIAL", summaryId);
     }
 
     /**
@@ -260,7 +262,7 @@ public class LiteratureAnalysisService {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    private void insertSummary(Long paperId, String summaryType, String contentJson,
+    private Long insertSummary(Long paperId, String summaryType, String contentJson,
                                String status, Long userId) {
         PaperSummary latest = findLatest(paperId, summaryType);
         int nextVersion = latest == null || latest.getVersion() == null ? 1 : latest.getVersion() + 1;
@@ -274,6 +276,7 @@ public class LiteratureAnalysisService {
         summary.setStatus(status);
         summary.setCreatedBy(userId);
         paperSummaryMapper.insert(summary);
+        return summary.getId();
     }
 
     /**
@@ -313,5 +316,9 @@ public class LiteratureAnalysisService {
     private String modelLabel() {
         return "mock".equalsIgnoreCase(modelProperties.getProvider())
                 ? "mock(离线)" : modelProperties.getChatModel();
+    }
+
+    /** 摘要任务结果：状态用于任务提示，摘要编号用于回写 Agent 运行产物 */
+    public record SummaryTaskResult(String status, Long summaryId) {
     }
 }

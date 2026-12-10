@@ -9,6 +9,7 @@ import type { SettingsProfile } from '@/types/settings'
 import StateWrapper from '@/components/common/StateWrapper.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
+import SettingsNav from '@/components/settings/SettingsNav.vue'
 
 const session = useSessionStore()
 const loading = ref(true)
@@ -86,6 +87,7 @@ onMounted(loadProfile)
 
 <template>
   <section class="settings-page">
+    <SettingsNav />
     <header class="page-header">
       <p class="eyebrow">Account</p>
       <h2 class="page-title">个人科研档案</h2>

@@ -81,6 +81,7 @@ function buildPaper(file: FileItem): Paper {
   return {
     id: PAPER_ID_OFFSET + file.id,
     fileId: file.id,
+    fileType: 'PDF',
     title: file.fileName.replace(/\.pdf$/i, ''),
     authors: ['张明', '李思远'],
     abstractText:

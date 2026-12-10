@@ -104,7 +104,7 @@ public class QuotaService {
     // ------------------------------------------------------------------ 公共消耗入口
 
     /**
-     * 扣除当月 AI 额度并写用量流水。额度不足抛 42900「AI 额度不足」，由调用方决定是否补偿。
+     * 扣除当月 AI 额度并写用量流水。额度不足抛 42212「AI 额度不足」，由调用方决定是否补偿。
      */
     @Transactional(rollbackFor = Exception.class)
     public void consume(Long userId, String businessType, int amount, String note) {
@@ -130,7 +130,7 @@ public class QuotaService {
                 .apply("used_quota + {0} <= monthly_quota", amount)
                 .setSql("used_quota = used_quota + " + amount));
         if (updated == 0) {
-            throw new BusinessException(ResultCode.RATE_LIMITED, "AI 额度不足");
+            throw new BusinessException(ResultCode.QUOTA_EXCEEDED, "AI 额度不足");
         }
 
         AiUsage usage = new AiUsage();

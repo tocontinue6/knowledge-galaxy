@@ -18,6 +18,10 @@ public class ModelProperties {
     private String embeddingModel = "text-embedding-v4";
     private int embeddingDim = 1024;
     private int timeoutMs = 60000;
+    /** 平台默认模型的每千输入 token 价格（微分），仅用于用量预估展示 */
+    private long inputPriceMicros = 0;
+    /** 平台默认模型的每千输出 token 价格（微分），仅用于用量预估展示 */
+    private long outputPriceMicros = 0;
 
     public String getProvider() {
         return provider;
@@ -73,5 +77,21 @@ public class ModelProperties {
 
     public void setTimeoutMs(int timeoutMs) {
         this.timeoutMs = timeoutMs;
+    }
+
+    public long getInputPriceMicros() {
+        return inputPriceMicros;
+    }
+
+    public void setInputPriceMicros(long inputPriceMicros) {
+        this.inputPriceMicros = inputPriceMicros;
+    }
+
+    public long getOutputPriceMicros() {
+        return outputPriceMicros;
+    }
+
+    public void setOutputPriceMicros(long outputPriceMicros) {
+        this.outputPriceMicros = outputPriceMicros;
     }
 }

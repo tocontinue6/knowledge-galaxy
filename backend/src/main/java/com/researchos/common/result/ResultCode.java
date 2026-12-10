@@ -10,6 +10,7 @@ public enum ResultCode {
 
     PARAM_INVALID(40000, "请求参数格式错误", 400),
     PARAM_VALIDATION_FAILED(40001, "参数校验失败", 400),
+    UNSUPPORTED_DOCUMENT_TYPE(40004, "不支持的文档类型", 400),
 
     AUTH_REQUIRED(40100, "未登录或登录状态已失效", 401),
     AUTH_INVALID_CREDENTIALS(40101, "邮箱或密码错误", 401),
@@ -22,8 +23,12 @@ public enum ResultCode {
 
     STATE_CONFLICT(40900, "当前状态不允许该操作", 409),
     VERSION_CONFLICT(40901, "数据已被修改，请刷新后重试", 409),
+    DOCUMENT_ACTION_RUNNING(40902, "同类文档动作正在进行中", 409),
 
     BUSINESS_RULE_VIOLATION(42200, "业务规则校验失败", 422),
+    BUDGET_CONFIRM_REQUIRED(42210, "预估用量超出阈值，请确认后重试", 422),
+    MODEL_PROFILE_UNAVAILABLE(42211, "模型档案不可用", 422),
+    QUOTA_EXCEEDED(42212, "AI 额度不足", 422),
 
     RATE_LIMITED(42900, "请求过于频繁，请稍后再试", 429),
 

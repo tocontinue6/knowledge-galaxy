@@ -7,6 +7,7 @@ import com.researchos.common.result.Result;
 import com.researchos.literature.dto.GlobalPaperItem;
 import com.researchos.literature.dto.OutlineItem;
 import com.researchos.literature.dto.PaperPageResponse;
+import com.researchos.literature.dto.PaperParagraphResponse;
 import com.researchos.literature.dto.PaperResponse;
 import com.researchos.literature.dto.PaperUpdateRequest;
 import io.swagger.v3.oas.annotations.Operation;
@@ -58,8 +59,15 @@ public class PaperController {
         return Result.success(paperService.get(id, principal.userId(), principal.roleCode()));
     }
 
-    @Operation(summary = "人工修正文献元数据")
+    @Operation(summary = "DOCX 段落列表（段落序号、标题路径与正文）")
     @WebLog
+    @GetMapping("/papers/{id}/paragraphs")
+    public Result<List<PaperParagraphResponse>> paragraphs(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable Long id) {
+        return Result.success(paperService.paragraphs(id, principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "人工修正文献元数据")    @WebLog
     @PutMapping("/papers/{id}")
     public Result<PaperResponse> update(@AuthenticationPrincipal AuthPrincipal principal,
                                         @PathVariable Long id,

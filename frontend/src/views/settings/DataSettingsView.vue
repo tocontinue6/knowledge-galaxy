@@ -7,6 +7,7 @@ import { isApiError } from '@/request/error'
 import { useSessionStore } from '@/stores/session'
 import { formatDateTime } from '@/utils/format'
 import type { AuditLogItem, ExportSummary, TaskCleanupResult } from '@/types/settings'
+import SettingsNav from '@/components/settings/SettingsNav.vue'
 
 const session = useSessionStore()
 const isAdmin = computed(() => session.role === 'ADMIN')
@@ -100,6 +101,7 @@ onMounted(() => {
 
 <template>
   <section class="settings-page">
+    <SettingsNav />
     <header class="page-header">
       <h2 class="page-title">数据设置</h2>
       <p class="page-desc">查看数据规模、清理终态任务；管理员可查询审计日志。</p>

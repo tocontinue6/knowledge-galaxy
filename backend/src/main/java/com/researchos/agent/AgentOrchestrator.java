@@ -4,16 +4,26 @@ import com.researchos.agent.tool.IntentDetector;
 import com.researchos.agent.tool.ToolContext;
 import com.researchos.agent.tool.ToolRegistry;
 import com.researchos.agent.tool.ToolResult;
+import com.researchos.agent.usage.RunUsageService;
+import com.researchos.agent.dto.RunContext;
 import com.researchos.citation.CitationService;
 import com.researchos.citation.CitationService.ModelCitation;
+import com.researchos.common.exception.BusinessException;
+import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
 import com.researchos.conversation.Message;
 import com.researchos.conversation.dto.CitationResponse;
 import com.researchos.conversation.mapper.MessageMapper;
+import com.researchos.glossary.GlossaryService;
+import com.researchos.glossary.GlossaryService.Restatement;
 import com.researchos.literature.Paper;
 import com.researchos.model.ModelClient;
+import com.researchos.model.ModelClientFactory;
+import com.researchos.model.ModelProfile;
+import com.researchos.model.ModelProfileService;
 import com.researchos.model.ModelProperties;
 import com.researchos.model.PromptTemplates;
+import com.researchos.quota.QuotaService;
 import com.researchos.retrieval.dto.RetrievalItem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,13 +58,20 @@ public class AgentOrchestrator {
     private final ModelProperties modelProperties;
     private final CitationService citationService;
     private final AgentEventPublisher eventPublisher;
+    private final ModelProfileService modelProfileService;
+    private final ModelClientFactory modelClientFactory;
+    private final RunUsageService runUsageService;
+    private final QuotaService quotaService;
+    private final GlossaryService glossaryService;
 
     public AgentOrchestrator(AgentRunService agentRunService,
                              com.researchos.agent.mapper.AgentRunMapper runMapper,
                              MessageMapper messageMapper, ToolRegistry toolRegistry,
                              ModelClient modelClient, PromptTemplates promptTemplates,
                              ModelProperties modelProperties, CitationService citationService,
-                             AgentEventPublisher eventPublisher) {
+                             AgentEventPublisher eventPublisher, ModelProfileService modelProfileService,
+                             ModelClientFactory modelClientFactory, RunUsageService runUsageService,
+                             QuotaService quotaService, GlossaryService glossaryService) {
         this.agentRunService = agentRunService;
         this.runMapper = runMapper;
         this.messageMapper = messageMapper;
@@ -64,6 +81,11 @@ public class AgentOrchestrator {
         this.modelProperties = modelProperties;
         this.citationService = citationService;
         this.eventPublisher = eventPublisher;
+        this.modelProfileService = modelProfileService;
+        this.modelClientFactory = modelClientFactory;
+        this.runUsageService = runUsageService;
+        this.quotaService = quotaService;
+        this.glossaryService = glossaryService;
     }
 
     public void execute(Long runId, String roleCode) {
@@ -96,6 +118,11 @@ public class AgentOrchestrator {
                 return;
             }
 
+            Restatement restatement = restateGlossary(run);
+            if (agentRunService.isCancelled(runId)) {
+                return;
+            }
+
             agentRunService.updateStage(runId, "GENERATING");
             publish(runId, "agent_status", map("stage", "GENERATING", "label", "生成回答"));
 
@@ -106,7 +133,12 @@ public class AgentOrchestrator {
                 return;
             }
 
-            QaResult qa = generateAnswer(run, context);
+            Execution execution = resolveExecution(run);
+            if ("PLATFORM".equals(execution.billSource())) {
+                quotaService.consume(run.getUserId(), "CHAT", 1, "Agent 对话");
+            }
+            RunContext runContext = parseContext(run);
+            QaResult qa = generateAnswer(run, context, execution.client(), restatement, runContext);
             streamAnswer(run, message.getId(), qa.answer());
             if (agentRunService.isCancelled(runId)) {
                 return;
@@ -114,17 +146,21 @@ public class AgentOrchestrator {
 
             agentRunService.updateStage(runId, "VALIDATING");
             publish(runId, "agent_status", map("stage", "VALIDATING", "label", "校验引用"));
-            List<CitationResponse> citations = citationService.validateAndSave(message.getId(),
-                    run.getProjectId(), qa.citations(), items);
+            List<CitationResponse> citations = new ArrayList<>(citationService.validateAndSave(
+                    message.getId(), run.getProjectId(), qa.citations(), items));
+            ensureSelectionCitation(run, message.getId(), runContext, citations);
             for (CitationResponse citation : citations) {
                 publish(runId, "citation", map(
                         "citationId", String.valueOf(citation.id()),
                         "paperId", String.valueOf(citation.paperId()),
                         "paperTitle", citation.paperTitle(),
                         "pageNumber", citation.pageNumber(),
+                        "paragraphIndex", citation.paragraphIndex(),
                         "evidenceText", citation.evidenceText(),
                         "score", citation.score() == null ? 0d : citation.score().doubleValue()));
             }
+
+            recordUsage(run, execution, qa, runContext);
 
             if (IntentDetector.KNOWLEDGE_WRITE.equals(run.getAgentType())) {
                 recordPendingWrite(run);
@@ -137,12 +173,14 @@ public class AgentOrchestrator {
                 eventPublisher.finish(runId);
                 return;
             }
-            complete(run, message);
+            complete(run, message, execution.modelName());
         } catch (RuntimeException ex) {
             log.warn("Agent 运行失败 runId={} cause={}", runId, ex.getMessage());
-            agentRunService.markFailed(runId, String.valueOf(AGENT_FAILED_CODE), ex.getMessage());
+            ResultCode code = ex instanceof BusinessException business
+                    ? business.getResultCode() : ResultCode.AGENT_RUN_FAILED;
+            agentRunService.markFailed(runId, String.valueOf(code.getCode()), ex.getMessage());
             updateMessageStatus(message.getId(), "FAILED");
-            publish(runId, "run_failed", map("code", AGENT_FAILED_CODE,
+            publish(runId, "run_failed", map("code", code.getCode(),
                     "message", safe(ex.getMessage()), "retryable", true));
             eventPublisher.finish(runId);
         }
@@ -154,6 +192,11 @@ public class AgentOrchestrator {
 
         if (IntentDetector.TASK_STATUS.equals(type)) {
             executeTool(run, context, "get_task_status", Map.of());
+            return;
+        }
+
+        if (IntentDetector.SELECTION_ASK.equals(type)) {
+            runSelectionTools(run, context);
             return;
         }
 
@@ -172,12 +215,79 @@ public class AgentOrchestrator {
 
         executeTool(run, context, "search_papers", map("query", run.getInputText()));
 
+        attachFirstChunkEvidence(run, context);
+    }
+
+    /**
+     * 选区提问的工具链：只读所选文献，检索也限定在该文献内，
+     * 选区文本检索不到时退回问题本身，保证证据与引用落在同一篇文献。
+     */
+    private void runSelectionTools(AgentRun run, ToolContext context) {
+        RunContext selection = parseContext(run);
+        if (selection == null || selection.paperId() == null) {
+            return;
+        }
+        Long paperId = selection.paperId();
+        executeTool(run, context, "get_paper_detail", map("paperId", paperId));
+        executeTool(run, context, "get_paper_chunks", map("paperId", paperId));
+        String selectionQuery = selectionQuery(selection);
+        executeTool(run, context, "search_papers",
+                map("query", selectionQuery.isEmpty() ? run.getInputText() : selectionQuery,
+                        "paperId", paperId));
+        if (context.getRetrievalItems().isEmpty()) {
+            executeTool(run, context, "search_papers",
+                    map("query", run.getInputText(), "paperId", paperId));
+        }
+        attachFirstChunkEvidence(run, context);
+    }
+
+    /** 把首个召回分块的原文补进上下文，保证回答有可引用的具体证据 */
+    private void attachFirstChunkEvidence(AgentRun run, ToolContext context) {
         List<RetrievalItem> items = context.getRetrievalItems();
-        if (!items.isEmpty()) {
-            RetrievalItem first = items.get(0);
-            if ("CHUNK".equals(first.type()) && first.chunkId() != null) {
-                executeTool(run, context, "get_citation_evidence", map("chunkId", first.chunkId()));
-            }
+        if (items.isEmpty()) {
+            return;
+        }
+        RetrievalItem first = items.get(0);
+        if ("CHUNK".equals(first.type()) && first.chunkId() != null) {
+            executeTool(run, context, "get_citation_evidence", map("chunkId", first.chunkId()));
+        }
+    }
+
+    /** 检索用选区文本：过长会拖慢关键词召回，只取前 500 字 */
+    private String selectionQuery(RunContext selection) {
+        String text = selection.selectionText() == null ? "" : selection.selectionText().trim();
+        if (text.isEmpty()) {
+            return "";
+        }
+        return text.length() > 500 ? text.substring(0, 500) : text;
+    }
+
+    private RunContext parseContext(AgentRun run) {
+        if (run.getContextJson() == null || run.getContextJson().isBlank()) {
+            return null;
+        }
+        try {
+            return JsonUtils.fromJson(run.getContextJson(), RunContext.class);
+        } catch (RuntimeException ex) {
+            log.warn("运行上下文解析失败 runId={} cause={}", run.getId(), ex.getMessage());
+            return null;
+        }
+    }
+
+    /** 选区提问必须至少有一条来自所选文献的引用，缺失时补一条分块或段落证据 */
+    private void ensureSelectionCitation(AgentRun run, Long messageId, RunContext context,
+                                         List<CitationResponse> citations) {
+        if (context == null || context.paperId() == null || citations.stream()
+                .anyMatch(citation -> context.paperId().equals(citation.paperId()))) {
+            return;
+        }
+        CitationResponse extra = context.paragraphSelection()
+                ? citationService.ensureParagraphCitation(messageId, run.getProjectId(),
+                        context.paperId(), context.paragraphIndex())
+                : citationService.ensurePaperCitation(messageId, run.getProjectId(),
+                        context.paperId(), context.pageFrom(), context.pageTo());
+        if (extra != null) {
+            citations.add(extra);
         }
     }
 
@@ -221,19 +331,85 @@ public class AgentOrchestrator {
                 "toolName", "create_knowledge_draft", "success", true, "durationMs", 0));
     }
 
-    private QaResult generateAnswer(AgentRun run, ToolContext context) {
-        String userPrompt = "用户问题：" + safe(run.getInputText())
-                + "\n\n可用证据（编号即 chunkId）：\n" + context.getRetrievalContext();
-        String raw = modelClient.complete(promptTemplates.qa(), userPrompt);
-        QaResult parsed = parseQa(raw);
+    /**
+     * 上下文重述：命中项目术语表或疑似缩写时，先把问句改写为无歧义表述，
+     * 并把命中术语写入运行上下文与事件流，供前端在回答下方展示释义。
+     * 重述失败不影响回答，降级为原始问句。
+     */
+    private Restatement restateGlossary(AgentRun run) {
+        try {
+            Restatement restatement = glossaryService.restate(run.getProjectId(), run.getInputText());
+            if (restatement.isEmpty()) {
+                return restatement;
+            }
+            agentRunService.updateStage(run.getId(), "RESTATING");
+            publish(run.getId(), "agent_status", map("stage", "RESTATING", "label", "术语重述"));
+            saveGlossaryContext(run, restatement);
+            publish(run.getId(), "glossary_restated", map("terms", restatement.hits()));
+            return restatement;
+        } catch (RuntimeException ex) {
+            log.warn("术语重述失败 runId={} cause={}", run.getId(), ex.getMessage());
+            return GlossaryService.EMPTY_RESTATEMENT;
+        }
+    }
+
+    /** 重述结果合并进运行上下文，保留选区等既有字段，避免覆盖 */
+    private void saveGlossaryContext(AgentRun run, Restatement restatement) {
+        RunContext current = parseContext(run);
+        RunContext base = current == null ? RunContext.EMPTY : current;
+        agentRunService.saveContext(run.getId(), JsonUtils.toJson(base.withGlossary(restatement.hits())));
+    }
+
+    private QaResult generateAnswer(AgentRun run, ToolContext context, ModelClient client,
+                                    Restatement restatement, RunContext runContext) {
+        StringBuilder prompt = new StringBuilder();
+        appendSelectionBlock(prompt, runContext);
+        prompt.append("用户问题：")
+                .append(restatement.isEmpty() ? safe(run.getInputText()) : restatement.restatedText());
+        if (!restatement.isEmpty()) {
+            prompt.append("\n\n术语重述（回答中请用「术语」标注下列被重述的术语）：\n")
+                    .append(restatement.contextBlock());
+        }
+        prompt.append("\n\n可用证据（编号即 chunkId）：\n").append(context.getRetrievalContext());
+        String userPrompt = prompt.toString();
+        String raw = client.complete(promptTemplates.qa(), userPrompt);
+        QaResult parsed = parseQa(raw, userPrompt.length());
         if (parsed == null) {
             String answer = raw == null || raw.isBlank() ? INSUFFICIENT_ANSWER : raw.trim();
-            return new QaResult(answer, List.of());
+            return new QaResult(answer, List.of(), userPrompt.length());
         }
         return parsed;
     }
 
-    private QaResult parseQa(String raw) {
+    /** 选区提问的原文与位置约束：PDF 用页码，DOCX 用标题路径/段落；回答必须基于所选文献 */
+    private void appendSelectionBlock(StringBuilder prompt, RunContext runContext) {
+        if (runContext == null || runContext.selectionText() == null
+                || runContext.selectionText().isBlank()) {
+            return;
+        }
+        if (runContext.paragraphSelection()) {
+            prompt.append("用户在 Word 文献#").append(runContext.paperId());
+            if (runContext.titlePath() != null && !runContext.titlePath().isBlank()) {
+                prompt.append(" 的标题路径「").append(runContext.titlePath()).append("」");
+            }
+            prompt.append(" 第").append(runContext.paragraphIndex()).append(" 段");
+            if (runContext.charOffset() != null) {
+                prompt.append("（字符偏移 ").append(runContext.charOffset()).append("）");
+            }
+            prompt.append("选中了以下原文：\n").append(runContext.selectionText().trim())
+                    .append("\n\n回答必须基于所选文献，并优先引用该段落对应的分块。\n\n");
+            return;
+        }
+        prompt.append("用户在文献#").append(runContext.paperId())
+                .append(" 第").append(runContext.pageFrom()).append("页");
+        if (runContext.pageTo() != null && !runContext.pageTo().equals(runContext.pageFrom())) {
+            prompt.append("至第").append(runContext.pageTo()).append("页");
+        }
+        prompt.append("选中了以下原文：\n").append(runContext.selectionText().trim())
+                .append("\n\n回答必须基于所选文献，并优先引用选中页对应的分块。\n\n");
+    }
+
+    private QaResult parseQa(String raw, int promptChars) {
         if (raw == null) {
             return null;
         }
@@ -265,7 +441,7 @@ public class AgentOrchestrator {
                         map.get("quote") == null ? "" : String.valueOf(map.get("quote"))));
             }
         }
-        return new QaResult(answer, citations);
+        return new QaResult(answer, citations, promptChars);
     }
 
     private void streamAnswer(AgentRun run, Long messageId, String answer) {
@@ -289,6 +465,10 @@ public class AgentOrchestrator {
     }
 
     private void complete(AgentRun run, Message message) {
+        complete(run, message, resolveModelName());
+    }
+
+    private void complete(AgentRun run, Message message, String modelName) {
         if (agentRunService.isCancelled(run.getId())) {
             return;
         }
@@ -296,11 +476,46 @@ public class AgentOrchestrator {
         Message patch = new Message();
         patch.setId(message.getId());
         patch.setStatus("COMPLETED");
-        patch.setModelName(resolveModelName());
+        patch.setModelName(modelName);
         messageMapper.updateById(patch);
         publish(run.getId(), "run_completed", map("messageId", String.valueOf(message.getId()),
                 "usage", Map.of()));
         eventPublisher.finish(run.getId());
+    }
+
+    /** 平台模型走全局客户端；BYOK 档案按运行记录解析，档案不可用时抛 42211。 */
+    private Execution resolveExecution(AgentRun run) {
+        if (run.getModelProfileId() == null) {
+            return new Execution(modelClient, modelProperties.getChatModel(), null, "PLATFORM",
+                    modelProperties.getInputPriceMicros(), modelProperties.getOutputPriceMicros());
+        }
+        ModelProfile profile = modelProfileService.requireUsable(run.getUserId(), run.getModelProfileId());
+        ModelClient client = modelClientFactory.create(profile);
+        String billSource = profile.getUserId() != null && profile.getUserId() == 0L
+                ? "PLATFORM" : "BYOK";
+        return new Execution(client, profile.getModelName(), profile.getId(), billSource,
+                profile.getInputPriceMicros() == null ? 0L : profile.getInputPriceMicros(),
+                profile.getOutputPriceMicros() == null ? 0L : profile.getOutputPriceMicros());
+    }
+
+    /** 用量按字符数折算 token；写入失败只告警，不影响回答。 */
+    private void recordUsage(AgentRun run, Execution execution, QaResult qa, RunContext context) {
+        try {
+            String action = context != null && context.paperId() != null ? "SELECTION_ASK" : "CHAT";
+            int promptTokens = estimateTokens(qa.promptChars());
+            int completionTokens = estimateTokens(qa.answer().length());
+            long costMicros = (promptTokens * execution.inputPriceMicros()
+                    + completionTokens * execution.outputPriceMicros()) / 1000;
+            runUsageService.record(run.getId(), null, run.getUserId(), execution.profileId(),
+                    execution.billSource(), execution.modelName(), action, promptTokens,
+                    completionTokens, costMicros);
+        } catch (RuntimeException ex) {
+            log.warn("用量记录失败 runId={} cause={}", run.getId(), ex.getMessage());
+        }
+    }
+
+    private int estimateTokens(int chars) {
+        return (int) Math.ceil(chars / 1.6);
     }
 
     private void updateMessageContent(Long messageId, String content) {
@@ -348,6 +563,10 @@ public class AgentOrchestrator {
         return result;
     }
 
-    private record QaResult(String answer, List<ModelCitation> citations) {
+    private record QaResult(String answer, List<ModelCitation> citations, int promptChars) {
+    }
+
+    private record Execution(ModelClient client, String modelName, Long profileId,
+                             String billSource, long inputPriceMicros, long outputPriceMicros) {
     }
 }

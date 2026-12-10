@@ -32,7 +32,9 @@ export interface CitationPayload {
   citationId: string
   paperId: string
   paperTitle: string
-  pageNumber: number
+  pageNumber: number | null
+  /** DOCX 引用返回段落序号；PDF 为 null */
+  paragraphIndex?: number | null
   evidenceText: string
   score: number
 }
@@ -41,6 +43,18 @@ export interface RunUsage {
   promptTokens?: number
   completionTokens?: number
   totalTokens?: number
+}
+
+/** 术语重述：本次回答中命中的术语与疑似缩写 */
+export interface GlossaryRestatedPayload {
+  terms: Array<{
+    id: number
+    term: string
+    matchedText: string
+    definition: string | null
+    status: string
+    aliases: string[]
+  }>
 }
 
 export interface RunCompletedPayload {
@@ -62,6 +76,7 @@ export interface AgentEventMap {
   tool_completed: ToolCompletedPayload
   content_delta: ContentDeltaPayload
   citation: CitationPayload
+  glossary_restated: GlossaryRestatedPayload
   run_completed: RunCompletedPayload
   run_failed: RunFailedPayload
 }
@@ -96,6 +111,7 @@ const EVENT_TYPES: readonly AgentEventType[] = [
   'tool_completed',
   'content_delta',
   'citation',
+  'glossary_restated',
   'run_completed',
   'run_failed',
 ]

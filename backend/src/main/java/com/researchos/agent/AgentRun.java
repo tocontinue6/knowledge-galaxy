@@ -20,7 +20,12 @@ public class AgentRun {
     private Long conversationId;
     private Long userId;
     private String agentType;
+    private Long modelProfileId;
+    /** 后台文档任务编号；同步问答为空 */
+    private Long taskId;
     private String inputText;
+    /** 文档动作上下文：paperId/selection/glossaryHits/modelProfileId */
+    private String contextJson;
     private String status;
     private String currentStage;
     private String errorCode;
@@ -70,12 +75,36 @@ public class AgentRun {
         this.agentType = agentType;
     }
 
+    public Long getModelProfileId() {
+        return modelProfileId;
+    }
+
+    public void setModelProfileId(Long modelProfileId) {
+        this.modelProfileId = modelProfileId;
+    }
+
+    public Long getTaskId() {
+        return taskId;
+    }
+
+    public void setTaskId(Long taskId) {
+        this.taskId = taskId;
+    }
+
     public String getInputText() {
         return inputText;
     }
 
     public void setInputText(String inputText) {
         this.inputText = inputText;
+    }
+
+    public String getContextJson() {
+        return contextJson;
+    }
+
+    public void setContextJson(String contextJson) {
+        this.contextJson = contextJson;
     }
 
     public String getStatus() {

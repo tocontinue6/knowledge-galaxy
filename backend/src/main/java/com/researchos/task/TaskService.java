@@ -100,6 +100,48 @@ public class TaskService {
     }
 
     /**
+     * 全文翻译任务。同一份译文存在进行中任务时直接复用；
+     * businessId 为 biz_document_translation.id，便于断点续译。
+     */
+    public TaskRecord createTranslateTask(Long userId, Long projectId, Long translationId) {
+        return createDocumentTask(userId, projectId, "TRANSLATE", translationId, 2);
+    }
+
+    /**
+     * 文献内链接收集任务。同一文献存在进行中任务时直接复用。
+     */
+    public TaskRecord createLinkTask(Long userId, Long projectId, Long paperId) {
+        return createDocumentTask(userId, projectId, "COLLECT_LINKS", paperId, 2);
+    }
+
+    private TaskRecord createDocumentTask(Long userId, Long projectId, String taskType,
+                                          Long businessId, int maxRetry) {
+        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, taskType)
+                .eq(TaskRecord::getBusinessId, businessId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS)
+                .last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setTaskType(taskType);
+        task.setBusinessId(businessId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(maxRetry);
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("{} 任务已创建 taskId={} businessId={}", taskType, task.getId(), businessId);
+        return task;
+    }
+
+    /**
      * 知识抽取任务。同一文献存在进行中的抽取任务时直接复用。
      */
     public TaskRecord createKnowledgeTask(Long projectId, Long userId, Long paperId) {

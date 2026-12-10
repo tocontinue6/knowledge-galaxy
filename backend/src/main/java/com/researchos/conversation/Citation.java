@@ -20,6 +20,8 @@ public class Citation {
     private Long paperId;
     private Long chunkId;
     private Integer pageNumber;
+    /** DOCX 段落序号（1 起）；PDF 引用为空 */
+    private Integer paragraphIndex;
     private String evidenceText;
     private BigDecimal score;
     private LocalDateTime createdAt;
@@ -63,6 +65,14 @@ public class Citation {
 
     public void setPageNumber(Integer pageNumber) {
         this.pageNumber = pageNumber;
+    }
+
+    public Integer getParagraphIndex() {
+        return paragraphIndex;
+    }
+
+    public void setParagraphIndex(Integer paragraphIndex) {
+        this.paragraphIndex = paragraphIndex;
     }
 
     public String getEvidenceText() {

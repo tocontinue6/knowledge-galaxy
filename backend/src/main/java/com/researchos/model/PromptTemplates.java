@@ -21,6 +21,7 @@ public class PromptTemplates {
     private final String selectionTemplate;
     private final String learningPathTemplate;
     private final String citationIntentTemplate;
+    private final String translateTemplate;
 
     public PromptTemplates() {
         this.summaryTemplate = load("prompts/literature-summary.md");
@@ -32,6 +33,7 @@ public class PromptTemplates {
         this.selectionTemplate = load("prompts/paper-selection.md");
         this.learningPathTemplate = load("prompts/learning-path.md");
         this.citationIntentTemplate = load("prompts/citation-intent.md");
+        this.translateTemplate = load("prompts/paper-translate.md");
     }
 
     public String summary() {
@@ -71,6 +73,11 @@ public class PromptTemplates {
     /** 参考文献引用意图分析，输出 JSON */
     public String citationIntent() {
         return citationIntentTemplate;
+    }
+
+    /** 全文翻译（段落级），输出纯文本译文 */
+    public String translate() {
+        return translateTemplate;
     }
 
     private String load(String path) {

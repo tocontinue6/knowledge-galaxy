@@ -27,6 +27,7 @@ import PdfAiPanel from '@/components/pdf/PdfAiPanel.vue'
 import PdfCanvas from '@/components/pdf/PdfCanvas.vue'
 import PdfOutlinePanel from '@/components/pdf/PdfOutlinePanel.vue'
 import PdfToolbar from '@/components/pdf/PdfToolbar.vue'
+import DocxReaderPanel from '@/components/docx/DocxReaderPanel.vue'
 
 /** 缩放步长与上下限，1 表示铺满可用宽度（适应宽度） */
 const ZOOM_STEP = 0.1
@@ -52,6 +53,12 @@ const initialReadingStatus = computed(() =>
 /** 从摘要证据跳转进入时的目标页，页码为 PDF 物理页序号 */
 const initialPage = computed(() => {
   const raw = route.query.page
+  const value = Number(Array.isArray(raw) ? raw[0] : raw)
+  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
+})
+/** DOCX 引用跳转目标段落序号（1 起） */
+const initialParagraph = computed(() => {
+  const raw = route.query.paragraph
   const value = Number(Array.isArray(raw) ? raw[0] : raw)
   return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
 })
@@ -349,6 +356,11 @@ async function loadPaper(): Promise<void> {
     if (result.parseStatus !== 'COMPLETED') {
       return
     }
+    // DOCX 走段落阅读器，不加载 PDF 二进制与目录
+    if (result.fileType === 'DOCX') {
+      void markReadingIfUnread()
+      return
+    }
     if (initialPage.value > 0) {
       pageNumber.value = Math.min(Math.max(initialPage.value, 1), result.pageCount ?? initialPage.value)
     }
@@ -421,7 +433,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="reader-page">
+  <DocxReaderPanel
+    v-if="paper && paper.fileType === 'DOCX'"
+    :paper="paper"
+    :project-id="projectId"
+    :initial-paragraph="initialParagraph"
+  />
+  <section v-else class="reader-page">
     <div v-if="paperLoading" class="reader-state">
       <LoadingSkeleton :rows="8" />
     </div>
@@ -517,6 +535,8 @@ onBeforeUnmount(() => {
               :page-number="pageNumber"
               :project-id="projectId"
               :selected-text="selectedText"
+              :rects="selection?.rects ?? []"
+              @jump-page="goToPage"
             />
           </div>
 

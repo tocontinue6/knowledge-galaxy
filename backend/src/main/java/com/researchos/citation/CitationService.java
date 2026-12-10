@@ -88,20 +88,76 @@ public class CitationService {
 
         List<CitationResponse> responses = new ArrayList<>(validated.size());
         for (Validated item : validated) {
-            Citation row = new Citation();
-            row.setMessageId(messageId);
-            row.setPaperId(item.paperId());
-            row.setChunkId(item.chunkId());
-            row.setPageNumber(item.pageNumber());
-            row.setEvidenceText(item.evidenceText());
-            row.setScore(BigDecimal.valueOf(item.score()).setScale(4, RoundingMode.HALF_UP));
-            citationMapper.insert(row);
-            responses.add(new CitationResponse(row.getId(), item.paperId(), item.paperTitle(),
-                    item.chunkId(), item.pageNumber(), item.evidenceText(), row.getScore()));
+            responses.add(persist(messageId, item));
         }
         log.info("引用校验完成 messageId={} valid={} modelProvided={}", messageId, responses.size(),
                 modelCitations == null ? 0 : modelCitations.size());
         return responses;
+    }
+
+    /**
+     * 选区提问兜底：模型与召回回退都没给出所选文献的引用时，补一条该文献分块的引用，
+     * 优先选中页所在分块，保证回答至少有一条可跳回原文的引用。
+     */
+    public CitationResponse ensurePaperCitation(Long messageId, Long projectId, Long paperId,
+                                                Integer pageFrom, Integer pageTo) {
+        List<PaperChunk> chunks = paperChunkMapper.selectList(new LambdaQueryWrapper<PaperChunk>()
+                .eq(PaperChunk::getPaperId, paperId)
+                .eq(PaperChunk::getDeleted, 0L)
+                .ge(pageFrom != null, PaperChunk::getPageNumber, pageFrom)
+                .le(pageTo != null, PaperChunk::getPageNumber, pageTo)
+                .orderByAsc(PaperChunk::getChunkIndex)
+                .last("LIMIT 1"));
+        if (chunks.isEmpty()) {
+            chunks = paperChunkMapper.selectList(new LambdaQueryWrapper<PaperChunk>()
+                    .eq(PaperChunk::getPaperId, paperId)
+                    .eq(PaperChunk::getDeleted, 0L)
+                    .orderByAsc(PaperChunk::getChunkIndex)
+                    .last("LIMIT 1"));
+        }
+        if (chunks.isEmpty()) {
+            return null;
+        }
+        PaperChunk chunk = chunks.get(0);
+        Validated validated = validateOne(projectId, chunk.getId(),
+                truncate(chunk.getChunkText(), 160), 1d);
+        return validated == null ? null : persist(messageId, validated);
+    }
+
+    private CitationResponse persist(Long messageId, Validated item) {
+        Citation row = new Citation();
+        row.setMessageId(messageId);
+        row.setPaperId(item.paperId());
+        row.setChunkId(item.chunkId());
+        row.setPageNumber(item.pageNumber());
+        row.setParagraphIndex(item.paragraphIndex());
+        row.setEvidenceText(item.evidenceText());
+        row.setScore(BigDecimal.valueOf(item.score()).setScale(4, RoundingMode.HALF_UP));
+        citationMapper.insert(row);
+        return new CitationResponse(row.getId(), item.paperId(), item.paperTitle(),
+                item.chunkId(), item.pageNumber(), item.paragraphIndex(), item.evidenceText(),
+                row.getScore());
+    }
+
+    /** DOCX 选区兜底：按段落序号补一条该段落的分块引用 */
+    public CitationResponse ensureParagraphCitation(Long messageId, Long projectId, Long paperId,
+                                                    Integer paragraphIndex) {
+        if (paragraphIndex == null) {
+            return null;
+        }
+        List<PaperChunk> chunks = paperChunkMapper.selectList(new LambdaQueryWrapper<PaperChunk>()
+                .eq(PaperChunk::getPaperId, paperId)
+                .eq(PaperChunk::getParagraphIndex, paragraphIndex)
+                .eq(PaperChunk::getDeleted, 0L)
+                .orderByAsc(PaperChunk::getChunkIndex)
+                .last("LIMIT 1"));
+        if (chunks.isEmpty()) {
+            return null;
+        }
+        PaperChunk chunk = chunks.get(0);
+        Validated validated = validateOne(projectId, chunk.getId(),
+                truncate(chunk.getChunkText(), 160), 1d);
+        return validated == null ? null : persist(messageId, validated);
     }
 
     public List<CitationResponse> listByMessage(Long messageId) {
@@ -114,7 +170,8 @@ public class CitationService {
             Paper paper = paperMapper.selectById(row.getPaperId());
             result.add(new CitationResponse(row.getId(), row.getPaperId(),
                     paper == null ? "" : safe(paper.getTitle()), row.getChunkId(),
-                    row.getPageNumber(), row.getEvidenceText(), row.getScore()));
+                    row.getPageNumber(), row.getParagraphIndex(), row.getEvidenceText(),
+                    row.getScore()));
         }
         return result;
     }
@@ -170,7 +227,7 @@ public class CitationService {
             return null;
         }
         return new Validated(paperId, safe(paper.getTitle()), chunkId, pageNumber,
-                truncate(quote.trim(), MAX_EVIDENCE_CHARS), score);
+                chunk.getParagraphIndex(), truncate(quote.trim(), MAX_EVIDENCE_CHARS), score);
     }
 
     private boolean paperInProject(Long paperId, Long projectId) {
@@ -200,7 +257,7 @@ public class CitationService {
     }
 
     private record Validated(Long paperId, String paperTitle, Long chunkId, Integer pageNumber,
-                             String evidenceText, double score) {
+                             Integer paragraphIndex, String evidenceText, double score) {
     }
 
     /**

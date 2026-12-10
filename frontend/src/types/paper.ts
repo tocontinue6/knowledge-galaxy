@@ -5,6 +5,8 @@ export type PaperParseStatus = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED'
 export interface Paper {
   id: number
   fileId: number
+  /** 源文件类型：PDF 用分页阅读器，DOCX 用段落阅读器 */
+  fileType: 'PDF' | 'DOCX'
   title: string
   authors: string[]
   abstractText: string | null
@@ -31,6 +33,13 @@ export interface PaperPage {
 export interface OutlineItem {
   title: string
   pageNumber: number
+}
+
+/** DOCX 段落：index 为段落序号（1 起），headingPath 为标题路径 */
+export interface PaperParagraphItem {
+  index: number
+  headingPath: string | null
+  text: string
 }
 
 /** 项目内阅读状态，与后端 biz_project_paper.reading_status 取值一致 */

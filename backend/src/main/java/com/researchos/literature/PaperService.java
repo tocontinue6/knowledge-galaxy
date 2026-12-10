@@ -4,8 +4,11 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
+import com.researchos.file.StoredFile;
+import com.researchos.file.mapper.FileMapper;
 import com.researchos.literature.dto.OutlineItem;
 import com.researchos.literature.dto.PaperPageResponse;
+import com.researchos.literature.dto.PaperParagraphResponse;
 import com.researchos.literature.dto.PaperResponse;
 import com.researchos.literature.dto.PaperUpdateRequest;
 import com.researchos.literature.mapper.PaperChunkMapper;
@@ -33,20 +36,39 @@ public class PaperService {
     private final PaperChunkMapper paperChunkMapper;
     private final ProjectPaperMapper projectPaperMapper;
     private final ProjectAccessGuard accessGuard;
+    private final FileMapper fileMapper;
 
     public PaperService(PaperMapper paperMapper, PaperPageMapper paperPageMapper,
                         PaperChunkMapper paperChunkMapper, ProjectPaperMapper projectPaperMapper,
-                        ProjectAccessGuard accessGuard) {
+                        ProjectAccessGuard accessGuard, FileMapper fileMapper) {
         this.paperMapper = paperMapper;
         this.paperPageMapper = paperPageMapper;
         this.paperChunkMapper = paperChunkMapper;
         this.projectPaperMapper = projectPaperMapper;
         this.accessGuard = accessGuard;
+        this.fileMapper = fileMapper;
     }
 
     public PaperResponse get(Long paperId, Long userId, String roleCode) {
         Paper paper = requireAccessible(paperId, userId, roleCode);
         return toResponse(paper);
+    }
+
+    /**
+     * DOCX 段落列表：复用解析后的分块（一段一块），供阅读器渲染与选区定位。
+     */
+    public List<PaperParagraphResponse> paragraphs(Long paperId, Long userId, String roleCode) {
+        requireAccessible(paperId, userId, roleCode);
+        return paperChunkMapper.selectList(new LambdaQueryWrapper<PaperChunk>()
+                        .eq(PaperChunk::getPaperId, paperId)
+                        .eq(PaperChunk::getDeleted, 0L)
+                        .orderByAsc(PaperChunk::getChunkIndex))
+                .stream()
+                .map(chunk -> new PaperParagraphResponse(
+                        chunk.getParagraphIndex() != null ? chunk.getParagraphIndex()
+                                : chunk.getChunkIndex(),
+                        chunk.getHeadingPath(), chunk.getChunkText()))
+                .toList();
     }
 
     public PaperPageResponse page(Long paperId, int pageNumber, Long userId, String roleCode) {
@@ -144,7 +166,9 @@ public class PaperService {
     }
 
     private PaperResponse toResponse(Paper paper) {
-        return new PaperResponse(paper.getId(), paper.getFileId(), paper.getTitle(),
+        StoredFile file = paper.getFileId() == null ? null : fileMapper.selectById(paper.getFileId());
+        return new PaperResponse(paper.getId(), paper.getFileId(),
+                file == null ? "PDF" : file.getFileType(), paper.getTitle(),
                 toList(paper.getAuthors()), paper.getAbstractText(), toList(paper.getKeywords()),
                 paper.getPublicationYear(), paper.getJournal(), paper.getDoi(), paper.getLanguage(),
                 paper.getParseStatus(), paper.getPageCount(), paper.getChunkCount(),

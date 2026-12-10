@@ -21,6 +21,8 @@ public class PaperSummary {
     private String modelName;
     private Integer version;
     private String status;
+    /** 生成时的项目术语表版本，用于同参数缓存判定 */
+    private Integer glossaryVersion;
     private LocalDateTime createdAt;
     private Long createdBy;
     private Long deleted;
@@ -79,6 +81,14 @@ public class PaperSummary {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public Integer getGlossaryVersion() {
+        return glossaryVersion;
+    }
+
+    public void setGlossaryVersion(Integer glossaryVersion) {
+        this.glossaryVersion = glossaryVersion;
     }
 
     public LocalDateTime getCreatedAt() {

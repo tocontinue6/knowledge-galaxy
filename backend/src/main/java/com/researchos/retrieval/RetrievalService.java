@@ -55,6 +55,15 @@ public class RetrievalService {
 
     public RetrievalPreviewResponse preview(Long projectId, Long userId, String roleCode,
                                             String query, int topK) {
+        return preview(projectId, userId, roleCode, query, topK, null);
+    }
+
+    /**
+     * 检索预览，可按文献收窄分块召回（选区提问只取所选文献的证据）。
+     * 已审核知识仍按项目召回，用于补充上下文；引用只来自分块。
+     */
+    public RetrievalPreviewResponse preview(Long projectId, Long userId, String roleCode,
+                                            String query, int topK, Long paperIdFilter) {
         long startedAt = System.currentTimeMillis();
         accessGuard.require(projectId, userId, roleCode);
         String keyword = query == null ? "" : query.trim();
@@ -78,12 +87,18 @@ public class RetrievalService {
 
         Map<String, Candidate> candidates = new LinkedHashMap<>();
         for (ChunkHit hit : keywordStore.search(projectId, keyword, candidateLimit)) {
+            if (paperIdFilter != null && !paperIdFilter.equals(hit.getPaperId())) {
+                continue;
+            }
             Candidate candidate = candidates.computeIfAbsent("CHUNK:" + hit.getChunkId(),
                     key -> Candidate.fromChunk(hit));
             candidate.keywordScore = Math.max(candidate.keywordScore,
                     hit.getScore() == null ? 0 : hit.getScore());
         }
         for (VectorStore.ScoredChunk hit : vectorStore.search(projectId, queryVector, candidateLimit)) {
+            if (paperIdFilter != null && !paperIdFilter.equals(hit.paperId())) {
+                continue;
+            }
             Candidate candidate = candidates.computeIfAbsent("CHUNK:" + hit.chunkId(),
                     key -> Candidate.fromVectorHit(hit));
             candidate.vectorScore = Math.max(candidate.vectorScore, hit.score());

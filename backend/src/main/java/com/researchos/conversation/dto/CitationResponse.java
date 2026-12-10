@@ -3,8 +3,10 @@ package com.researchos.conversation.dto;
 import java.math.BigDecimal;
 
 /**
- * 引用展示项。pageNumber 为 PDF 物理页（1 起），前端据此跳转阅读器。
+ * 引用展示项。pageNumber 为 PDF 物理页（1 起），paragraphIndex 为 DOCX 段落序号；
+ * 前端按存在的字段决定跳转阅读器页面或段落。
  */
 public record CitationResponse(Long id, Long paperId, String paperTitle, Long chunkId,
-                               Integer pageNumber, String evidenceText, BigDecimal score) {
+                               Integer pageNumber, Integer paragraphIndex, String evidenceText,
+                               BigDecimal score) {
 }

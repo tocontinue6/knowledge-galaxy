@@ -3,9 +3,14 @@ package com.researchos.agent;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.researchos.agent.dto.AgentRunResponse;
+import com.researchos.agent.dto.AgentRunUsageResponse;
+import com.researchos.agent.dto.RunArtifactResponse;
+import com.researchos.agent.dto.RunContext;
 import com.researchos.agent.dto.ToolCallResponse;
 import com.researchos.agent.mapper.AgentRunMapper;
 import com.researchos.agent.mapper.AgentToolCallMapper;
+import com.researchos.agent.usage.RunUsage;
+import com.researchos.agent.usage.RunUsageService;
 import com.researchos.citation.CitationService;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.ResultCode;
@@ -13,6 +18,7 @@ import com.researchos.common.util.JsonUtils;
 import com.researchos.conversation.Message;
 import com.researchos.conversation.dto.CitationResponse;
 import com.researchos.conversation.mapper.MessageMapper;
+import com.researchos.glossary.dto.GlossaryHitResponse;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -33,23 +39,27 @@ public class AgentRunService {
     private final MessageMapper messageMapper;
     private final CitationService citationService;
     private final AgentEventPublisher eventPublisher;
+    private final RunUsageService runUsageService;
 
     public AgentRunService(AgentRunMapper runMapper, AgentToolCallMapper toolCallMapper,
                            MessageMapper messageMapper, CitationService citationService,
-                           AgentEventPublisher eventPublisher) {
+                           AgentEventPublisher eventPublisher, RunUsageService runUsageService) {
         this.runMapper = runMapper;
         this.toolCallMapper = toolCallMapper;
         this.messageMapper = messageMapper;
         this.citationService = citationService;
         this.eventPublisher = eventPublisher;
+        this.runUsageService = runUsageService;
     }
 
-    public AgentRun createRun(Long projectId, Long conversationId, Long userId, String agentType, String inputText) {
+    public AgentRun createRun(Long projectId, Long conversationId, Long userId, String agentType,
+                              Long modelProfileId, String inputText) {
         AgentRun run = new AgentRun();
         run.setProjectId(projectId);
         run.setConversationId(conversationId);
         run.setUserId(userId);
         run.setAgentType(agentType);
+        run.setModelProfileId(modelProfileId);
         run.setInputText(inputText);
         run.setStatus("PENDING");
         run.setCurrentStage("CREATED");
@@ -175,11 +185,55 @@ public class AgentRunService {
         Message message = assistantMessage(runId);
         List<CitationResponse> citations = message == null
                 ? List.of() : citationService.listByMessage(message.getId());
+        RunUsage usage = runUsageService.latestByRun(runId);
+        AgentRunUsageResponse usageResponse = usage == null ? null
+                : new AgentRunUsageResponse(usage.getPromptTokens(), usage.getCompletionTokens(),
+                        usage.getCostMicros(), usage.getBillSource(), usage.getModelName());
+        RunContext context = parseContext(run.getContextJson());
         return new AgentRunResponse(run.getId(), run.getConversationId(), run.getProjectId(),
                 run.getAgentType(), run.getStatus(), run.getCurrentStage(), run.getInputText(),
                 message == null ? null : message.getId(), message == null ? "" : safe(message.getContent()),
                 citations, toolCalls(runId), run.getErrorCode(), run.getErrorMessage(),
-                run.getStartedAt(), run.getEndedAt());
+                run.getStartedAt(), run.getEndedAt(), run.getModelProfileId(), usageResponse,
+                glossaryHits(context), artifact(run, context));
+    }
+
+    /** 运行期上下文快照（术语重述、选区、后台任务产物），断线恢复时随详情返回。 */
+    public void saveContext(Long runId, String contextJson) {
+        runMapper.update(null, new LambdaUpdateWrapper<AgentRun>()
+                .eq(AgentRun::getId, runId)
+                .set(AgentRun::getContextJson, contextJson));
+    }
+
+    /** 绑定后台文档任务：同一任务可能对应多条运行记录，完成时按 task_id 统一回写。 */
+    public void bindTask(Long runId, Long taskId) {
+        runMapper.update(null, new LambdaUpdateWrapper<AgentRun>()
+                .eq(AgentRun::getId, runId)
+                .set(AgentRun::getTaskId, taskId));
+    }
+
+    public RunContext parseContext(String contextJson) {
+        if (contextJson == null || contextJson.isBlank()) {
+            return null;
+        }
+        return JsonUtils.fromJson(contextJson, RunContext.class);
+    }
+
+    private List<GlossaryHitResponse> glossaryHits(RunContext context) {
+        return context == null || context.glossary() == null ? List.of() : context.glossary();
+    }
+
+    /** 后台文档动作的产物引用：taskId 为空表示同步问答，不返回产物。 */
+    private RunArtifactResponse artifact(AgentRun run, RunContext context) {
+        if (context == null || context.taskId() == null) {
+            return null;
+        }
+        String type = context.artifactType() != null ? context.artifactType()
+                : (context.summaryId() != null ? "SUMMARY" : null);
+        Long id = context.artifactId() != null ? context.artifactId() : context.summaryId();
+        String status = context.artifactStatus() != null ? context.artifactStatus()
+                : (context.summaryStatus() != null ? context.summaryStatus() : run.getStatus());
+        return new RunArtifactResponse(type, id, status, context.taskId(), false);
     }
 
     public Message assistantMessage(Long runId) {

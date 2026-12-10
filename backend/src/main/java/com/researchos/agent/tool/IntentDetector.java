@@ -16,6 +16,8 @@ public class IntentDetector {
     public static final String COMPARE = "COMPARE";
     public static final String KNOWLEDGE_WRITE = "KNOWLEDGE_WRITE";
     public static final String TASK_STATUS = "TASK_STATUS";
+    /** 选区提问：由阅读器文档动作显式指定，不走关键词识别 */
+    public static final String SELECTION_ASK = "SELECTION_ASK";
 
     private static final Set<String> WRITE_WORDS = Set.of("保存为知识", "创建知识", "写入知识", "保存这条", "记笔记");
     private static final Set<String> COMPARE_WORDS = Set.of("对比", "比较", "差异", "区别", "异同");

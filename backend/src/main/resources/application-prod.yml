@@ -1,4 +1,13 @@
-# 生产环境：关闭文档与 SQL 日志，仅执行迁移脚本，不加载演示数据
+# 生产环境：独立库与存储根，关闭文档与 SQL 日志，仅执行迁移脚本，不加载演示数据
+spring:
+  datasource:
+    # 生产库独立于 dev/test；部署时注入 DB_NAME 或使用该默认值
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:research_os_prod}?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true
+
+app:
+  storage:
+    root: ${STORAGE_ROOT:./database/storage/prod}
+
 springdoc:
   api-docs:
     enabled: false

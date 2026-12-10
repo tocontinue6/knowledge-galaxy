@@ -2,7 +2,7 @@ import { onBeforeUnmount, ref } from 'vue'
 import { openSseStream } from '@/request/sse'
 import type { AgentStreamEvent, SseHandle } from '@/request/sse'
 import { useSessionStore } from '@/stores/session'
-import type { AgentRunDetail, CitationItem, ToolCallView } from '@/types/assistant'
+import type { AgentRunDetail, CitationItem, GlossaryHit, ToolCallView } from '@/types/assistant'
 
 /**
  * 对话运行订阅：拼接增量正文、收集引用与工具调用，并在组件卸载时断开。
@@ -19,6 +19,7 @@ export function useChatRun() {
   const errorMessage = ref('')
   const citations = ref<CitationItem[]>([])
   const toolCalls = ref<ToolCallView[]>([])
+  const glossaryHits = ref<GlossaryHit[]>([])
   let handle: SseHandle | null = null
 
   function start(id: number): void {
@@ -28,6 +29,7 @@ export function useChatRun() {
     content.value = ''
     citations.value = []
     toolCalls.value = []
+    glossaryHits.value = []
     errorMessage.value = ''
     stage.value = ''
     stageKey.value = ''
@@ -83,10 +85,14 @@ export function useChatRun() {
             paperTitle: event.data.paperTitle,
             chunkId: null,
             pageNumber: event.data.pageNumber,
+            paragraphIndex: event.data.paragraphIndex ?? null,
             evidenceText: event.data.evidenceText,
             score: event.data.score,
           },
         ]
+        break
+      case 'glossary_restated':
+        glossaryHits.value = event.data.terms ?? []
         break
       case 'run_completed':
         running.value = false
@@ -126,6 +132,7 @@ export function useChatRun() {
     }))
     stageKey.value = detail.currentStage ?? ''
     stage.value = statusLabel(detail.status)
+    glossaryHits.value = detail.glossaryHits ?? []
     errorMessage.value = detail.errorMessage ?? ''
     running.value = false
   }
@@ -144,6 +151,7 @@ export function useChatRun() {
     content.value = ''
     citations.value = []
     toolCalls.value = []
+    glossaryHits.value = []
     stage.value = ''
     stageKey.value = ''
     errorMessage.value = ''
@@ -185,6 +193,7 @@ export function useChatRun() {
     errorMessage,
     citations,
     toolCalls,
+    glossaryHits,
     start,
     hydrate,
     stop,

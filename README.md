@@ -24,7 +24,7 @@
 | 文献中心 | 项目文献 / 全局文献库、PDF 阅读器（物理页码、目录）、AI 九字段摘要（含证据来源与版本）、多文献比较、元数据人工修正、参考文献抽取与人工纠错、收藏与阅读进度、论文选读、标注 |
 | 知识库与图谱 | 候选知识抽取（默认待审核）、通过/驳回留痕、来源证据、纠错历史、图谱节点与关系（人工创建/模型建议/审核）、图谱导入、图谱版本（快照、对比、恢复，恢复前自动备份） |
 | 智能检索 | 关键词 + 向量双路召回与重排、无向量自动降级、检索调试面板、项目级隔离 |
-| AI 对话与 Agent | 会话与消息、SSE 流式回答、引用五条校验（伪造引用丢弃）、引用跳转原文、工具调用明细、停止生成、断线重连重放、写操作确认后落库 |
+| AI 对话与 Agent | 会话与消息、SSE 流式回答、引用五条校验（伪造引用丢弃）、引用跳转原文、工具调用明细、停止生成、断线重连重放、写操作确认后落库；支持会话级模型切换、BYOK 自有 Key 与运行用量展示；对话输入区提供模型切换面板，可一键添加「自定义模型」（OpenAI 兼容 / 完整 URL）后直接切换使用 |
 | 科研过程 | 科研想法、数据集、模型算法、实验记录、科研成果的统一管理；科研空白分析/审核/历史/归档；学习路径；分析报告（生成、编辑、版本、导出 JSON/CSV/Markdown） |
 | 协作与分享 | 科研小组（发现、成员、申请、论文、讨论、公告、退出）、资源定向分享（知识图谱 VIEW 只读 / EDIT 可编辑，支持有效期与撤销） |
 | 治理与运营 | 站内通知、用户举报与管理员下架处理、审计日志（在线查询 + 超期自动归档）、管理员用户管理（禁用/角色/批量/重置密码）、平台配置、AI 额度管理 |
@@ -56,9 +56,9 @@ knowledge-galaxy/
 ├── database/                   数据库脚本与运行数据（与 backend/frontend 同级）
 │   ├── migration/              Flyway 结构迁移脚本（V1–V10，启动时自动执行）
 │   ├── seed/                   演示数据脚本（仅 dev 加载，必须幂等）
-│   ├── storage/                用户上传文件（按项目分目录）
-│   ├── test-fixtures/          自检用 PDF 夹具
-│   └── backup/                 数据库备份产物
+│   ├── storage/{dev,test,prod}/   用户上传文件（按环境与项目分目录）
+│   ├── test-fixtures/          自检用 PDF 夹具（共享只读）
+│   └── backup/{dev,test,prod}/ 数据库备份产物（按环境隔离）
 ├── docs/                       设计与验收文档
 ├── scripts/                    启动、备份与自检脚本
 ├── .env.example                环境变量模板
@@ -81,20 +81,22 @@ knowledge-galaxy/
 APP_ENV=dev
 DB_HOST=127.0.0.1
 DB_PORT=3306
-DB_NAME=research_os
 DB_USERNAME=root
 DB_PASSWORD=你的密码
 REDIS_HOST=127.0.0.1
 REDIS_PORT=6379
 JWT_SECRET=至少32字节的随机字符串
-STORAGE_ROOT=./database/storage
+APP_SECRET_KEY=32字节Base64主密钥（openssl rand -base64 32）
+# 库名与存储根默认按 APP_ENV 推导，通常无需填写：
+# DB_NAME=research_os_dev
+# STORAGE_ROOT=./database/storage/dev
 ```
 
 应用启动时会自动读取仓库根目录的 `.env.local`（`optional:file:./.env.local[.properties]`），因此 IDEA 直接运行主类无需额外配置环境变量。
 
 ### 3. 初始化数据库
 
-无需手工建表：首次启动时 Flyway 自动执行 `V1`–`V10` 迁移，并写入本地演示种子数据（`dev` 环境）。
+无需手工建表：首次启动时 Flyway 自动执行 `V1`–`V10` 迁移。数据库按 `APP_ENV` 隔离：`research_os_dev` / `research_os_test` / `research_os_prod`；仅 `dev`/`test` 写入演示种子数据。
 
 ### 4. 启动后端
 
@@ -137,9 +139,12 @@ npm run dev -- --host 127.0.0.1 --port 5173
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `APP_ENV` | `dev` | 环境：`dev` / `test` / `prod` |
+| `APP_ENV` | `dev` | 环境：`dev` / `test` / `prod`，同时决定默认库名与存储根 |
+| `DB_NAME` | `research_os_{APP_ENV}` | 库名覆盖项；默认三套独立库，禁止跨环境指向 |
 | `JWT_SECRET` | 无（必填） | 访问令牌密钥，长度 ≥ 32 字节 |
-| `STORAGE_ROOT` | `./database/storage` | 上传文件存储根（相对启动目录） |
+| `APP_SECRET_KEY` | 无（必填） | BYOK 密钥加密主密钥，32 字节 Base64；缺失时启动失败 |
+| `AGENT_USAGE_THRESHOLD_TOKENS` | `8000` | 文档动作预估超过该 token 数需二次确认 |
+| `STORAGE_ROOT` | `./database/storage/{APP_ENV}` | 上传文件存储根（相对启动目录） |
 | `UPLOAD_MAX_SIZE_MB` | `50` | 单文件大小上限 |
 | `MODEL_PROVIDER` | `mock` | `mock` 离线模式 / `bailian` 等真实模型 |
 | `MODEL_BASE_URL` / `MODEL_API_KEY` | 空 | 模型服务地址与密钥（仅服务端使用） |
@@ -153,15 +158,16 @@ npm run dev -- --host 127.0.0.1 --port 5173
 
 ## 数据与备份
 
+- 环境隔离：`dev`/`test`/`prod` 各自独立数据库、`database/storage/{env}` 与 `database/backup/{env}`；测试夹具、演示种子与演示账号只允许出现在 `dev`/`test`。
 - 上传文件与测试夹具位于 `database/`，与 MySQL 元数据分离；文件表只保存 `storage_key` 与校验和。
-- 数据库备份（逻辑备份，含结构与数据）：
+- 数据库备份（自动按 `APP_ENV` 落到 `database/backup/{env}`）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup-db.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup-db.ps1 -Compress -KeepDays 30
 ```
 
-- 恢复：`mysql -h 127.0.0.1 -P 3306 -u root -p research_os < database/backup/research_os-<时间>.sql`
+- 恢复（仅允许同环境恢复）：`mysql -h 127.0.0.1 -P 3306 -u root -p research_os_dev < database/backup/dev/research_os_dev-<时间>.sql`
 
 ## 测试与自检
 
@@ -195,6 +201,7 @@ npm run build
 | `check-knowledge.ps1` | 知识抽取、审核、来源、筛选 |
 | `check-retrieval.ps1` | 双路召回、项目隔离、降级 |
 | `check-assistant.ps1` | SSE 流式、引用校验、工具调用、停止/重连/确认 |
+| `check-agent.ps1` | 科研 Agent 全链路：模型档案/BYOK 与额度分流（含调用演示）、术语表、PDF/DOCX 选区、总结缓存、全文翻译、链接收集、越权与参数校验 |
 | `check-final.ps1` | 设置、审计、限流、三角色端到端 |
 | `check-bailian.ps1` | 真实模型（百炼）连通性与降级自检，需配置模型 Key |
 | `check-full-regression.ps1` | 新增功能与非常规操作全流程回归（找回密码、举报、图谱版本、分享权限、支付幂等、禁用吊销、注入/越权/非法参数） |

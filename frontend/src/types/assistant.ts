@@ -14,13 +14,14 @@ export interface ConversationItem {
   category: string | null
 }
 
-/** 引用项，pageNumber 为 PDF 物理页（1 起） */
+/** 引用项，pageNumber 为 PDF 物理页（1 起），paragraphIndex 为 DOCX 段落序号 */
 export interface CitationItem {
   id: number
   paperId: number
   paperTitle: string
   chunkId: number | null
   pageNumber: number | null
+  paragraphIndex: number | null
   evidenceText: string | null
   score: number | null
 }
@@ -70,6 +71,34 @@ export interface ToolCallItem {
   createdAt: string
 }
 
+/** 运行用量：平台与 BYOK 共用，billSource 区分是否扣积分 */
+export interface RunUsageView {
+  promptTokens: number | null
+  completionTokens: number | null
+  costMicros: number | null
+  billSource: string
+  modelName: string | null
+}
+
+/** 本次回答中被重述的术语：可展开释义，也可发起人工纠正 */
+export interface GlossaryHit {
+  id: number
+  term: string
+  matchedText: string
+  definition: string | null
+  status: string
+  aliases: string[]
+}
+
+/** 后台文档动作产物引用：taskId 为空表示同步问答 */
+export interface RunArtifact {
+  type: string
+  id: number | null
+  status: string
+  taskId: number | null
+  cached: boolean
+}
+
 /** Agent 运行详情，用于断线恢复 */
 export interface AgentRunDetail {
   runId: number
@@ -87,6 +116,10 @@ export interface AgentRunDetail {
   errorMessage: string | null
   startedAt: string | null
   endedAt: string | null
+  modelProfileId: number | null
+  usage: RunUsageView | null
+  glossaryHits: GlossaryHit[]
+  artifact: RunArtifact | null
 }
 
 export interface ConfirmRunResult {

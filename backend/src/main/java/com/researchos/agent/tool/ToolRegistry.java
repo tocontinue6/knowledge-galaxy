@@ -65,7 +65,8 @@ public class ToolRegistry {
         registry.put("search_knowledge", new AgentTool("search_knowledge", "知识检索",
                 "检索项目内已审核知识", false, false, this::searchKnowledge));
         registry.put("search_papers", new AgentTool("search_papers", "证据检索",
-                "双路召回项目文献分块与已审核知识", false, false, this::searchPapers));
+                "双路召回项目文献分块与已审核知识，可按 query 与 paperId 收窄", false, false,
+                this::searchPapers));
         registry.put("get_citation_evidence", new AgentTool("get_citation_evidence", "引用证据",
                 "按分块编号读取可引用的原文证据", false, false, this::getCitationEvidence));
         registry.put("get_task_status", new AgentTool("get_task_status", "任务状态",
@@ -206,8 +207,11 @@ public class ToolRegistry {
         if (context.getProjectId() == null) {
             return ToolResult.fail("当前会话未绑定项目，无法检索项目资料");
         }
+        String query = stringArg(args, "query");
+        Long paperId = longArg(args, "paperId");
         RetrievalPreviewResponse preview = retrievalService.preview(context.getProjectId(),
-                context.getUserId(), context.getRoleCode(), context.getQuery(), 6);
+                context.getUserId(), context.getRoleCode(),
+                query == null ? context.getQuery() : query, 6, paperId);
         context.setRetrievalItems(preview.items());
         context.setRetrievalContext(preview.context());
         List<Map<String, Object>> summaries = new ArrayList<>();
@@ -280,6 +284,15 @@ public class ToolRegistry {
             return Long.valueOf(text);
         }
         return null;
+    }
+
+    private String stringArg(Map<String, Object> args, String key) {
+        Object value = args.get(key);
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? null : text;
     }
 
     private String safe(String value) {

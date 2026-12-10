@@ -18,6 +18,10 @@ public class PaperChunk {
     private Integer chunkIndex;
     private Integer pageNumber;
     private String sectionTitle;
+    /** DOCX 标题路径；PDF 为空 */
+    private String headingPath;
+    /** DOCX 段落序号（1 起）；PDF 为空 */
+    private Integer paragraphIndex;
     private String chunkText;
     private Integer tokenCount;
     private byte[] embedding;
@@ -63,6 +67,22 @@ public class PaperChunk {
 
     public void setSectionTitle(String sectionTitle) {
         this.sectionTitle = sectionTitle;
+    }
+
+    public String getHeadingPath() {
+        return headingPath;
+    }
+
+    public void setHeadingPath(String headingPath) {
+        this.headingPath = headingPath;
+    }
+
+    public Integer getParagraphIndex() {
+        return paragraphIndex;
+    }
+
+    public void setParagraphIndex(Integer paragraphIndex) {
+        this.paragraphIndex = paragraphIndex;
     }
 
     public String getChunkText() {

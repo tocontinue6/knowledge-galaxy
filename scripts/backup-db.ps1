@@ -1,15 +1,16 @@
 ﻿# 数据库备份脚本（mysqldump）
-# 功能：读取 .env.local -> 导出结构与数据为 .sql -> 可选压缩 -> 可选清理旧备份
+# 功能：读取 .env.local -> 按 APP_ENV 选择库与备份目录 -> 导出结构与数据 -> 可选压缩/清理
 # 用法：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup-db.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup-db.ps1 -Compress
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup-db.ps1 -KeepDays 30
+# 目录：database/backup/{dev|test|prod}（环境隔离，禁止跨环境恢复）
 # 恢复：
 #   mysql -h <host> -P <port> -u <user> -p <database> < 备份文件.sql
 
 param(
     [string]$EnvFile = (Join-Path (Split-Path -Parent $PSScriptRoot) '.env.local'),
-    [string]$OutputDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'database\backup'),
+    [string]$OutputDir = '',
     [string]$MysqldumpPath = '',
     [switch]$Compress,
     [int]$KeepDays = 0
@@ -54,14 +55,28 @@ function Resolve-Mysqldump {
 }
 
 $env = Read-EnvFile -Path $EnvFile
-foreach ($key in @('DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USERNAME')) {
+foreach ($key in @('DB_HOST', 'DB_PORT', 'DB_USERNAME')) {
     if (-not $env.ContainsKey($key) -or -not $env[$key]) {
         throw ".env.local 缺少必要配置：$key"
     }
 }
 
+# 环境隔离：库名与备份目录都由 APP_ENV 推导，DB_NAME 仅作为显式覆盖
+$envName = if ($env.ContainsKey('APP_ENV') -and $env['APP_ENV']) { $env['APP_ENV'] } else { 'dev' }
+$database = if ($env.ContainsKey('DB_NAME') -and $env['DB_NAME']) {
+    $env['DB_NAME']
+} else {
+    "research_os_$envName"
+}
+$expectedDatabase = "research_os_$envName"
+if ($database -ne $expectedDatabase) {
+    Write-Warning ("当前 DB_NAME={0} 与 APP_ENV={1} 的默认库名 {2} 不一致，请确认不是跨环境备份" -f $database, $envName, $expectedDatabase)
+}
+if (-not $OutputDir) {
+    $OutputDir = Join-Path (Split-Path -Parent $PSScriptRoot) "database\backup\$envName"
+}
+
 $mysqldump = Resolve-Mysqldump -Explicit $MysqldumpPath
-$database = $env['DB_NAME']
 if (-not (Test-Path $OutputDir)) {
     New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 }

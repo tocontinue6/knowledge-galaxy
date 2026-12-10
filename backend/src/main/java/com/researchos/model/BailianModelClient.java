@@ -64,8 +64,10 @@ public class BailianModelClient implements ModelClient {
                 Map.of("role", "user", "content", userPrompt)));
 
         String base = properties.getBaseUrl().replaceAll("/+$", "");
+        // 支持「完整 URL」：用户直接填写到 /chat/completions 时不再重复拼接
+        String endpoint = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(base + "/chat/completions"))
+                .uri(URI.create(endpoint))
                 .timeout(Duration.ofMillis(properties.getTimeoutMs()))
                 .header("Content-Type", "application/json; charset=utf-8")
                 .header("Authorization", "Bearer " + properties.getApiKey())

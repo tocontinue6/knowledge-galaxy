@@ -5,7 +5,9 @@ import jakarta.validation.constraints.Size;
 
 /**
  * 发送消息。只收用户输入，项目归属由会话决定，避免跨项目注入。
+ * modelProfileId 为空表示平台默认模型；非空时必须是当前用户可见且启用的档案。
  */
 public record SendMessageRequest(@NotBlank(message = "消息内容不能为空")
-                                 @Size(max = 4000, message = "消息内容不能超过 4000 字") String content) {
+                                 @Size(max = 4000, message = "消息内容不能超过 4000 字") String content,
+                                 Long modelProfileId) {
 }

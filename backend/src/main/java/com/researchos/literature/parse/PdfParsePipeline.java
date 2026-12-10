@@ -1,21 +1,17 @@
 package com.researchos.literature.parse;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.researchos.common.exception.BusinessException;
-import com.researchos.common.result.ResultCode;
+import com.researchos.common.exception.BusinessException;import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
 import com.researchos.file.StoredFile;
 import com.researchos.file.storage.StorageService;
 import com.researchos.literature.Paper;
 import com.researchos.literature.PaperChunk;
 import com.researchos.literature.PaperPage;
-import com.researchos.literature.ProjectPaper;
 import com.researchos.literature.mapper.PaperChunkMapper;
 import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.mapper.PaperPageMapper;
-import com.researchos.literature.mapper.ProjectPaperMapper;
-import com.researchos.task.TaskService;
-import org.apache.pdfbox.Loader;
+import com.researchos.task.TaskService;import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDDocumentInformation;
 import org.apache.pdfbox.text.PDFTextStripper;
@@ -47,28 +43,28 @@ public class PdfParsePipeline {
     private final PaperMapper paperMapper;
     private final PaperPageMapper paperPageMapper;
     private final PaperChunkMapper paperChunkMapper;
-    private final ProjectPaperMapper projectPaperMapper;
     private final ChunkSplitter chunkSplitter;
     private final TaskService taskService;
+    private final PaperIngestSupport ingestSupport;
 
     public PdfParsePipeline(StorageService storageService, PaperMapper paperMapper,
                             PaperPageMapper paperPageMapper, PaperChunkMapper paperChunkMapper,
-                            ProjectPaperMapper projectPaperMapper, ChunkSplitter chunkSplitter,
-                            TaskService taskService) {
+                            ChunkSplitter chunkSplitter, TaskService taskService,
+                            PaperIngestSupport ingestSupport) {
         this.storageService = storageService;
         this.paperMapper = paperMapper;
         this.paperPageMapper = paperPageMapper;
         this.paperChunkMapper = paperChunkMapper;
-        this.projectPaperMapper = projectPaperMapper;
         this.chunkSplitter = chunkSplitter;
         this.taskService = taskService;
+        this.ingestSupport = ingestSupport;
     }
 
     /**
      * 执行解析。返回总页数；失败时把 paper 标记为 FAILED 并抛出业务异常。
      */
     public int parse(StoredFile file, Long userId) {
-        Paper paper = upsertPaper(file, userId);
+        Paper paper = ingestSupport.upsertPaper(file, userId);
         try {
             Path path = storageService.resolve(file.getStorageKey());
             List<String> pageTexts = new ArrayList<>();
@@ -107,45 +103,19 @@ public class PdfParsePipeline {
                 patch.setChunkCount(chunkCount);
                 paperMapper.updateById(patch);
 
-                ensureProjectLink(file, paper.getId(), userId);
-                // 分块完成后自动生成向量，失败不影响解析结果，检索侧可降级为关键词
+                ingestSupport.ensureProjectLink(file, paper.getId(), userId);                // 分块完成后自动生成向量，失败不影响解析结果，检索侧可降级为关键词
                 taskService.createEmbeddingTask(userId, file.getProjectId(), paper.getId());
                 log.info("文献解析完成 paperId={} pages={} chunks={}", paper.getId(), pageCount, chunkCount);
                 return pageCount;
             }
         } catch (BusinessException ex) {
-            markFailed(paper.getId());
+            ingestSupport.markFailed(paper.getId());
             throw ex;
         } catch (Exception ex) {
             log.warn("文献解析失败 paperId={} cause={}", paper.getId(), ex.getMessage());
-            markFailed(paper.getId());
+            ingestSupport.markFailed(paper.getId());
             throw new BusinessException(ResultCode.FILE_PROCESS_FAILED, "PDF 解析失败：" + ex.getMessage());
         }
-    }
-
-    private Paper upsertPaper(StoredFile file, Long userId) {
-        List<Paper> existing = paperMapper.selectList(new LambdaQueryWrapper<Paper>()
-                .eq(Paper::getFileId, file.getId())
-                .eq(Paper::getDeleted, 0L)
-                .last("LIMIT 1"));
-        if (!existing.isEmpty()) {
-            Paper paper = existing.get(0);
-            Paper patch = new Paper();
-            patch.setId(paper.getId());
-            patch.setParseStatus("PARSING");
-            paperMapper.updateById(patch);
-            return paper;
-        }
-        Paper paper = new Paper();
-        paper.setFileId(file.getId());
-        paper.setTitle(stripExtension(file.getFileName()));
-        paper.setParseStatus("PARSING");
-        paper.setPageCount(0);
-        paper.setChunkCount(0);
-        paper.setCreatedBy(userId);
-        paper.setUpdatedBy(userId);
-        paperMapper.insert(paper);
-        return paper;
     }
 
     private void persistPages(Long paperId, List<String> pageTexts) {
@@ -174,33 +144,6 @@ public class PdfParsePipeline {
             paperChunkMapper.insert(chunk);
         }
         return drafts.size();
-    }
-
-    private void ensureProjectLink(StoredFile file, Long paperId, Long userId) {
-        Long projectId = file.getProjectId();
-        Long exists = projectPaperMapper.selectCount(new LambdaQueryWrapper<ProjectPaper>()
-                .eq(ProjectPaper::getProjectId, projectId)
-                .eq(ProjectPaper::getPaperId, paperId)
-                .eq(ProjectPaper::getDeleted, 0L));
-        if (exists != null && exists > 0) {
-            return;
-        }
-        ProjectPaper link = new ProjectPaper();
-        link.setProjectId(projectId);
-        link.setPaperId(paperId);
-        link.setAddedBy(userId);
-        link.setReadingStatus("UNREAD");
-        link.setIsFavorite(0);
-        link.setCreatedBy(userId);
-        link.setUpdatedBy(userId);
-        projectPaperMapper.insert(link);
-    }
-
-    private void markFailed(Long paperId) {
-        Paper patch = new Paper();
-        patch.setId(paperId);
-        patch.setParseStatus("FAILED");
-        paperMapper.updateById(patch);
     }
 
     private Metadata extractMetadata(PDDocument document, List<String> pageTexts, String fileName) {
@@ -324,11 +267,7 @@ public class PdfParsePipeline {
     }
 
     private String stripExtension(String fileName) {
-        if (fileName == null) {
-            return "未命名文献";
-        }
-        int dot = fileName.lastIndexOf('.');
-        return dot > 0 ? fileName.substring(0, dot) : fileName;
+        return ingestSupport.stripExtension(fileName);
     }
 
     private String trimToNull(String value) {

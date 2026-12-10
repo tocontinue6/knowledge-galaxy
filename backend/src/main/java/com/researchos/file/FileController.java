@@ -48,7 +48,7 @@ public class FileController {
         this.taskService = taskService;
     }
 
-    @Operation(summary = "上传文件（仅 PDF）")
+    @Operation(summary = "上传文件（PDF / DOCX）")
     @WebLog
     @PostMapping(value = "/projects/{projectId}/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Result<FileUploadResponse> upload(@AuthenticationPrincipal AuthPrincipal principal,

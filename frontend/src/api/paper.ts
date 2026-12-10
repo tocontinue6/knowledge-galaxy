@@ -6,6 +6,7 @@ import type {
   OutlineItem,
   Paper,
   PaperPage,
+  PaperParagraphItem,
   PaperUpdatePayload,
   ProjectPaperItem,
   ProjectPaperQuery,
@@ -35,6 +36,11 @@ export function fetchPaperOutline(paperId: number): Promise<OutlineItem[]> {
 /** 下载 PDF 原始二进制，鉴权头由请求层统一注入 */
 export function downloadPaperPdf(fileId: number): Promise<ArrayBuffer> {
   return http.download(`/v1/files/${fileId}/download`)
+}
+
+/** DOCX 段落列表：段落序号、标题路径与正文，供段落阅读器与选区定位 */
+export function fetchPaperParagraphs(paperId: number): Promise<PaperParagraphItem[]> {
+  return http.get<PaperParagraphItem[]>(`/v1/papers/${paperId}/paragraphs`)
 }
 
 /** 项目文献列表：keyword 匹配标题，favorite 为 true 时只看收藏 */

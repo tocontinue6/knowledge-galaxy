@@ -16,20 +16,27 @@ import {
   type ConversationQuery,
 } from '@/api/conversation'
 import { cancelAgentRun, confirmAgentRun, fetchAgentRun } from '@/api/agent'
+import { fetchModelProfiles } from '@/api/modelProfile'
 import { isApiError } from '@/request/error'
 import { useChatRun } from '@/composables/useChatRun'
+import { AGENT_FEATURES } from '@/config/features'
 import type {
   AgentRunDetail,
   ChatMessage,
   CitationItem,
   ConversationItem,
+  GlossaryHit,
   ToolCallView,
 } from '@/types/assistant'
+import type { ModelProfile } from '@/types/modelProfile'
+import ModelPicker from '@/components/model/ModelPicker.vue'
+import ModelProfileDialog from '@/components/model/ModelProfileDialog.vue'
 import type { Project } from '@/types/project'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import MessageBubble from './MessageBubble.vue'
 import CitationPanel from './CitationPanel.vue'
 import AgentTracePanel from './AgentTracePanel.vue'
+import GlossaryPanel from './GlossaryPanel.vue'
 
 interface Props {
   /** 项目工作台传入；为空表示全局助手 */
@@ -59,8 +66,15 @@ const stopping = ref(false)
 const confirming = ref(false)
 const errorMessage = ref('')
 const input = ref('')
-const sideTab = ref<'citations' | 'agent'>('citations')
+const sideTab = ref<'citations' | 'agent' | 'glossary'>('citations')
 const chatBody = ref<HTMLElement | null>(null)
+
+/** 模型切换：0 表示平台默认；其余为用户 BYOK 档案 */
+const modelProfiles = ref<ModelProfile[]>([])
+const selectedProfileId = ref(0)
+const loadingProfiles = ref(false)
+/** 模型快速添加弹窗：与 AI 设置页共用同一表单组件 */
+const profileDialogVisible = ref(false)
 
 /** 会话面板筛选条件，全部由服务端过滤与排序 */
 const keyword = ref('')
@@ -93,6 +107,20 @@ const latestAssistant = computed(
 const sideCitations = computed(() =>
   latestAssistant.value ? displayCitations(latestAssistant.value) : [],
 )
+/** 术语表按项目隔离：工作台传入项目，否则取当前会话绑定的项目 */
+const glossaryProjectId = computed<number | null>(() => {
+  if (props.projectId !== undefined) {
+    return props.projectId
+  }
+  return conversations.value.find((item) => item.id === activeId.value)?.projectId ?? null
+})
+/** 本次回答被重述的术语：流式中用事件数据，结束后用运行详情 */
+const restatedHits = computed<GlossaryHit[]>(() => {
+  if (running.value && chatRun.glossaryHits.value.length > 0) {
+    return chatRun.glossaryHits.value
+  }
+  return currentRun.value?.glossaryHits ?? []
+})
 const traceTools = computed<ToolCallView[]>(() => {
   if (chatRun.runId.value !== null && chatRun.toolCalls.value.length > 0) {
     return chatRun.toolCalls.value
@@ -119,6 +147,16 @@ const traceStage = computed(() => {
 const canSend = computed(
   () => activeId.value !== null && input.value.trim().length > 0 && !sending.value && !running.value,
 )
+const usageText = computed(() => {
+  const usage = currentRun.value?.usage
+  if (!usage) {
+    return ''
+  }
+  const total = (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0)
+  const yuan = ((usage.costMicros ?? 0) / 1_000_000).toFixed(4)
+  const source = usage.billSource === 'BYOK' ? 'BYOK' : '平台额度'
+  return `${source} · ${total} tokens · ¥${yuan}`
+})
 
 function normalizeToolStatus(status: string): ToolCallView['status'] {
   if (status === 'RUNNING' || status === 'FAILED' || status === 'WAITING_CONFIRMATION') {
@@ -271,7 +309,7 @@ async function handleSend(): Promise<void> {
   sending.value = true
   errorMessage.value = ''
   try {
-    await sendMessage(activeId.value, content)
+    await sendMessage(activeId.value, content, selectedProfileId.value || null)
     await loadMessages(activeId.value)
     await loadConversationsQuiet()
   } catch (error) {
@@ -280,6 +318,44 @@ async function handleSend(): Promise<void> {
   } finally {
     sending.value = false
   }
+}
+
+/** 模型档案只加载当前用户可见项；默认选中用户标记的默认档案 */
+async function loadModelProfiles(): Promise<void> {
+  loadingProfiles.value = true
+  try {
+    modelProfiles.value = await fetchModelProfiles()
+    const preferred = modelProfiles.value.find((profile) => profile.isDefault)
+    if (preferred) {
+      selectedProfileId.value = preferred.id
+    }
+  } catch {
+    modelProfiles.value = []
+  } finally {
+    loadingProfiles.value = false
+  }
+}
+
+function handleProfileChange(): void {
+  if (messages.value.length > 0) {
+    ElMessage.info('已切换模型，下一次提问将使用新模型（历史上下文会重新发送）')
+  }
+}
+
+/** 模型面板选中：同一模型不重复提示 */
+function selectProfile(id: number): void {
+  if (id === selectedProfileId.value) {
+    return
+  }
+  selectedProfileId.value = id
+  handleProfileChange()
+}
+
+/** 新模型添加成功后刷新列表并立即切换到该模型 */
+async function handleProfileSaved(saved: ModelProfile): Promise<void> {
+  await loadModelProfiles()
+  selectedProfileId.value = saved.id
+  handleProfileChange()
 }
 
 async function handleStop(): Promise<void> {
@@ -344,6 +420,19 @@ async function handleConfirm(): Promise<void> {
 }
 
 function handleJump(citation: CitationItem): void {
+  if (citation.paperId && citation.paragraphIndex) {
+    void router.push({
+      name: 'literature-read',
+      params: { paperId: citation.paperId },
+      query: {
+        paragraph: String(citation.paragraphIndex),
+        ...(currentRun.value?.projectId
+          ? { projectId: String(currentRun.value.projectId) }
+          : {}),
+      },
+    })
+    return
+  }
   if (citation.paperId && citation.pageNumber) {
     void router.push({
       name: 'literature-read',
@@ -567,6 +656,7 @@ onBeforeUnmount(() => {
 })
 
 onMounted(async () => {
+  void loadModelProfiles()
   void loadCategories()
   await loadConversations()
   if (activeId.value !== null) {
@@ -672,9 +762,21 @@ onMounted(async () => {
           <h2 class="chat-title">{{ activeTitle || 'AI 对话' }}</h2>
           <p class="chat-desc">回答仅基于项目内已解析文献与已审核知识，并标注可跳转的证据。</p>
         </div>
-        <el-button v-if="activeId !== null" size="small" @click="handleDeleteActive">
-          删除会话
-        </el-button>
+        <div class="chat-header-actions">
+          <el-tooltip
+            v-if="selectedProfileId !== 0"
+            content="自有 Key 不扣平台积分，只记录 token 与预估费用"
+            placement="bottom"
+          >
+            <el-tag size="small" type="success">BYOK</el-tag>
+          </el-tooltip>
+          <span v-if="usageText" class="usage-badge" :data-feature="AGENT_FEATURES.usageBadge">
+            {{ usageText }}
+          </span>
+          <el-button v-if="activeId !== null" size="small" @click="handleDeleteActive">
+            删除会话
+          </el-button>
+        </div>
       </header>
 
       <el-alert
@@ -707,6 +809,7 @@ onMounted(async () => {
             :message="message"
             :content="displayContent(message)"
             :citations="displayCitations(message)"
+            :glossary-hits="message.id === lastAssistantId ? restatedHits : []"
             :is-last-assistant="message.id === lastAssistantId"
             :streaming="isStreaming(message)"
             :stage-label="stageLabel"
@@ -740,7 +843,17 @@ onMounted(async () => {
           @keydown.enter.exact.prevent="handleSend"
         />
         <div class="input-actions">
-          <span class="input-hint">Enter 发送，Shift + Enter 换行</span>
+          <div class="input-actions-left">
+            <ModelPicker
+              :model-value="selectedProfileId"
+              :profiles="modelProfiles"
+              :loading="loadingProfiles"
+              @update:model-value="selectProfile"
+              @add="profileDialogVisible = true"
+              @manage="router.push('/settings/ai')"
+            />
+            <span class="input-hint">Enter 发送，Shift + Enter 换行</span>
+          </div>
           <el-button
             v-if="running"
             type="danger"
@@ -775,6 +888,14 @@ onMounted(async () => {
         >
           Agent
         </button>
+        <button
+          type="button"
+          class="side-tab"
+          :class="{ 'is-active': sideTab === 'glossary' }"
+          @click="sideTab = 'glossary'"
+        >
+          术语
+        </button>
       </div>
       <div class="side-content">
         <CitationPanel
@@ -782,7 +903,17 @@ onMounted(async () => {
           :citations="sideCitations"
           @jump="handleJump"
         />
-        <AgentTracePanel v-else :status="traceStatus" :stage="traceStage" :tools="traceTools" />
+        <AgentTracePanel
+          v-else-if="sideTab === 'agent'"
+          :status="traceStatus"
+          :stage="traceStage"
+          :tools="traceTools"
+        />
+        <GlossaryPanel
+          v-else
+          :project-id="glossaryProjectId"
+          :restated="restatedHits"
+        />
       </div>
     </aside>
 
@@ -807,6 +938,8 @@ onMounted(async () => {
         <el-button type="primary" :loading="creating" @click="handleCreate">创建</el-button>
       </template>
     </el-dialog>
+
+    <ModelProfileDialog v-model="profileDialogVisible" @saved="handleProfileSaved" />
   </section>
 </template>
 
@@ -1019,6 +1152,23 @@ onMounted(async () => {
   border-bottom: 1px solid var(--color-border);
 }
 
+.chat-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.usage-badge {
+  padding: 2px var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  background-color: var(--color-bg-page);
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+
 .chat-title {
   margin: 0;
   font-size: var(--font-size-lg);
@@ -1080,13 +1230,19 @@ onMounted(async () => {
 .input-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: var(--space-3);
   margin-top: var(--space-2);
 }
 
+.input-actions-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
 .input-hint {
-  margin-right: auto;
   font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }

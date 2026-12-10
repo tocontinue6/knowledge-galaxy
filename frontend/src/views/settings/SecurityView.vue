@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { changePassword } from '@/api/settings'
 import { isApiError } from '@/request/error'
+import SettingsNav from '@/components/settings/SettingsNav.vue'
 
 const oldPassword = ref('')
 const newPassword = ref('')
@@ -39,6 +40,7 @@ async function handleSubmit(): Promise<void> {
 
 <template>
   <section class="settings-page">
+    <SettingsNav />
     <header class="page-header">
       <h2 class="page-title">安全设置</h2>
       <p class="page-desc">修改登录密码。修改成功后当前会话保持有效，其他设备需重新登录。</p>

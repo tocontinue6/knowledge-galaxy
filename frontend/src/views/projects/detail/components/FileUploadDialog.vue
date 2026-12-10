@@ -11,7 +11,7 @@ import type { FolderTreeNode } from '@/utils/folder'
 
 const MAX_SIZE_BYTES = 50 * 1024 * 1024
 const MAX_FILES = 10
-const PDF_EXTENSION = '.pdf'
+const SUPPORTED_EXTENSIONS = ['.pdf', '.docx']
 
 interface Props {
   visible: boolean
@@ -66,8 +66,8 @@ function handleChange(uploadFile: UploadFile, uploadFiles: UploadUserFile[]): vo
   if (!raw) {
     return
   }
-  if (!raw.name.toLowerCase().endsWith(PDF_EXTENSION)) {
-    validationError.value = `「${raw.name}」不是 PDF 文件，已移除`
+  if (!SUPPORTED_EXTENSIONS.some((ext) => raw.name.toLowerCase().endsWith(ext))) {
+    validationError.value = `「${raw.name}」不是支持的格式（PDF / DOCX），已移除`
     removeByUid(uploadFile.uid)
     return
   }
@@ -105,7 +105,7 @@ function close(): void {
 async function handleSubmit(): Promise<void> {
   const files = pendingFiles.value
   if (files.length === 0) {
-    validationError.value = '请选择要上传的 PDF 文件'
+    validationError.value = '请选择要上传的 PDF 或 DOCX 文件'
     return
   }
   if (validationError.value) {
@@ -183,16 +183,16 @@ async function handleSubmit(): Promise<void> {
       v-model:file-list="fileList"
       drag
       multiple
-      accept=".pdf"
+      accept=".pdf,.docx"
       :auto-upload="false"
       :limit="MAX_FILES"
       :on-change="handleChange"
       :on-remove="handleRemove"
       :on-exceed="handleExceed"
     >
-      <div class="upload-hint">将 PDF 文件拖到此处，或点击选择文件（支持多选）</div>
+      <div class="upload-hint">将 PDF / DOCX 文件拖到此处，或点击选择文件（支持多选）</div>
       <template #tip>
-        <div class="upload-tip">仅支持 PDF 格式，单个文件不超过 50MB，一次最多 10 个</div>
+        <div class="upload-tip">仅支持 PDF 与 DOCX 格式，单个文件不超过 50MB，一次最多 10 个</div>
       </template>
     </el-upload>
 

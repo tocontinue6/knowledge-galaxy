@@ -12,7 +12,6 @@ type IconName =
   | 'assistant'
   | 'groups'
   | 'tasks'
-  | 'search'
   | 'explore'
   | 'notification'
   | 'settings'
@@ -38,7 +37,6 @@ const PATHS: Record<IconName, string[]> = {
   assistant: ['M4 5h16v11H9l-5 4z', 'M8 9h8', 'M8 12h5'],
   groups: ['M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M3 20a6 6 0 0 1 12 0', 'M16 5.5a3 3 0 0 1 0 5.8', 'M17.5 14.5A5.5 5.5 0 0 1 21 20'],
   tasks: ['M4 4h16v16H4z', 'M8 12l2.5 2.5L16 9'],
-  search: ['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z', 'M20 20l-4-4'],
   explore: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M3 12h18', 'M12 3c2.5 2.6 2.5 15.4 0 18', 'M12 3c-2.5 2.6-2.5 15.4 0 18'],
   notification: ['M6 9a6 6 0 1 1 12 0c0 5 2 6 2 6H4s2-1 2-6z', 'M10 20a2 2 0 0 0 4 0'],
   settings: ['M4 7h10', 'M18 7h2', 'M4 17h2', 'M10 17h10', 'M14 5v4', 'M6 15v4'],

@@ -160,12 +160,6 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '通知中心' },
       },
       {
-        path: 'search',
-        name: 'search',
-        component: () => import('@/views/search/GlobalSearchView.vue'),
-        meta: { title: '全局搜索' },
-      },
-      {
         path: 'explore',
         name: 'explore',
         component: () => import('@/views/explore/PublicResourcesView.vue'),

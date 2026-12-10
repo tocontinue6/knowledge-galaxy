@@ -130,6 +130,26 @@
     </dependencies>
 
     <build>
+        <!-- 数据库脚本单一数据源在仓库根 database/ 下，构建期复制到 classpath，避免两处维护 -->
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <resource>
+                <directory>../database/migration</directory>
+                <targetPath>db/migration</targetPath>
+                <includes>
+                    <include>**/*.sql</include>
+                </includes>
+            </resource>
+            <resource>
+                <directory>../database/seed</directory>
+                <targetPath>db/seed</targetPath>
+                <includes>
+                    <include>**/*.sql</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

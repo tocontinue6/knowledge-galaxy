@@ -3,10 +3,6 @@ app:
   model:
     provider: mock
 
-spring:
-  flyway:
-    locations: classpath:db/migration
-
 logging:
   level:
     root: WARN

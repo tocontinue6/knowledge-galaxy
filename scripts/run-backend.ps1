@@ -13,6 +13,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
+# 切到仓库根：.env.local、database/migration（Flyway）与 database/storage 都按仓库根相对定位
+Set-Location -Path $repoRoot
 
 function Read-EnvFile {
     param([string]$Path)

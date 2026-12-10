@@ -49,12 +49,13 @@ knowledge-galaxy/
 │   ├── src/main/java/com/researchos/    认证、项目、文件、文献、知识、图谱、检索、对话、科研、协作、支付、治理等模块
 │   ├── src/main/resources/
 │   │   ├── application*.yml    dev/test/prod 多环境配置
-│   │   ├── db/migration/       Flyway 迁移脚本（V1–V10）
 │   │   └── prompts/            模型提示词模板
 │   └── target/                 构建产物（jar）
 ├── frontend/                   前端工程
 │   └── src/{api,components,layouts,router,stores,types,utils,views}
-├── database/                   运行数据（与 backend/frontend 同级）
+├── database/                   数据库脚本与运行数据（与 backend/frontend 同级）
+│   ├── migration/              Flyway 结构迁移脚本（V1–V10，启动时自动执行）
+│   ├── seed/                   演示数据脚本（仅 dev 加载，必须幂等）
 │   ├── storage/                用户上传文件（按项目分目录）
 │   ├── test-fixtures/          自检用 PDF 夹具
 │   └── backup/                 数据库备份产物

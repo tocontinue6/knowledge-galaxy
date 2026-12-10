@@ -166,9 +166,10 @@ backend/
 ├── src/main/resources/
 │   ├── application.yml / application-dev.yml / application-test.yml / application-prod.yml
 │   ├── prompts/           literature-summary.md、knowledge-extract.md、qa-system.md、compare.md
-│   ├── db/migration/      V1__schema.sql ...
-│   ├── db/seed/           seed_dev.sql
 │   └── i18n/              messages_zh_CN.properties、messages_en.properties
+├── database/              （仓库根，与 backend 同级；构建期复制到 classpath:db/）
+│   ├── migration/         V1__schema.sql ...
+│   └── seed/              演示数据脚本（仅 dev 加载）
 └── src/test/java/com/researchos/
 ```
 

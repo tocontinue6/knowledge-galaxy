@@ -13,13 +13,13 @@ ALTER TABLE biz_conversation
 -- 2. 平台参数：小组上限、成员上限、申请审核时限
 -- ---------------------------------------------------------------------------
 CREATE TABLE sys_platform_config (
-    id           BIGINT       NOT NULL AUTO_INCREMENT,
+    id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     config_key   VARCHAR(64)  NOT NULL,
     config_value VARCHAR(500) NOT NULL,
     description  VARCHAR(255) NULL,
     created_at   DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at   DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-    updated_by   BIGINT       NULL,
+    updated_by   BIGINT UNSIGNED NULL,
     deleted      BIGINT       NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
     UNIQUE KEY uk_platform_config_key (config_key, deleted)

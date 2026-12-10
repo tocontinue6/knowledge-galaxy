@@ -1,7 +1,8 @@
 # 开发环境：打印 SQL、开放健康详情、加载演示数据
 spring:
+  # dev 额外加载 database/seed 演示数据；seed 脚本必须是可重复执行的幂等脚本
   flyway:
-    locations: classpath:db/migration
+    locations: classpath:db/migration,classpath:db/seed
 
 mybatis-plus:
   configuration:

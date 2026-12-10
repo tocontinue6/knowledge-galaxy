@@ -20,6 +20,8 @@ spring:
       maximum-pool-size: 10
       minimum-idle: 2
       connection-timeout: 10000
+  # 数据库脚本单一数据源在仓库根 database/ 下（migration 结构、seed 演示数据），
+  # 构建期由 maven-resources-plugin 复制到 classpath:db/ 下，各环境统一从 classpath 加载。
   flyway:
     enabled: true
     locations: classpath:db/migration

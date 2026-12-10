@@ -1,11 +1,13 @@
 -- 第十批能力：审计日志归档冷存储
+-- 说明：归档表只追加，不设 updated_at / version / deleted；id 沿用主表主键便于追溯，
+--      但主表归档后会物理删除，因此 archive.id 不建外键。
 
 CREATE TABLE sys_operation_log_archive (
-    id          BIGINT      NOT NULL COMMENT '沿用主表主键，便于追溯',
-    actor_id    BIGINT      NULL,
+    id          BIGINT UNSIGNED NOT NULL COMMENT '沿用主表主键，便于追溯',
+    actor_id    BIGINT UNSIGNED NULL,
     action      VARCHAR(64) NOT NULL,
     target_type VARCHAR(64) NULL,
-    target_id   BIGINT      NULL,
+    target_id   BIGINT UNSIGNED NULL COMMENT '【业务键】多态目标 ID，按 target_type 解释',
     detail      JSON        NULL,
     ip          VARCHAR(45) NULL,
     trace_id    VARCHAR(64) NULL,

@@ -139,14 +139,21 @@ export const RELATION_TYPE_LABELS: Record<KnowledgeRelationType, string> = {
 }
 
 export const KNOWLEDGE_TYPE_LABELS: Record<string, string> = {
+  RESEARCH_PROBLEM: '研究问题',
+  BACKGROUND: '研究背景',
   CONCEPT: '概念',
   METHOD: '方法',
-  THEORY: '理论',
+  DATASET: '数据集',
+  DATA_PROCESSING: '数据处理',
+  EXPERIMENT: '实验设计',
+  METRIC: '评价指标',
   FINDING: '发现',
+  CONTRIBUTION: '创新贡献',
+  LIMITATION: '局限',
+  THEORY: '理论',
   DATA: '数据',
   FORMULA: '公式',
   HYPOTHESIS: '假设',
-  LIMITATION: '局限',
   QUESTION: '问题',
   NOTE: '笔记',
 }

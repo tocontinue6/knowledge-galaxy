@@ -249,6 +249,7 @@ MODEL_TIMEOUT_MS=60000
 - 若模型返回 `reasoning_content` 字段，只取 `content` 向前端输出，**不透出思维链**（PRD 6.7 / 8.8）。
 - Embedding 返回前校验维度与 `MODEL_EMBEDDING_DIM` 一致，不一致直接失败，避免脏向量入库。
 - 凭据自检：`scripts/check-bailian.ps1` 读取 `.env.local`，自动探测北京/新加坡与专属域名，验证 chat 可用性与 embedding 实际维度，**不回显 Key**；退出码 0/1/2 分别表示通过/失败/缺凭据。
+- 平台默认模型按本节配置；2026-12-10 起允许用户新增自有模型档案（BYOK，OpenAI 兼容端点，支持完整 URL），按会话级选择。契约见 [`docs/AGENT_PLAN.md`](./AGENT_PLAN.md) §4.1；自有密钥加密存储、接口只回掩码，BYOK 会话不扣平台积分。
 
 ---
 

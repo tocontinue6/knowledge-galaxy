@@ -1,5 +1,17 @@
 /** 知识类型，与后端 biz_knowledge_item.knowledge_type 取值一致 */
-export type KnowledgeType = 'FINDING' | 'METHOD' | 'DATA' | 'CONCEPT'
+export type KnowledgeType =
+  | 'RESEARCH_PROBLEM'
+  | 'BACKGROUND'
+  | 'CONCEPT'
+  | 'METHOD'
+  | 'DATASET'
+  | 'DATA_PROCESSING'
+  | 'EXPERIMENT'
+  | 'METRIC'
+  | 'FINDING'
+  | 'CONTRIBUTION'
+  | 'LIMITATION'
+  | 'DATA'
 
 /** 审核状态：待审核不参与 AI 检索，通过后进入检索范围 */
 export type KnowledgeReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED'

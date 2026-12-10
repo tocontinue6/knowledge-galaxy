@@ -43,6 +43,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -56,6 +57,9 @@ public class KnowledgeGraphService {
     private static final Set<String> RELATION_TYPES = Set.of(
             "RELATED_TO", "PREREQUISITE", "EXTENDS", "SUPPORTS",
             "CONTRASTS", "CAUSES", "APPLIES_TO", "PART_OF");
+    /** 与 knowledge-relations.md 的 7 种科研关系一致；RELATED_TO 仅保留给人工/导入的历史数据 */
+    private static final Set<String> AI_RELATION_TYPES = Set.of(
+            "PREREQUISITE", "EXTENDS", "SUPPORTS", "CONTRASTS", "CAUSES", "APPLIES_TO", "PART_OF");
     private static final int SUGGEST_KNOWLEDGE_LIMIT = 40;
     private static final int SUGGEST_MAX_RELATIONS = 8;
     private static final int CONTENT_PREVIEW = 160;
@@ -263,7 +267,9 @@ public class KnowledgeGraphService {
         Map<Long, KnowledgeItem> approvedMap = new LinkedHashMap<>();
         approved.forEach(item -> approvedMap.put(item.getId(), item));
 
-        String userPrompt = buildSuggestPrompt(approved);
+        Map<Long, List<KnowledgeSource>> sourcesByKnowledge = loadSourcesById(approvedMap.keySet());
+        Set<Long> projectPaperIds = projectPaperIds(projectId);
+        String userPrompt = buildSuggestPrompt(approved, sourcesByKnowledge);
         String raw;
         try {
             raw = modelClient.complete(promptTemplates.relations(), userPrompt);
@@ -281,6 +287,8 @@ public class KnowledgeGraphService {
 
         List<KnowledgeRelationResponse> created = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+        candidates.sort((left, right) ->
+                Double.compare(confidenceValue(right.get("confidence")), confidenceValue(left.get("confidence"))));
         for (Map<String, Object> node : candidates) {
             Long sourceId = toLong(node.get("sourceId"));
             Long targetId = toLong(node.get("targetId"));
@@ -288,7 +296,10 @@ public class KnowledgeGraphService {
                     || !approvedMap.containsKey(sourceId) || !approvedMap.containsKey(targetId)) {
                 continue;
             }
-            String relationType = normalizeType(stringValue(node.get("relationType")));
+            String relationType = normalizeAiRelationType(stringValue(node.get("relationType")));
+            if (relationType == null) {
+                continue;
+            }
             String candidateKey = key(sourceId, targetId, relationType);
             if (existingKeys.contains(candidateKey) || !seen.add(candidateKey)) {
                 continue;
@@ -303,6 +314,10 @@ public class KnowledgeGraphService {
             relation.setSourceType("AI_SUGGESTED");
             relation.setReviewStatus("PENDING");
             relation.setConfidence(toConfidence(node.get("confidence")));
+            Long sourcePaperId = toLong(node.get("sourcePaperId"));
+            if (sourcePaperId != null && projectPaperIds.contains(sourcePaperId)) {
+                relation.setPaperId(sourcePaperId);
+            }
             relation.setEvidenceText(truncate(stringValue(node.get("evidenceText")), 2000));
             relation.setCreatedBy(userId);
             relation.setUpdatedBy(userId);
@@ -452,7 +467,9 @@ public class KnowledgeGraphService {
         }
         String upper = type.trim().toUpperCase();
         return switch (upper) {
-            case "METHOD", "DATA", "CONCEPT", "FINDING" -> upper;
+            case "RESEARCH_PROBLEM", "BACKGROUND", "CONCEPT", "METHOD", "DATASET",
+                 "DATA_PROCESSING", "EXPERIMENT", "METRIC", "FINDING", "CONTRIBUTION",
+                 "LIMITATION", "DATA" -> upper;
             default -> "CONCEPT";
         };
     }
@@ -503,17 +520,59 @@ public class KnowledgeGraphService {
         return toResponse(relationMapper.selectById(relationId), titlesOf(relation.getProjectId()));
     }
 
-    private String buildSuggestPrompt(List<KnowledgeItem> approved) {
+    private String buildSuggestPrompt(List<KnowledgeItem> approved,
+                                      Map<Long, List<KnowledgeSource>> sourcesByKnowledge) {
         StringBuilder builder = new StringBuilder("项目已审核知识清单（只能使用下列 ID）：\n");
         for (KnowledgeItem item : approved) {
             builder.append("ID=").append(item.getId())
                     .append(" | 类型=").append(item.getKnowledgeType())
                     .append(" | 标题=").append(safe(item.getTitle()))
                     .append(" | 摘要=").append(truncate(safe(item.getContent()).replaceAll("\\s+", " "),
-                            CONTENT_PREVIEW))
-                    .append('\n');
+                            CONTENT_PREVIEW));
+            List<KnowledgeSource> sources = sourcesByKnowledge.getOrDefault(item.getId(), List.of());
+            List<Long> sourcePaperIds = sources.stream().map(KnowledgeSource::getPaperId)
+                    .filter(Objects::nonNull).distinct().limit(2).toList();
+            if (!sourcePaperIds.isEmpty()) {
+                String joinedPaperIds = sourcePaperIds.stream().map(String::valueOf)
+                        .reduce((left, right) -> left + "," + right).orElse("");
+                builder.append(" | 来源论文=").append(joinedPaperIds);
+            }
+            String evidence = sources.stream().map(KnowledgeSource::getEvidenceText)
+                    .filter(Objects::nonNull).filter(text -> !text.isBlank())
+                    .findFirst().orElse(null);
+            if (evidence != null) {
+                builder.append(" | 证据=").append(truncate(evidence.replaceAll("\\s+", " "), 120));
+            }
+            builder.append('\n');
         }
         return builder.toString();
+    }
+
+    private Map<Long, List<KnowledgeSource>> loadSourcesById(Set<Long> knowledgeIds) {
+        Map<Long, List<KnowledgeSource>> result = new HashMap<>();
+        if (knowledgeIds.isEmpty()) {
+            return result;
+        }
+        sourceMapper.selectList(new LambdaQueryWrapper<KnowledgeSource>()
+                        .in(KnowledgeSource::getKnowledgeId, knowledgeIds)
+                        .eq(KnowledgeSource::getDeleted, 0L)
+                        .orderByAsc(KnowledgeSource::getId))
+                .forEach(source -> result.computeIfAbsent(source.getKnowledgeId(),
+                        key -> new ArrayList<>()).add(source));
+        return result;
+    }
+
+    private Set<Long> projectPaperIds(Long projectId) {
+        Set<Long> result = new HashSet<>();
+        projectPaperMapper.selectList(new LambdaQueryWrapper<ProjectPaper>()
+                        .eq(ProjectPaper::getProjectId, projectId)
+                        .eq(ProjectPaper::getDeleted, 0L))
+                .forEach(link -> result.add(link.getPaperId()));
+        return result;
+    }
+
+    private double confidenceValue(Object value) {
+        return value instanceof Number number ? number.doubleValue() : 0d;
     }
 
     private List<Map<String, Object>> parseRelations(String raw) {
@@ -637,6 +696,14 @@ public class KnowledgeGraphService {
             throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的关系类型：" + type);
         }
         return upper;
+    }
+
+    private String normalizeAiRelationType(String type) {
+        if (type == null || type.isBlank()) {
+            return null;
+        }
+        String upper = type.trim().toUpperCase();
+        return AI_RELATION_TYPES.contains(upper) ? upper : null;
     }
 
     private String key(Long sourceId, Long targetId, String relationType) {

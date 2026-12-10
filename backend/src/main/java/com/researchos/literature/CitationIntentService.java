@@ -40,12 +40,13 @@ import java.util.Set;
 public class CitationIntentService {
 
     private static final Logger log = LoggerFactory.getLogger(CitationIntentService.class);
-    private static final Set<String> INTENTS = Set.of("BACKGROUND", "METHOD", "COMPARISON",
+    private static final Set<String> INTENTS = Set.of("BACKGROUND", "PROBLEM", "METHOD", "COMPARISON",
             "DATASET", "SUPPORT", "CRITIQUE");
-    private static final Set<String> RELATIONS = Set.of("SUPPORTS", "EXTENDS", "CONTRASTS", "APPLIES");
+    private static final Set<String> RELATIONS = Set.of("BUILDS_ON", "EXTENDS", "IMPROVES", "USES",
+            "VALIDATES", "CONTRASTS", "CRITIQUES", "NO_CLEAR_RELATION");
     private static final int MAX_ANALYZE = 20;
-    private static final int MAX_CONTEXT_CHARS = 6000;
-    private static final int MAX_PAGE_COUNT = 8;
+    private static final int MAX_CONTEXT_CHARS = 9000;
+    private static final int MAX_PAGE_COUNT = 12;
 
     private final PaperService paperService;
     private final PaperPageMapper pageMapper;
@@ -136,10 +137,11 @@ public class CitationIntentService {
         }
         String relation = null;
         if (request.relationType() != null && !request.relationType().isBlank()) {
-            relation = normalizeEnum(request.relationType(), RELATIONS);
-            if (relation == null) {
+            String normalized = normalizeEnum(request.relationType(), RELATIONS);
+            if (normalized == null) {
                 throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的引用关系");
             }
+            relation = "NO_CLEAR_RELATION".equals(normalized) ? null : normalized;
         }
         Integer evidencePage = request.evidencePage();
         if (evidencePage != null && (evidencePage < 1
@@ -308,6 +310,11 @@ public class CitationIntentService {
             if (intent == null) {
                 continue;
             }
+            BigDecimal confidence = toConfidence(node.get("confidence"));
+            // 提示词要求引用意图无法确认（低于 0.5）的条目不要输出，这里做入库兜底
+            if (confidence != null && confidence.compareTo(BigDecimal.valueOf(0.5)) < 0) {
+                continue;
+            }
             String analysisText = truncate(stringValue(node.get("analysisText")), 2000);
             if (analysisText == null) {
                 analysisText = "AI 归纳：该引用与本文研究主题相关，具体目的需结合原文核验。";
@@ -320,11 +327,11 @@ public class CitationIntentService {
             PaperReference patch = new PaperReference();
             patch.setId(reference.getId());
             patch.setCitationIntent(intent);
-            patch.setRelationType(normalizeEnum(stringValue(node.get("relation")), RELATIONS));
+            patch.setRelationType(normalizeRelation(stringValue(node.get("relation"))));
             patch.setAnalysisText(analysisText);
             patch.setEvidencePage(evidencePage);
             patch.setEvidenceText(truncate(stringValue(node.get("evidenceText")), 2000));
-            patch.setConfidence(toConfidence(node.get("confidence")));
+            patch.setConfidence(confidence);
             patch.setAnalysisStatus("ANALYZED");
             patch.setAnalyzedAt(LocalDateTime.now());
             patch.setAnalyzedBy(userId);
@@ -352,6 +359,12 @@ public class CitationIntentService {
         }
         String upper = value.trim().toUpperCase(Locale.ROOT);
         return allowed.contains(upper) ? upper : null;
+    }
+
+    /** NO_CLEAR_RELATION 表示无法确认关系，落库时按“无关系”处理，避免前端展示无效标签 */
+    private String normalizeRelation(String value) {
+        String relation = normalizeEnum(value, RELATIONS);
+        return "NO_CLEAR_RELATION".equals(relation) ? null : relation;
     }
 
     private BigDecimal toConfidence(Object value) {

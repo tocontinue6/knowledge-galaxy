@@ -15,6 +15,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
+import NavIcon from '@/components/layout/NavIcon.vue'
 import FolderTreePanel from './components/FolderTreePanel.vue'
 import FolderPickerDialog from './components/FolderPickerDialog.vue'
 import FileUploadDialog from './components/FileUploadDialog.vue'
@@ -220,11 +221,24 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
 <template>
   <section class="files-page">
     <header class="page-header">
-      <div>
+      <div class="header-main">
+        <span class="page-eyebrow">Library</span>
         <h2 class="page-title">项目资料</h2>
         <p class="page-desc">仅支持 PDF，单文件不超过 50MB；目录非空时无法删除。</p>
       </div>
-      <el-button type="primary" @click="openUpload">上传文件</el-button>
+      <div class="header-actions">
+        <div class="header-stats">
+          <span class="stat"><strong>{{ folders.length }}</strong> 个文件夹</span>
+          <span class="stat-divider"></span>
+          <span class="stat"><strong>{{ total }}</strong> 个文件</span>
+        </div>
+        <el-button type="primary" @click="openUpload">
+          <template #icon>
+            <NavIcon name="plus" :size="14" />
+          </template>
+          上传文件
+        </el-button>
+      </div>
     </header>
 
     <div class="files-body">
@@ -239,7 +253,10 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
 
       <el-card shadow="never" class="file-card">
         <div class="toolbar">
-          <span class="toolbar-folder">当前目录：{{ currentFolderName }}</span>
+          <div class="toolbar-path">
+            <span class="toolbar-path-label">当前目录</span>
+            <span class="toolbar-path-value">{{ currentFolderName }}</span>
+          </div>
           <el-input
             v-model="keyword"
             class="toolbar-search"
@@ -261,9 +278,14 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
           <el-table :data="records" stripe>
             <el-table-column label="文件名" min-width="240">
               <template #default="{ row }">
-                <div class="file-name">{{ row.fileName }}</div>
-                <div v-if="row.processStatus === 'FAILED'" class="file-error">
-                  {{ row.errorMessage || '处理失败，原因未知' }}
+                <div class="file-cell">
+                  <span class="file-badge">PDF</span>
+                  <div class="file-cell-text">
+                    <div class="file-name">{{ row.fileName }}</div>
+                    <div v-if="row.processStatus === 'FAILED'" class="file-error">
+                      {{ row.errorMessage || '处理失败，原因未知' }}
+                    </div>
+                  </div>
                 </div>
               </template>
             </el-table-column>
@@ -357,7 +379,9 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
 
 .folder-card {
   flex: none;
-  width: 260px;
+  width: 264px;
+  position: sticky;
+  top: 0;
   border-radius: var(--radius-lg);
 }
 
@@ -369,22 +393,74 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
 
 .page-header {
   display: flex;
-  align-items: flex-start;
+  align-items: flex-end;
   justify-content: space-between;
   gap: var(--space-4);
+  padding-bottom: var(--space-5);
   margin-bottom: var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.header-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.page-eyebrow {
+  font-family: var(--font-family-mono);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
 }
 
 .page-title {
-  margin: 0 0 var(--space-1);
-  font-size: var(--font-size-xl);
+  margin: 0;
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  letter-spacing: -0.01em;
   color: var(--color-text-primary);
 }
 
 .page-desc {
   margin: 0;
+  max-width: 640px;
   font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
   color: var(--color-text-tertiary);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-shrink: 0;
+}
+
+.header-stats {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.stat strong {
+  margin-right: 2px;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+}
+
+.stat-divider {
+  width: 1px;
+  height: 12px;
+  background-color: var(--color-border);
 }
 
 .toolbar {
@@ -395,23 +471,85 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
   margin-bottom: var(--space-4);
 }
 
-.toolbar-folder {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
+.toolbar-path {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.toolbar-path-label {
+  font-size: var(--font-size-xs);
+  letter-spacing: 0.04em;
+  color: var(--color-text-tertiary);
+}
+
+.toolbar-path-value {
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .toolbar-search {
   width: 260px;
+  flex-shrink: 0;
+}
+
+.file-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.file-badge {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  margin-top: 2px;
+  font-family: var(--font-family-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--color-text-tertiary);
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.file-cell-text {
+  min-width: 0;
 }
 
 .file-name {
   color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .file-error {
   margin-top: var(--space-1);
   font-size: var(--font-size-xs);
   color: var(--color-danger);
+}
+
+@media (max-width: 1180px) {
+  .files-body {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .folder-card {
+    width: 100%;
+    position: static;
+  }
+
+  .header-stats {
+    display: none;
+  }
 }
 
 /* 禁用态按钮不触发鼠标事件，需要外层容器承载提示 */

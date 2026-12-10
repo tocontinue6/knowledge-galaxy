@@ -23,8 +23,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 候选知识抽取：模型输出多条知识，全部以 PENDING 落库，等待人工审核。
@@ -34,8 +38,13 @@ import java.util.Map;
 public class KnowledgeExtractionService {
 
     private static final Logger log = LoggerFactory.getLogger(KnowledgeExtractionService.class);
-    private static final int CONTEXT_CHARS = 5000;
-    private static final int MAX_ITEMS = 8;
+    private static final int CONTEXT_CHARS = 12000;
+    private static final int MAX_ITEMS = 20;
+    private static final BigDecimal MIN_CONFIDENCE = BigDecimal.valueOf(0.6);
+    /** 与 knowledge-extract.md 的 11 个 knowledgeType 保持一致 */
+    private static final Set<String> KNOWLEDGE_TYPES = Set.of(
+            "RESEARCH_PROBLEM", "BACKGROUND", "CONCEPT", "METHOD", "DATASET",
+            "DATA_PROCESSING", "EXPERIMENT", "METRIC", "FINDING", "CONTRIBUTION", "LIMITATION");
 
     private final ProjectAccessGuard accessGuard;
     private final PaperService paperService;
@@ -94,7 +103,10 @@ public class KnowledgeExtractionService {
             throw new BusinessException(ResultCode.NOT_FOUND, "文献不存在或已删除");
         }
         String context = analysisService.contextForPaper(paperId, CONTEXT_CHARS);
-        String userPrompt = "标题：" + safe(paper.getTitle()) + "\n正文（含物理页标记）：\n" + context;
+        String userPrompt = "论文ID：" + paperId + "\n"
+                + "标题：" + safe(paper.getTitle()) + "\n"
+                + "摘要：" + safe(paper.getAbstractText()) + "\n"
+                + "正文（含物理页标记）：\n" + context;
 
         String raw = modelClient.complete(promptTemplates.knowledge(), userPrompt);
         List<Map<String, Object>> items = parseItems(raw);
@@ -107,10 +119,16 @@ public class KnowledgeExtractionService {
         }
 
         int created = 0;
+        Set<String> seenTitles = new HashSet<>();
         for (Map<String, Object> node : items) {
             String title = stringValue(node.get("title"));
             String content = stringValue(node.get("content"));
-            if (title == null || content == null) {
+            if (title == null || content == null || !seenTitles.add(title)) {
+                continue;
+            }
+            BigDecimal confidence = toConfidence(node.get("confidence"));
+            // 提示词要求低于 0.6 的知识不输出，这里是入库前的兜底过滤
+            if (confidence != null && confidence.compareTo(MIN_CONFIDENCE) < 0) {
                 continue;
             }
             KnowledgeItem item = new KnowledgeItem();
@@ -120,7 +138,11 @@ public class KnowledgeExtractionService {
             item.setKnowledgeType(normalizeType(stringValue(node.get("knowledgeType"))));
             item.setSourceType("AI_EXTRACTED");
             item.setReviewStatus("PENDING");
-            item.setConfidence(toConfidence(node.get("confidence")));
+            item.setConfidence(confidence);
+            List<String> keywords = stringList(node.get("keywords"));
+            if (!keywords.isEmpty()) {
+                item.setTags(JsonUtils.toJson(keywords));
+            }
             item.setCreatedBy(userId);
             item.setUpdatedBy(userId);
             itemMapper.insert(item);
@@ -175,13 +197,28 @@ public class KnowledgeExtractionService {
 
     private String normalizeType(String type) {
         if (type == null) {
-            return "FINDING";
+            return "CONCEPT";
         }
-        String upper = type.trim().toUpperCase();
-        return switch (upper) {
-            case "METHOD", "DATA", "CONCEPT", "FINDING" -> upper;
-            default -> "FINDING";
-        };
+        String upper = type.trim().toUpperCase(Locale.ROOT);
+        // 兼容旧提示词输出的 DATA 类型，统一归入 DATASET
+        if ("DATA".equals(upper)) {
+            return "DATASET";
+        }
+        return KNOWLEDGE_TYPES.contains(upper) ? upper : "CONCEPT";
+    }
+
+    private List<String> stringList(Object value) {
+        if (!(value instanceof List<?> list)) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>();
+        for (Object element : list) {
+            String text = stringValue(element);
+            if (text != null && result.size() < 8) {
+                result.add(text);
+            }
+        }
+        return result;
     }
 
     private BigDecimal toConfidence(Object value) {

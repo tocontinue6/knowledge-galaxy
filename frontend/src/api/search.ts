@@ -1,16 +1,6 @@
 import { http } from '@/request/http'
 import type { PageResult } from '@/types/api'
-import type {
-  PublicAchievementItem,
-  PublicGroupItem,
-  PublicResourceQuery,
-  SearchResponse,
-} from '@/types/search'
-
-/** 全局搜索：一次返回多类型分组结果，每类最多 limit 条（后端限制 1-20） */
-export function fetchGlobalSearch(keyword: string, limit = 5): Promise<SearchResponse> {
-  return http.get<SearchResponse>('/v1/search', { keyword: keyword.trim(), limit })
-}
+import type { PublicAchievementItem, PublicGroupItem, PublicResourceQuery } from '@/types/search'
 
 /** 把公开资源查询条件转为请求参数，空关键字不传 */
 function toPublicParams(query: PublicResourceQuery): Record<string, unknown> {

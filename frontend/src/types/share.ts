@@ -136,8 +136,16 @@ export interface SharedRelationPayload {
 
 /** 知识类型中文标签，与后端 KNOWLEDGE_TYPES 一致 */
 export const SHARED_KNOWLEDGE_TYPE_LABELS: Record<string, string> = {
-  FINDING: '研究发现',
-  METHOD: '研究方法',
-  DATA: '数据',
+  RESEARCH_PROBLEM: '研究问题',
+  BACKGROUND: '研究背景',
   CONCEPT: '概念',
+  METHOD: '研究方法',
+  DATASET: '数据集',
+  DATA_PROCESSING: '数据处理',
+  EXPERIMENT: '实验设计',
+  METRIC: '评价指标',
+  FINDING: '研究发现',
+  CONTRIBUTION: '创新贡献',
+  LIMITATION: '研究局限',
+  DATA: '数据（历史）',
 }

@@ -16,7 +16,6 @@ type IconName =
   | 'assistant'
   | 'groups'
   | 'tasks'
-  | 'search'
   | 'explore'
   | 'notification'
   | 'settings'
@@ -65,7 +64,6 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: '发现',
     items: [
-      { path: '/search', label: '全局搜索', icon: 'search' },
       { path: '/explore', label: '公开资源', icon: 'explore' },
     ],
   },
@@ -139,6 +137,8 @@ const activePath = computed(() => {
 })
 
 const pageTitle = computed(() => route.meta.title ?? '科研工作台')
+/** 项目工作台自带内边距与滚动容器，外层去掉留白避免左栏被裁切 */
+const isFlushContent = computed(() => /^\/projects\/\d+/.test(route.path))
 const userName = computed(() => session.user?.displayName || '未登录')
 const userInitial = computed(() => (userName.value ? userName.value.slice(0, 1) : '未'))
 const roleLabel = computed(() => {
@@ -292,9 +292,6 @@ async function handleUserCommand(command: string): Promise<void> {
           <h1 class="topbar-heading">{{ pageTitle }}</h1>
         </div>
         <div class="topbar-actions">
-          <RouterLink to="/search" class="icon-button" aria-label="全局搜索">
-            <NavIcon name="search" :size="17" />
-          </RouterLink>
           <RouterLink to="/notifications" class="icon-button" aria-label="通知中心">
             <NavIcon name="notification" :size="17" />
             <span v-if="unreadCount > 0" class="icon-badge">{{ unreadCount > 9 ? '9+' : unreadCount }}</span>
@@ -304,7 +301,7 @@ async function handleUserCommand(command: string): Promise<void> {
           <span class="topbar-user">{{ userName }}</span>
         </div>
       </header>
-      <main class="content">
+      <main class="content" :class="{ 'content-flush': isFlushContent }">
         <RouterView />
       </main>
     </div>
@@ -657,6 +654,12 @@ async function handleUserCommand(command: string): Promise<void> {
   min-height: 0;
   overflow: auto;
   padding: var(--layout-content-padding);
+}
+
+/* 项目工作台：外层不再留白，滚动由页面内部管理 */
+.content-flush {
+  padding: 0;
+  overflow: hidden;
 }
 
 @media (max-width: 1080px) {

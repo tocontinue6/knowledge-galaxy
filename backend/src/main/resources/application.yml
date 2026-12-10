@@ -74,6 +74,8 @@ app:
     # 平台默认模型单价（微分/千 token），仅用于用量预估展示
     input-price-micros: ${MODEL_INPUT_PRICE_MICROS:0}
     output-price-micros: ${MODEL_OUTPUT_PRICE_MICROS:0}
+    max-tokens: ${MODEL_MAX_TOKENS:16384}
+    enable-thinking: ${MODEL_ENABLE_THINKING:false}
   payment:
     alipay:
       app-id: ${ALIPAY_APP_ID:}

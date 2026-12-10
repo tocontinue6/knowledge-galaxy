@@ -8,17 +8,33 @@ export interface KnowledgeOption<T> {
 
 /** 知识类型中文名，与后端 knowledgeType 枚举一一对应 */
 export const KNOWLEDGE_TYPE_LABELS: Record<KnowledgeType, string> = {
-  FINDING: '结论发现',
+  RESEARCH_PROBLEM: '研究问题',
+  BACKGROUND: '研究背景',
+  CONCEPT: '概念理论',
   METHOD: '研究方法',
-  DATA: '数据材料',
-  CONCEPT: '概念定义',
+  DATASET: '数据集',
+  DATA_PROCESSING: '数据处理',
+  EXPERIMENT: '实验设计',
+  METRIC: '评价指标',
+  FINDING: '研究发现',
+  CONTRIBUTION: '创新贡献',
+  LIMITATION: '研究局限',
+  DATA: '数据（历史）',
 }
 
 export const KNOWLEDGE_TYPE_OPTIONS: KnowledgeOption<KnowledgeType>[] = [
-  { label: '结论发现', value: 'FINDING' },
+  { label: '研究背景', value: 'BACKGROUND' },
+  { label: '研究问题', value: 'RESEARCH_PROBLEM' },
+  { label: '概念理论', value: 'CONCEPT' },
   { label: '研究方法', value: 'METHOD' },
-  { label: '数据材料', value: 'DATA' },
-  { label: '概念定义', value: 'CONCEPT' },
+  { label: '数据集', value: 'DATASET' },
+  { label: '数据处理', value: 'DATA_PROCESSING' },
+  { label: '实验设计', value: 'EXPERIMENT' },
+  { label: '评价指标', value: 'METRIC' },
+  { label: '研究发现', value: 'FINDING' },
+  { label: '创新贡献', value: 'CONTRIBUTION' },
+  { label: '研究局限', value: 'LIMITATION' },
+  { label: '数据（历史）', value: 'DATA' },
 ]
 
 /** 审核状态中文名 */

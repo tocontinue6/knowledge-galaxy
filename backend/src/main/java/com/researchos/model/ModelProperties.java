@@ -22,6 +22,13 @@ public class ModelProperties {
     private long inputPriceMicros = 0;
     /** 平台默认模型的每千输出 token 价格（微分），仅用于用量预估展示 */
     private long outputPriceMicros = 0;
+    /** 单次输出上限：结构化摘要与多文献比较输出较长，避免 JSON 被截断 */
+    private int maxTokens = 16384;
+    /**
+     * 百炼思考模式开关。科研结构化任务要求直接输出 JSON，
+     * 开启后推理 token 会占用 max_tokens，容易导致 content 为空、任务降级。
+     */
+    private boolean enableThinking = false;
 
     public String getProvider() {
         return provider;
@@ -93,5 +100,21 @@ public class ModelProperties {
 
     public void setOutputPriceMicros(long outputPriceMicros) {
         this.outputPriceMicros = outputPriceMicros;
+    }
+
+    public int getMaxTokens() {
+        return maxTokens;
+    }
+
+    public void setMaxTokens(int maxTokens) {
+        this.maxTokens = maxTokens;
+    }
+
+    public boolean isEnableThinking() {
+        return enableThinking;
+    }
+
+    public void setEnableThinking(boolean enableThinking) {
+        this.enableThinking = enableThinking;
     }
 }

@@ -40,9 +40,9 @@ public class LiteratureAnalysisService {
     private static final Logger log = LoggerFactory.getLogger(LiteratureAnalysisService.class);
 
     private static final String TYPE_STRUCTURED = "STRUCTURED";
-    private static final int MAX_CONTEXT_CHARS = 6000;
-    private static final int COMPARE_CONTEXT_CHARS = 1800;
-    private static final int MAX_CHUNKS = 40;
+    private static final int MAX_CONTEXT_CHARS = 12000;
+    private static final int COMPARE_CONTEXT_CHARS = 3500;
+    private static final int MAX_CHUNKS = 60;
     private static final List<String> REQUIRED_SUMMARY_FIELDS = List.of(
             "researchProblem", "method", "dataAndMaterials", "experiments", "results",
             "innovations", "limitations", "conclusions", "keywords", "sources");
@@ -157,6 +157,11 @@ public class LiteratureAnalysisService {
                 includedIds.add(paperId);
                 titles.put(paperId, paper.getTitle());
                 contextBuilder.append("\n=== 文献 ").append(paperId).append(" ===\n")
+                        .append("标题：").append(safe(paper.getTitle())).append('\n');
+                if (paper.getPublicationYear() != null) {
+                    contextBuilder.append("年份：").append(paper.getPublicationYear()).append('\n');
+                }
+                contextBuilder.append("摘要：").append(truncate(safe(paper.getAbstractText()), 800)).append('\n')
                         .append(buildPaperContext(paper, COMPARE_CONTEXT_CHARS)).append('\n');
             } catch (BusinessException ex) {
                 excluded.add(new CompareResponse.ExcludedPaper(paperId, "无权访问或文献不存在"));
@@ -305,6 +310,13 @@ public class LiteratureAnalysisService {
 
     private String safe(String value) {
         return value == null ? "" : value;
+    }
+
+    private String truncate(String value, int max) {
+        if (value == null) {
+            return "";
+        }
+        return value.length() > max ? value.substring(0, max) : value;
     }
 
     /**

@@ -39,14 +39,23 @@ export interface PaperDuplicateInfo {
 /** 引用意图，与后端 CitationIntentService 支持的取值一致 */
 export type CitationIntent =
   | 'BACKGROUND'
+  | 'PROBLEM'
   | 'METHOD'
   | 'COMPARISON'
   | 'DATASET'
   | 'SUPPORT'
   | 'CRITIQUE'
 
-/** 引用关系语义 */
-export type CitationRelation = 'SUPPORTS' | 'EXTENDS' | 'CONTRASTS' | 'APPLIES'
+/** 引用关系语义，与 citation-intent.md 的 8 类学术关系一致 */
+export type CitationRelation =
+  | 'BUILDS_ON'
+  | 'EXTENDS'
+  | 'IMPROVES'
+  | 'USES'
+  | 'VALIDATES'
+  | 'CONTRASTS'
+  | 'CRITIQUES'
+  | 'NO_CLEAR_RELATION'
 
 /** 文献引用关系，AI 语义分析字段为空表示尚未分析 */
 export interface PaperReferenceItem {
@@ -101,6 +110,7 @@ export interface CitationIntentResult {
 
 export const CITATION_INTENT_LABELS: Record<string, string> = {
   BACKGROUND: '研究背景',
+  PROBLEM: '问题/空白',
   METHOD: '方法借鉴',
   COMPARISON: '对比',
   DATASET: '数据/基准',
@@ -109,10 +119,17 @@ export const CITATION_INTENT_LABELS: Record<string, string> = {
 }
 
 export const CITATION_RELATION_LABELS: Record<string, string> = {
-  SUPPORTS: '支持',
-  EXTENDS: '延伸',
-  CONTRASTS: '冲突',
-  APPLIES: '应用',
+  BUILDS_ON: '基于开展',
+  EXTENDS: '扩展',
+  IMPROVES: '改进',
+  USES: '使用',
+  VALIDATES: '验证',
+  CONTRASTS: '差异对比',
+  CRITIQUES: '明确批评',
+  NO_CLEAR_RELATION: '关系不明',
+  // 历史数据兼容：旧版本枚举不再写入，仅用于展示
+  SUPPORTS: '支持（历史）',
+  APPLIES: '应用（历史）',
 }
 
 /** 新增引用关系请求体，标题、DOI、原始文本至少填一项 */

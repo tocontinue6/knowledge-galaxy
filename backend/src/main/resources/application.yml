@@ -64,6 +64,8 @@ app:
     embedding-model: ${MODEL_EMBEDDING_MODEL:text-embedding-v4}
     embedding-dim: ${MODEL_EMBEDDING_DIM:1024}
     timeout-ms: ${MODEL_TIMEOUT_MS:60000}
+    max-tokens: ${MODEL_MAX_TOKENS:16384}
+    enable-thinking: ${MODEL_ENABLE_THINKING:false}
   payment:
     alipay:
       app-id: ${ALIPAY_APP_ID:}

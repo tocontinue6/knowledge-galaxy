@@ -38,7 +38,7 @@ public class MockModelClient implements ModelClient {
             return knowledgeJson();
         }
         if (systemPrompt != null && systemPrompt.contains("dimensions")) {
-            return compareJson();
+            return compareJson(userPrompt);
         }
         return summaryJson();
     }
@@ -101,6 +101,8 @@ public class MockModelClient implements ModelClient {
                       "relationType": "EXTENDS",
                       "label": "离线模式：方法扩展",
                       "description": "离线模式候选关系，接入真实模型后会基于知识内容给出关系判断与依据。",
+                      "evidenceType": "INFERRED",
+                      "sourcePaperId": null,
                       "confidence": 0.72,
                       "evidenceText": "离线模式证据片段"
                     }
@@ -127,17 +129,17 @@ public class MockModelClient implements ModelClient {
                       "title": "离线模式：跨数据集泛化能力验证空白",
                       "description": "现有知识多集中在单一数据集上的结果，缺少跨数据集、跨领域的泛化验证。",
                       "gapType": "RESEARCH_GAP",
-                      "rationale": "离线模式依据：已审核知识覆盖了方法与应用，但没有覆盖跨数据集验证。",
+                      "rationale": "涉及研究：paperId=%d 及对应知识条目；判断依据：已审核知识覆盖了方法与应用，但没有覆盖跨数据集验证；证据属性：[模型归纳] 离线模式占位判断。",
                       "feasibility": "可在现有方法基础上补充 2-3 个公开数据集实验。",
                       "potentialValue": "提升结论的可迁移性与可信度。",
                       "confidence": 0.68,
-                      "evidence": [{"paperId": %d, "pageNumber": 1, "evidenceText": "离线模式证据片段"}]
+                      "evidence": [{"paperId": %d, "pageNumber": null, "evidenceText": "离线模式证据片段"}]
                     },
                     {
                       "title": "离线模式：长期效果与失效边界研究不足",
                       "description": "现有结果以短期指标为主，缺少对长期运行、边界条件与失效模式的分析。",
                       "gapType": "DIRECTION",
-                      "rationale": "离线模式依据：知识条目中包含结果与局限，但未形成系统性失效分析。",
+                      "rationale": "涉及研究：paperId=%d 及对应知识条目；判断依据：知识条目中包含结果与局限，但未形成系统性失效分析；证据属性：[模型归纳] 离线模式占位判断。",
                       "feasibility": "需要补充纵向实验与错误分析。",
                       "potentialValue": "为后续改进提供明确的问题清单。",
                       "confidence": 0.61,
@@ -145,7 +147,7 @@ public class MockModelClient implements ModelClient {
                     }
                   ]
                 }
-                """.formatted(paperId);
+                """.formatted(paperId, paperId, paperId);
     }
 
 
@@ -219,14 +221,14 @@ public class MockModelClient implements ModelClient {
             return "{\"citations\":[]}";
         }
         String[] intents = {"BACKGROUND", "METHOD", "COMPARISON"};
-        String[] relations = {"SUPPORTS", "EXTENDS", "CONTRASTS"};
+        String[] relations = {"IMPROVES", "EXTENDS", "CONTRASTS"};
         StringBuilder citations = new StringBuilder();
         for (int index = 0; index < ids.size(); index++) {
             if (index > 0) {
                 citations.append(',');
             }
             citations.append("""
-                    {"referenceId":%d,"intent":"%s","relation":"%s","analysisText":"离线模式：根据参考文献主题与本文研究问题推断其引用目的，属于 AI 归纳。","evidencePage":1,"evidenceText":"离线模式证据片段","confidence":0.66}
+                    {"referenceId":%d,"intent":"%s","relation":"%s","analysisText":"离线模式：根据参考文献主题与本文研究问题推断其引用目的，属于 AI 归纳。","evidenceType":"INFERRED","evidencePage":1,"evidenceText":"离线模式证据片段","confidence":0.66}
                     """.formatted(ids.get(index), intents[index % intents.length],
                     relations[index % relations.length]));
         }
@@ -254,21 +256,41 @@ public class MockModelClient implements ModelClient {
                 """;
     }
 
-    private String compareJson() {
+    private String compareJson(String userPrompt) {
+        List<Long> paperIds = new ArrayList<>();
+        Matcher matcher = Pattern.compile("=== 文献 (\\d+) ===")
+                .matcher(userPrompt == null ? "" : userPrompt);
+        while (matcher.find() && paperIds.size() < 4) {
+            long id = Long.parseLong(matcher.group(1));
+            if (!paperIds.contains(id)) {
+                paperIds.add(id);
+            }
+        }
+        String[] dimensions = {"研究背景", "研究问题", "理论基础", "研究方法", "方法组成与实施流程",
+                "数据来源", "数据预处理", "数据标注与增强", "数据集划分", "实验设计",
+                "评价指标", "研究结果", "创新点", "局限性"};
+        StringBuilder dimensionJson = new StringBuilder();
+        for (int index = 0; index < dimensions.length; index++) {
+            if (index > 0) {
+                dimensionJson.append(',');
+            }
+            dimensionJson.append("{\"dimension\":\"").append(dimensions[index]).append("\",\"items\":[");
+            for (int paperIndex = 0; paperIndex < paperIds.size(); paperIndex++) {
+                if (paperIndex > 0) {
+                    dimensionJson.append(',');
+                }
+                dimensionJson.append("{\"paperId\":").append(paperIds.get(paperIndex))
+                        .append(",\"value\":\"无法确认\"}");
+            }
+            dimensionJson.append("]}");
+        }
         return """
                 {
-                  "dimensions": [
-                    {"dimension": "研究问题", "items": []},
-                    {"dimension": "方法", "items": []},
-                    {"dimension": "数据", "items": []},
-                    {"dimension": "结果", "items": []},
-                    {"dimension": "创新点", "items": []},
-                    {"dimension": "局限", "items": []}
-                  ],
-                  "summary": "离线模式：多文献对比结论待接入真实模型后生成",
+                  "dimensions": [%s],
+                  "summary": "离线模式：仅能确认各文献在所选维度上缺少可核对信息，未发现明确的学术继承或改进关系。",
                   "sources": []
                 }
-                """;
+                """.formatted(dimensionJson);
     }
 
     private String knowledgeJson() {
@@ -279,15 +301,21 @@ public class MockModelClient implements ModelClient {
                       "title": "离线模式：候选知识一",
                       "content": "这是离线模式生成的候选知识，接入真实模型后会基于原文抽取。",
                       "knowledgeType": "FINDING",
+                      "entities": [],
+                      "keywords": ["离线模式", "候选知识"],
+                      "evidenceType": "INFERRED",
                       "confidence": 0.8,
-                      "sources": [{"pageNumber": 1, "evidenceText": "离线模式证据片段"}]
+                      "sources": [{"pageNumber": 1, "section": null, "evidenceText": "离线模式证据片段"}]
                     },
                     {
                       "title": "离线模式：候选知识二",
                       "content": "这是离线模式生成的第二条候选知识，审核通过前不会进入检索范围。",
                       "knowledgeType": "METHOD",
+                      "entities": [],
+                      "keywords": ["离线模式", "知识审核"],
+                      "evidenceType": "INFERRED",
                       "confidence": 0.7,
-                      "sources": [{"pageNumber": 1, "evidenceText": "离线模式证据片段"}]
+                      "sources": [{"pageNumber": 1, "section": null, "evidenceText": "离线模式证据片段"}]
                     }
                   ]
                 }

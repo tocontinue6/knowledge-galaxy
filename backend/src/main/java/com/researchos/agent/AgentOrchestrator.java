@@ -223,9 +223,10 @@ public class AgentOrchestrator {
 
     private QaResult generateAnswer(AgentRun run, ToolContext context) {
         String userPrompt = "用户问题：" + safe(run.getInputText())
-                + "\n\n可用证据（编号即 chunkId）：\n" + context.getRetrievalContext();
+                + "\n\n可用证据（[序号] 仅为本次证据编号，不是 chunkId）：\n"
+                + context.getRetrievalContext();
         String raw = modelClient.complete(promptTemplates.qa(), userPrompt);
-        QaResult parsed = parseQa(raw);
+        QaResult parsed = parseQa(raw, context.getRetrievalItems());
         if (parsed == null) {
             String answer = raw == null || raw.isBlank() ? INSUFFICIENT_ANSWER : raw.trim();
             return new QaResult(answer, List.of());
@@ -233,7 +234,7 @@ public class AgentOrchestrator {
         return parsed;
     }
 
-    private QaResult parseQa(String raw) {
+    private QaResult parseQa(String raw, List<RetrievalItem> retrievalItems) {
         if (raw == null) {
             return null;
         }
@@ -256,16 +257,79 @@ public class AgentOrchestrator {
                 if (!(node instanceof Map<?, ?> map)) {
                     continue;
                 }
-                Object chunkId = map.get("chunkId");
-                Long id = chunkId instanceof Number number ? number.longValue() : null;
+                String quote = map.get("quote") == null ? "" : String.valueOf(map.get("quote"));
+                Long id = toLong(map.get("chunkId"));
+                if (id == null) {
+                    // 新提示词要求模型输出 chunkId=null，由服务端按 paperId/页码/引文回填真实分块
+                    id = resolveChunkId(map, quote, retrievalItems);
+                }
                 if (id == null) {
                     continue;
                 }
-                citations.add(new ModelCitation(id,
-                        map.get("quote") == null ? "" : String.valueOf(map.get("quote"))));
+                citations.add(new ModelCitation(id, quote));
             }
         }
         return new QaResult(answer, citations);
+    }
+
+    private Long resolveChunkId(Map<?, ?> node, String quote, List<RetrievalItem> retrievalItems) {
+        if (retrievalItems == null || retrievalItems.isEmpty()) {
+            return null;
+        }
+        Long paperId = toLong(node.get("paperId"));
+        Integer pageNumber = toInt(node.get("pageNumber"));
+        String normalizedQuote = normalizeText(quote);
+        Long fallback = null;
+        for (RetrievalItem item : retrievalItems) {
+            if (!"CHUNK".equals(item.type()) || item.chunkId() == null) {
+                continue;
+            }
+            if (paperId != null && item.paperId() != null && !paperId.equals(item.paperId())) {
+                continue;
+            }
+            if (pageNumber != null && item.pageNumber() != null && !pageNumber.equals(item.pageNumber())) {
+                continue;
+            }
+            if (!normalizedQuote.isEmpty() && normalizeText(item.text()).contains(normalizedQuote)) {
+                return item.chunkId();
+            }
+            if (fallback == null) {
+                fallback = item.chunkId();
+            }
+        }
+        return fallback;
+    }
+
+    private String normalizeText(String text) {
+        return text == null ? "" : text.replaceAll("\\s+", " ").trim();
+    }
+
+    private Long toLong(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value instanceof String text && !text.isBlank()) {
+            try {
+                return Long.parseLong(text.trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private Integer toInt(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value instanceof String text && !text.isBlank()) {
+            try {
+                return Integer.parseInt(text.trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     private void streamAnswer(AgentRun run, Long messageId, String answer) {

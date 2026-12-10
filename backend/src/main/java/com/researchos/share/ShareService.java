@@ -85,7 +85,10 @@ public class ShareService {
 
     private static final String REVIEW_APPROVED = "APPROVED";
     /** 共享图谱可编辑的知识类型，与 KnowledgeService 保持一致 */
-    private static final Set<String> KNOWLEDGE_TYPES = Set.of("FINDING", "METHOD", "DATA", "CONCEPT");
+    private static final Set<String> KNOWLEDGE_TYPES = Set.of(
+            "RESEARCH_PROBLEM", "BACKGROUND", "CONCEPT", "METHOD", "DATASET",
+            "DATA_PROCESSING", "EXPERIMENT", "METRIC", "FINDING", "CONTRIBUTION",
+            "LIMITATION", "DATA");
     private static final String DEFAULT_RELATION_TYPE = "RELATED";
     private static final int MAX_RELATION_TYPE_LENGTH = 32;
     private static final int MAX_LABEL_LENGTH = 255;

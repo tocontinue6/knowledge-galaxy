@@ -323,6 +323,7 @@ public class ResearchGapService {
         List<PaperSummary> summaries = paperSummaryMapper.selectList(new LambdaQueryWrapper<PaperSummary>()
                 .in(PaperSummary::getPaperId, paperIds)
                 .eq(PaperSummary::getDeleted, 0L)
+                .eq(PaperSummary::getStatus, "COMPLETED")
                 .orderByDesc(PaperSummary::getId));
         Set<Long> seen = new HashSet<>();
         for (PaperSummary summary : summaries) {
@@ -370,7 +371,8 @@ public class ResearchGapService {
             if (paperId == null || !allowedPaperIds.contains(paperId)) {
                 continue;
             }
-            Integer pageNumber = toInteger(map.get("pageNumber"));
+            // 输入只提供摘要级材料，没有页码信息；按提示词要求不得保留模型推测的页码
+            Integer pageNumber = null;
             String text = truncate(stringValue(map.get("evidenceText")), 2000);
             evidence.add(new GapEvidence(paperId, pageNumber, text));
         }

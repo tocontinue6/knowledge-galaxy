@@ -59,6 +59,12 @@ public class BailianModelClient implements ModelClient {
         body.put("model", properties.getChatModel());
         body.put("temperature", 0.2);
         body.put("stream", false);
+        // 结构化摘要/多文献比较输出较长，显式放宽输出上限，避免 JSON 被截断导致 PARTIAL
+        if (properties.getMaxTokens() > 0) {
+            body.put("max_tokens", properties.getMaxTokens());
+        }
+        // 默认关闭思考模式：推理 token 与正文共享 max_tokens，开启时常见 content 为空
+        body.put("enable_thinking", properties.isEnableThinking());
         body.put("messages", List.of(
                 Map.of("role", "system", "content", systemPrompt),
                 Map.of("role", "user", "content", userPrompt)));
@@ -90,7 +96,11 @@ public class BailianModelClient implements ModelClient {
             if (!(message instanceof Map<?, ?> msg) || msg.get("content") == null) {
                 throw new IllegalStateException("响应缺少 content");
             }
-            return String.valueOf(msg.get("content"));
+            String content = String.valueOf(msg.get("content"));
+            if (content.isBlank()) {
+                throw new IllegalStateException("模型返回空内容，finish_reason=" + choice.get("finish_reason"));
+            }
+            return content;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("模型调用被中断", ex);

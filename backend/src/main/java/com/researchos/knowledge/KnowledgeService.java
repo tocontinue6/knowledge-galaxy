@@ -40,7 +40,10 @@ import java.util.Set;
 public class KnowledgeService {
 
     private static final int MAX_PAGE_SIZE = 100;
-    private static final Set<String> TYPES = Set.of("FINDING", "METHOD", "DATA", "CONCEPT");
+    private static final Set<String> TYPES = Set.of(
+            "RESEARCH_PROBLEM", "BACKGROUND", "CONCEPT", "METHOD", "DATASET",
+            "DATA_PROCESSING", "EXPERIMENT", "METRIC", "FINDING", "CONTRIBUTION",
+            "LIMITATION", "DATA");
     private static final Set<String> REVIEW_STATUS = Set.of("PENDING", "APPROVED", "REJECTED");
 
     private final KnowledgeItemMapper itemMapper;

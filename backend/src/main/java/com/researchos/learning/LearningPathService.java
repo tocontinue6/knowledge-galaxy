@@ -111,7 +111,8 @@ public class LearningPathService {
         relations.forEach(relation -> prompt.append("- ").append(relation.getSourceKnowledgeId())
                 .append(" -> ").append(relation.getTargetKnowledgeId())
                 .append(" | 类型=").append(safe(relation.getRelationType()))
-                .append(" | 说明=").append(truncate(safe(relation.getLabel()), 80))
+                .append(" | 说明=").append(truncate(relation.getLabel() == null
+                        ? safe(relation.getDescription()) : relation.getLabel(), 120))
                 .append('\n'));
         prompt.append("\n请按前述 JSON 约定输出学习路径。");
         return prompt.toString();

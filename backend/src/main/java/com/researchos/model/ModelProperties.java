@@ -18,6 +18,12 @@ public class ModelProperties {
     private String embeddingModel = "text-embedding-v4";
     private int embeddingDim = 1024;
     private int timeoutMs = 60000;
+    private int maxTokens = 16384;
+    /**
+     * 百炼思考模式开关。科研结构化任务要求直接输出 JSON，
+     * 开启后推理 token 会占用 max_tokens，容易导致 content 为空、任务降级。
+     */
+    private boolean enableThinking = false;
 
     public String getProvider() {
         return provider;
@@ -73,5 +79,21 @@ public class ModelProperties {
 
     public void setTimeoutMs(int timeoutMs) {
         this.timeoutMs = timeoutMs;
+    }
+
+    public int getMaxTokens() {
+        return maxTokens;
+    }
+
+    public void setMaxTokens(int maxTokens) {
+        this.maxTokens = maxTokens;
+    }
+
+    public boolean isEnableThinking() {
+        return enableThinking;
+    }
+
+    public void setEnableThinking(boolean enableThinking) {
+        this.enableThinking = enableThinking;
     }
 }

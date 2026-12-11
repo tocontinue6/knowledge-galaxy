@@ -11,7 +11,7 @@ export interface UserProfile {
   displayName: string
   role: UserRole
   status: UserStatus
-  /** 导师身份是否已认证，决定能否创建科研小组 */
+  /** 导师身份是否已认证 */
   mentorVerified?: boolean
   researchField?: string | null
   researchInterests?: string | null

@@ -21,30 +21,6 @@ function messageOf(error: unknown, fallback: string): string {
 /** 参数项渲染配置：标签、说明与取值区间集中声明，模板只负责展示 */
 const items = [
   {
-    key: 'maxPerMentor',
-    configKey: CONFIG_KEYS.maxPerMentor,
-    label: '导师小组上限',
-    unit: '个',
-    hint: '每位导师最多可同时创建的进行中小组数量',
-    ...CONFIG_LIMITS.maxPerMentor,
-  },
-  {
-    key: 'maxMembers',
-    configKey: CONFIG_KEYS.maxMembers,
-    label: '小组人数上限',
-    unit: '人',
-    hint: '单个科研小组可容纳的最大成员数，与小组自身上限取较小值',
-    ...CONFIG_LIMITS.maxMembers,
-  },
-  {
-    key: 'reviewDeadlineDays',
-    configKey: CONFIG_KEYS.reviewDeadlineDays,
-    label: '申请审核时限',
-    unit: '天',
-    hint: '导师处理加入申请的参考时限，用于前端提示',
-    ...CONFIG_LIMITS.reviewDeadlineDays,
-  },
-  {
     key: 'freeTokensMonthly',
     configKey: CONFIG_KEYS.freeTokensMonthly,
     label: '每月免费 token 池',
@@ -55,9 +31,6 @@ const items = [
 ] as const
 
 const form = reactive<PlatformConfigForm>({
-  maxPerMentor: CONFIG_LIMITS.maxPerMentor.fallback,
-  maxMembers: CONFIG_LIMITS.maxMembers.fallback,
-  reviewDeadlineDays: CONFIG_LIMITS.reviewDeadlineDays.fallback,
   freeTokensMonthly: CONFIG_LIMITS.freeTokensMonthly.fallback,
 })
 
@@ -71,12 +44,6 @@ function toNumber(value: string | undefined, fallback: number): number {
 }
 
 function applyConfig(values: Record<string, string>): void {
-  form.maxPerMentor = toNumber(values[CONFIG_KEYS.maxPerMentor], CONFIG_LIMITS.maxPerMentor.fallback)
-  form.maxMembers = toNumber(values[CONFIG_KEYS.maxMembers], CONFIG_LIMITS.maxMembers.fallback)
-  form.reviewDeadlineDays = toNumber(
-    values[CONFIG_KEYS.reviewDeadlineDays],
-    CONFIG_LIMITS.reviewDeadlineDays.fallback,
-  )
   form.freeTokensMonthly = toNumber(
     values[CONFIG_KEYS.freeTokensMonthly],
     CONFIG_LIMITS.freeTokensMonthly.fallback,
@@ -115,10 +82,6 @@ async function submit(): Promise<void> {
     return
   }
   const payload: PlatformConfigUpdate = {
-    [CONFIG_KEYS.maxPerMentor]: form.maxPerMentor ?? CONFIG_LIMITS.maxPerMentor.fallback,
-    [CONFIG_KEYS.maxMembers]: form.maxMembers ?? CONFIG_LIMITS.maxMembers.fallback,
-    [CONFIG_KEYS.reviewDeadlineDays]:
-      form.reviewDeadlineDays ?? CONFIG_LIMITS.reviewDeadlineDays.fallback,
     [CONFIG_KEYS.freeTokensMonthly]:
       form.freeTokensMonthly ?? CONFIG_LIMITS.freeTokensMonthly.fallback,
   }

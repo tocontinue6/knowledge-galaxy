@@ -10,6 +10,8 @@ import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
 import com.researchos.correction.AiCorrectionHistoryService;
 import com.researchos.correction.dto.CorrectionHistoryResponse;
+import com.researchos.knowledge.dto.BatchReviewRequest;
+import com.researchos.knowledge.dto.BatchReviewResponse;
 import com.researchos.knowledge.dto.KnowledgeCreateRequest;
 import com.researchos.knowledge.dto.KnowledgeResponse;
 import com.researchos.knowledge.dto.KnowledgeSourceInput;
@@ -30,6 +32,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -202,6 +205,52 @@ public class KnowledgeService {
         return review(knowledgeId, userId, roleCode, "APPROVED", note);
     }
 
+    /**
+     * 批量审核：只处理当前项目中处于 PENDING 的知识，其余计入 skipped。
+     * 驳回必须填写统一原因；审核结果一次性写审计，避免逐条刷日志。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public BatchReviewResponse batchReview(Long projectId, Long userId, String roleCode,
+                                           BatchReviewRequest request) {
+        accessGuard.require(projectId, userId, roleCode);
+        String action = request.action() == null ? "" : request.action().trim().toUpperCase();
+        if (!Set.of("APPROVE", "REJECT").contains(action)) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的审核动作：" + request.action());
+        }
+        String note = trimToNull(request.note());
+        if ("REJECT".equals(action) && note == null) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "批量驳回必须填写原因");
+        }
+        List<Long> ids = request.ids().stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "请选择要审核的知识");
+        }
+        List<KnowledgeItem> items = itemMapper.selectList(new LambdaQueryWrapper<KnowledgeItem>()
+                .eq(KnowledgeItem::getProjectId, projectId)
+                .eq(KnowledgeItem::getDeleted, 0L)
+                .in(KnowledgeItem::getId, ids));
+        String status = "APPROVE".equals(action) ? "APPROVED" : "REJECTED";
+        int reviewed = 0;
+        for (KnowledgeItem item : items) {
+            if (!"PENDING".equals(item.getReviewStatus())) {
+                continue;
+            }
+            KnowledgeItem patch = new KnowledgeItem();
+            patch.setId(item.getId());
+            patch.setReviewStatus(status);
+            patch.setReviewedBy(userId);
+            patch.setReviewedAt(LocalDateTime.now());
+            patch.setReviewNote(note);
+            patch.setUpdatedBy(userId);
+            itemMapper.updateById(patch);
+            reviewed++;
+        }
+        int skipped = ids.size() - reviewed;
+        auditService.record(userId, "KNOWLEDGE_BATCH_" + action, "PROJECT", projectId,
+                Map.of("reviewed", reviewed, "skipped", skipped));
+        return new BatchReviewResponse(reviewed, skipped);
+    }
+
     public KnowledgeResponse reject(Long knowledgeId, Long userId, String roleCode, String note) {
         if (note == null || note.isBlank()) {
             throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "驳回必须填写原因");
@@ -312,7 +361,8 @@ public class KnowledgeService {
     private KnowledgeResponse toResponse(KnowledgeItem item, List<KnowledgeSourceResponse> sources) {
         return new KnowledgeResponse(item.getId(), item.getProjectId(), item.getTitle(), item.getContent(),
                 item.getKnowledgeType(), item.getResearchField(), item.getSourceType(), item.getReviewStatus(),
-                item.getConfidence(), toList(item.getTags()), item.getReviewedBy(), item.getReviewedAt(),
+                item.getConfidence(), toList(item.getTags()), item.getDedupStatus(), item.getDuplicateOfId(),
+                item.getReviewedBy(), item.getReviewedAt(),
                 item.getReviewNote(), item.getCorrectedFlag() != null && item.getCorrectedFlag() == 1,
                 item.getCorrectedBy(), item.getCorrectedAt(), item.getCorrectionNote(),
                 item.getCreatedAt(), item.getUpdatedAt(), sources);

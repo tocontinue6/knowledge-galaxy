@@ -21,10 +21,14 @@ public class TaskRecord {
     /** 任务创建时的模型档案快照，NULL=平台默认；重试沿用，避免默认变更影响进行中任务 */
     private Long modelProfileId;
     private String status;
+    /** KNOWLEDGE_GRAPH 最后完成的阶段；失败重试时从下一阶段继续 */
+    private String currentStage;
     private Integer progress;
     private Integer retryCount;
     private Integer maxRetry;
     private String dedupKey;
+    /** 阶段产物（如本次任务创建的节点 ID 列表），用于断点续跑 */
+    private String outputData;
     private String errorMessage;
     private LocalDateTime startedAt;
     private LocalDateTime finishedAt;
@@ -91,6 +95,14 @@ public class TaskRecord {
         this.status = status;
     }
 
+    public String getCurrentStage() {
+        return currentStage;
+    }
+
+    public void setCurrentStage(String currentStage) {
+        this.currentStage = currentStage;
+    }
+
     public Integer getProgress() {
         return progress;
     }
@@ -121,6 +133,14 @@ public class TaskRecord {
 
     public void setDedupKey(String dedupKey) {
         this.dedupKey = dedupKey;
+    }
+
+    public String getOutputData() {
+        return outputData;
+    }
+
+    public void setOutputData(String outputData) {
+        this.outputData = outputData;
     }
 
     public String getErrorMessage() {

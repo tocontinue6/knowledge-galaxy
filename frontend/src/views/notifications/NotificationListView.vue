@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   deleteNotification,
@@ -17,8 +16,6 @@ import StateWrapper from '@/components/common/StateWrapper.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
-
-const router = useRouter()
 
 const records = ref<NotificationItem[]>([])
 const loading = ref(true)
@@ -51,8 +48,6 @@ function resolveErrorMessage(error: unknown, fallback: string): string {
 function typeLabel(type: NotificationType): string {
   return TYPE_LABELS[type] ?? '系统通知'
 }
-
-/** 只有按小组或分享维度产生的通知可以直接跳转 */
 
 async function loadUnreadCount(): Promise<void> {
   try {
@@ -160,28 +155,6 @@ async function handleDelete(item: NotificationItem): Promise<void> {
     ElMessage.error(resolveErrorMessage(error, '删除失败，请稍后重试'))
   }
 }
-
-function canOpenBusiness(item: NotificationItem): boolean {
-  if (item.businessId === null) {
-    return false
-  }
-  return item.businessType === 'GROUP' || item.businessType === 'SHARE'
-}
-
-function openBusiness(item: NotificationItem): void {
-  if (item.businessId === null) {
-    return
-  }
-  if (!item.read) {
-    void handleRead(item)
-  }
-  if (item.businessType === 'SHARE') {
-    void router.push('/shared')
-    return
-  }
-  const query = item.notifyType === 'GROUP_EXIT' ? { tab: 'exit-requests' } : {}
-  void router.push({ path: `/groups/${item.businessId}`, query })
-}
 </script>
 
 <template>
@@ -190,7 +163,7 @@ function openBusiness(item: NotificationItem): void {
       <div>
         <h2 class="page-title">站内通知</h2>
         <p class="page-desc">
-          小组申请、审核结果、组内讨论与公告都会在这里提醒；未读通知会随处理自动消减。
+          审核结果、任务动态与系统公告都会在这里提醒；未读通知会随处理自动消减。
         </p>
       </div>
       <el-button type="primary" :disabled="!hasUnread" :loading="markingAll" @click="handleReadAll">
@@ -233,9 +206,6 @@ function openBusiness(item: NotificationItem): void {
             </div>
             <p v-if="item.content" class="notification-item__content">{{ item.content }}</p>
             <div class="notification-item__actions">
-              <el-button v-if="canOpenBusiness(item)" link type="primary" @click="openBusiness(item)">
-                查看小组
-              </el-button>
               <el-button v-if="!item.read" link type="primary" @click="handleRead(item)">标记已读</el-button>
               <el-button link type="danger" @click="handleDelete(item)">删除</el-button>
             </div>

@@ -27,6 +27,12 @@ public class KnowledgeRelation {
     private BigDecimal confidence;
     private Long paperId;
     private String evidenceText;
+    /** 证据所在物理页码 */
+    private Integer evidencePage;
+    /** 证据所在原文块 ID */
+    private Long evidenceChunkId;
+    /** EXPLICIT=原文明确陈述，INFERRED=AI 归纳推断 */
+    private String judgmentType;
     private Long reviewedBy;
     private LocalDateTime reviewedAt;
     private String reviewNote;
@@ -131,6 +137,30 @@ public class KnowledgeRelation {
 
     public void setEvidenceText(String evidenceText) {
         this.evidenceText = evidenceText;
+    }
+
+    public Integer getEvidencePage() {
+        return evidencePage;
+    }
+
+    public void setEvidencePage(Integer evidencePage) {
+        this.evidencePage = evidencePage;
+    }
+
+    public Long getEvidenceChunkId() {
+        return evidenceChunkId;
+    }
+
+    public void setEvidenceChunkId(Long evidenceChunkId) {
+        this.evidenceChunkId = evidenceChunkId;
+    }
+
+    public String getJudgmentType() {
+        return judgmentType;
+    }
+
+    public void setJudgmentType(String judgmentType) {
+        this.judgmentType = judgmentType;
     }
 
     public Long getReviewedBy() {

@@ -1,7 +1,7 @@
 import { http } from '@/request/http'
 
 /** 批量导入类型 */
-export type BatchImportType = 'PAPER' | 'REFERENCE' | 'ACHIEVEMENT'
+export type BatchImportType = 'PAPER' | 'REFERENCE'
 
 /** 单行回执 */
 export interface BatchImportRowResult {

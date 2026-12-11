@@ -18,6 +18,8 @@ public record KnowledgeResponse(
         String reviewStatus,
         BigDecimal confidence,
         List<String> tags,
+        String dedupStatus,
+        Long duplicateOfId,
         Long reviewedBy,
         LocalDateTime reviewedAt,
         String reviewNote,

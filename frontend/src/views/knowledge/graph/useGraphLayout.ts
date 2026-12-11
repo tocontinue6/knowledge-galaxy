@@ -1,5 +1,6 @@
 import { onUnmounted, ref, watch, type Ref } from 'vue'
 import type { GraphEdge, GraphNode } from '@/types/graph'
+import { computeNodeLevels } from './graphVisuals'
 
 export type LayoutMode = 'force' | 'tree' | 'radial'
 
@@ -219,42 +220,9 @@ export function useGraphLayout(
     return result
   }
 
+  /** 层级：PART_OF / PREREQUISITE 决定知识层次，其余关系沿无向边扩散 */
   function buildLevels(nodeList: GraphNode[], edgeList: GraphEdge[]): Map<number, number> {
-    const adjacency = new Map<number, number[]>()
-    nodeList.forEach((node) => adjacency.set(node.id, []))
-    edgeList.forEach((edge) => {
-      adjacency.get(edge.sourceId)?.push(edge.targetId)
-      adjacency.get(edge.targetId)?.push(edge.sourceId)
-    })
-    const degrees = nodeList.map((node) => ({
-      id: node.id,
-      degree: adjacency.get(node.id)?.length ?? 0,
-    }))
-    degrees.sort((a, b) => b.degree - a.degree)
-    const levels = new Map<number, number>()
-    const queue: Array<{ id: number; level: number }> = []
-    if (degrees.length > 0) {
-      queue.push({ id: degrees[0].id, level: 0 })
-      levels.set(degrees[0].id, 0)
-    }
-    while (queue.length > 0) {
-      const current = queue.shift()
-      if (!current) {
-        break
-      }
-      for (const neighbor of adjacency.get(current.id) ?? []) {
-        if (!levels.has(neighbor)) {
-          levels.set(neighbor, current.level + 1)
-          queue.push({ id: neighbor, level: current.level + 1 })
-        }
-      }
-    }
-    for (const node of nodeList) {
-      if (!levels.has(node.id)) {
-        levels.set(node.id, 0)
-      }
-    }
-    return levels
+    return computeNodeLevels(nodeList, edgeList)
   }
 
   function clamp(value: number, min: number, max: number): number {

@@ -68,7 +68,7 @@ const quickLinks = [
   { label: '知识图谱', description: '查看知识节点与关系网络', to: '/graph', icon: 'graph' as const },
   { label: '科研空白', description: '基于证据发现研究方向', to: '/insights', icon: 'insight' as const },
   { label: '科研助手', description: '带引用证据的项目问答', to: '/assistant', icon: 'assistant' as const },
-  { label: '文献中心', description: '阅读、比较与管理文献', to: '/literature', icon: 'literature' as const },
+  { label: '项目管理', description: '进入项目查看与管理项目文献', to: '/projects', icon: 'projects' as const },
 ]
 
 async function loadSummary(): Promise<void> {
@@ -112,7 +112,7 @@ onMounted(loadSummary)
           <p class="eyebrow">{{ today }}</p>
           <h2 class="hero-title">{{ greeting }}，{{ userName }}</h2>
           <p class="hero-desc">
-            这里是你的科研工作台。项目资料、文献、知识图谱与 AI 分析共用同一份证据链，
+            这里是你的科研工作台。项目文献、知识图谱与 AI 分析共用同一份证据链，
             让每一次结论都能回到原文。
           </p>
         </div>

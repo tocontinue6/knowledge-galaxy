@@ -18,8 +18,6 @@ import com.researchos.moderation.dto.ReportHandleRequest;
 import com.researchos.moderation.dto.ReportResponse;
 import com.researchos.moderation.mapper.ModerationReportMapper;
 import com.researchos.notification.NotificationService;
-import com.researchos.research.ResearchAchievement;
-import com.researchos.research.mapper.ResearchAchievementMapper;
 import com.researchos.user.SysUser;
 import com.researchos.user.mapper.SysUserMapper;
 import org.springframework.stereotype.Service;
@@ -35,12 +33,12 @@ import java.util.Set;
 
 /**
  * 资源举报用例：用户举报、我的举报、管理员列表与处理。
- * 下架动作对知识条目与科研成果执行软删除；论文为全局资源，仅记录处理结论供人工跟进。
+ * 下架动作对知识条目执行软删除；论文为全局资源，仅记录处理结论供人工跟进。
  */
 @Service
 public class ModerationReportService {
 
-    private static final Set<String> RESOURCE_TYPES = Set.of("KNOWLEDGE", "ACHIEVEMENT", "PAPER");
+    private static final Set<String> RESOURCE_TYPES = Set.of("KNOWLEDGE", "PAPER");
     private static final String STATUS_PENDING = "PENDING";
     private static final String STATUS_RESOLVED = "RESOLVED";
     private static final String STATUS_DISMISSED = "DISMISSED";
@@ -49,7 +47,6 @@ public class ModerationReportService {
     private final ModerationReportMapper reportMapper;
     private final KnowledgeItemMapper knowledgeItemMapper;
     private final KnowledgeSourceMapper knowledgeSourceMapper;
-    private final ResearchAchievementMapper achievementMapper;
     private final PaperMapper paperMapper;
     private final SysUserMapper userMapper;
     private final NotificationService notificationService;
@@ -58,14 +55,12 @@ public class ModerationReportService {
     public ModerationReportService(ModerationReportMapper reportMapper,
                                    KnowledgeItemMapper knowledgeItemMapper,
                                    KnowledgeSourceMapper knowledgeSourceMapper,
-                                   ResearchAchievementMapper achievementMapper,
                                    PaperMapper paperMapper, SysUserMapper userMapper,
                                    NotificationService notificationService,
                                    AuditService auditService) {
         this.reportMapper = reportMapper;
         this.knowledgeItemMapper = knowledgeItemMapper;
         this.knowledgeSourceMapper = knowledgeSourceMapper;
-        this.achievementMapper = achievementMapper;
         this.paperMapper = paperMapper;
         this.userMapper = userMapper;
         this.notificationService = notificationService;
@@ -161,8 +156,6 @@ public class ModerationReportService {
             patch.setStatus(STATUS_RESOLVED);
             if ("KNOWLEDGE".equals(report.getResourceType())) {
                 softDeleteKnowledge(report.getResourceId());
-            } else if ("ACHIEVEMENT".equals(report.getResourceType())) {
-                softDeleteAchievement(report.getResourceId());
             } else {
                 patch.setHandleNote(truncate(patch.getHandleNote()
                         + "（论文为全局资源，请在文献侧人工处理）", 500));
@@ -191,13 +184,6 @@ public class ModerationReportService {
                 .set(KnowledgeSource::getDeleted, knowledgeId));
     }
 
-    private void softDeleteAchievement(Long achievementId) {
-        ResearchAchievement patch = new ResearchAchievement();
-        patch.setId(achievementId);
-        patch.setDeleted(achievementId);
-        achievementMapper.updateById(patch);
-    }
-
     private ResourceInfo resolveResource(String type, Long resourceId) {
         if ("KNOWLEDGE".equals(type)) {
             KnowledgeItem item = knowledgeItemMapper.selectById(resourceId);
@@ -205,14 +191,6 @@ public class ModerationReportService {
                 throw new BusinessException(ResultCode.NOT_FOUND, "知识条目不存在或已删除");
             }
             return new ResourceInfo(item.getTitle(), item.getProjectId(), item.getCreatedBy());
-        }
-        if ("ACHIEVEMENT".equals(type)) {
-            ResearchAchievement achievement = achievementMapper.selectById(resourceId);
-            if (achievement == null || isDeleted(achievement.getDeleted())) {
-                throw new BusinessException(ResultCode.NOT_FOUND, "科研成果不存在或已删除");
-            }
-            return new ResourceInfo(achievement.getTitle(), achievement.getProjectId(),
-                    achievement.getCreatedBy());
         }
         Paper paper = paperMapper.selectById(resourceId);
         if (paper == null || isDeleted(paper.getDeleted())) {

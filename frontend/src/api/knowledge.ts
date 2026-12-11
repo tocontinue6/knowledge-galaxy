@@ -3,7 +3,10 @@ import type { PageResult } from '@/types/api'
 import type { CorrectionHistoryItem } from '@/types/correction'
 import type { TaskItem } from '@/types/task'
 import type {
+  BatchReviewAction,
+  BatchReviewResult,
   KnowledgeCreatePayload,
+  KnowledgeDuplicateItem,
   KnowledgeItem,
   KnowledgeListQuery,
   KnowledgeSource,
@@ -104,4 +107,44 @@ export function fetchKnowledgeSources(knowledgeId: number): Promise<KnowledgeSou
 /** 知识人工纠错历史 */
 export function fetchKnowledgeHistory(knowledgeId: number): Promise<CorrectionHistoryItem[]> {
   return http.get<CorrectionHistoryItem[]>(`/v1/knowledge/${knowledgeId}/history`)
+}
+
+/** 批量审核知识：只处理待审核条目，驳回必须填写原因 */
+export function batchReviewKnowledge(
+  projectId: number,
+  ids: number[],
+  action: BatchReviewAction,
+  note?: string | null,
+): Promise<BatchReviewResult> {
+  return http.post<BatchReviewResult>(`/v1/projects/${projectId}/knowledge/batch-review`, {
+    ids,
+    action,
+    note: note ?? null,
+  })
+}
+
+/** 重复知识候选：status=MERGED 时返回已合并节点 */
+export function fetchKnowledgeDuplicates(
+  projectId: number,
+  status?: string,
+): Promise<KnowledgeDuplicateItem[]> {
+  return http.get<KnowledgeDuplicateItem[]>(
+    `/v1/projects/${projectId}/knowledge/duplicates`,
+    status ? { status } : undefined,
+  )
+}
+
+/** 确认重复知识合并到主节点 */
+export function confirmKnowledgeDuplicate(knowledgeId: number): Promise<KnowledgeItem> {
+  return http.post<KnowledgeItem>(`/v1/knowledge/${knowledgeId}/dedup/confirm`)
+}
+
+/** 保留独立节点，清除重复指向 */
+export function dismissKnowledgeDuplicate(knowledgeId: number): Promise<KnowledgeItem> {
+  return http.post<KnowledgeItem>(`/v1/knowledge/${knowledgeId}/dedup/dismiss`)
+}
+
+/** 撤销重复知识合并 */
+export function undoKnowledgeDuplicateMerge(knowledgeId: number): Promise<KnowledgeItem> {
+  return http.post<KnowledgeItem>(`/v1/knowledge/${knowledgeId}/dedup/undo`)
 }

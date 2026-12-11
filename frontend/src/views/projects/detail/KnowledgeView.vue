@@ -127,7 +127,7 @@ function handleExtracted(count: number): void {
   } else if (count === 0) {
     ElMessage.success('抽取任务已完成，未发现新的候选知识')
   } else {
-    ElMessage.success('抽取任务已完成，请刷新列表查看候选知识')
+    ElMessage.success('任务已完成，请刷新列表查看候选知识')
   }
   if (reviewStatus.value === 'PENDING') {
     pageNum.value = 1

@@ -33,6 +33,8 @@ export interface PaperPage {
 export interface OutlineItem {
   title: string
   pageNumber: number
+  /** 标题层级：1 一级 / 2 二级 / 3 三级，由后端按章节编号推断 */
+  level: number
 }
 
 /** DOCX 段落：index 为段落序号（1 起），headingPath 为标题路径 */

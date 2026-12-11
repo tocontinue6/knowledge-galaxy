@@ -15,6 +15,7 @@ public class PromptTemplates {
     private final String summaryTemplate;
     private final String compareTemplate;
     private final String knowledgeTemplate;
+    private final String dedupTemplate;
     private final String qaTemplate;
     private final String relationsTemplate;
     private final String researchGapTemplate;
@@ -27,6 +28,7 @@ public class PromptTemplates {
         this.summaryTemplate = load("prompts/literature-summary.md");
         this.compareTemplate = load("prompts/compare.md");
         this.knowledgeTemplate = load("prompts/knowledge-extract.md");
+        this.dedupTemplate = load("prompts/knowledge-dedup.md");
         this.qaTemplate = load("prompts/qa-system.md");
         this.relationsTemplate = load("prompts/knowledge-relations.md");
         this.researchGapTemplate = load("prompts/research-gap.md");
@@ -46,6 +48,11 @@ public class PromptTemplates {
 
     public String knowledge() {
         return knowledgeTemplate;
+    }
+
+    /** 知识去重判定，输出 JSON */
+    public String dedup() {
+        return dedupTemplate;
     }
 
     public String qa() {

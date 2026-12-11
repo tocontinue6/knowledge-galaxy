@@ -163,7 +163,7 @@ async function toggleMentor(row: AdminUserRow): Promise<void> {
   const nextVerified = !row.mentorVerified
   const actionLabel = nextVerified ? '设为导师' : '取消导师'
   const description = nextVerified
-    ? `确认将「${row.displayName}」设为导师？设为导师后可创建科研小组。`
+    ? `确认将「${row.displayName}」设为导师？设为导师后会展示导师认证标识。`
     : `确认取消「${row.displayName}」的导师认证？其创建的小组管理权限会受影响。`
   try {
     await ElMessageBox.confirm(description, actionLabel, {

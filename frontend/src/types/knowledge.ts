@@ -25,6 +25,9 @@ export interface KnowledgeSource {
   evidenceText: string | null
 }
 
+/** 去重状态：UNIQUE 独立，POSSIBLE_DUP 疑似重复，CONFIRMED_DUP 确认重复，MERGED 已人工合并 */
+export type KnowledgeDedupStatus = 'UNIQUE' | 'POSSIBLE_DUP' | 'CONFIRMED_DUP' | 'MERGED'
+
 /** 知识条目，字段与后端 KnowledgeResponse 一一对应（列表场景 sources 为空数组） */
 export interface KnowledgeItem {
   id: number
@@ -37,6 +40,8 @@ export interface KnowledgeItem {
   reviewStatus: KnowledgeReviewStatus
   confidence: number | null
   tags: string[]
+  dedupStatus?: KnowledgeDedupStatus | null
+  duplicateOfId?: number | null
   reviewedBy: number | null
   reviewedAt: string | null
   reviewNote: string | null
@@ -49,8 +54,7 @@ export interface KnowledgeItem {
   sources: KnowledgeSource[]
 }
 
-/** 手工录入的来源证据，chunkId 可为空，只标文献与页码 */
-export interface KnowledgeSourceInput {
+/** 手工录入的来源证据，chunkId 可为空，只标文献与页码 */export interface KnowledgeSourceInput {
   paperId: number
   chunkId?: number | null
   pageNumber?: number | null
@@ -90,4 +94,27 @@ export interface KnowledgeUpdatePayload {
 /** 审核请求体：通过时 note 可空，驳回时必填 */
 export interface KnowledgeReviewPayload {
   note?: string | null
+}
+
+/** 批量审核动作 */
+export type BatchReviewAction = 'APPROVE' | 'REJECT'
+
+/** 批量审核结果：reviewed 实际处理数，skipped 非待审核或不属于项目的跳过数 */
+export interface BatchReviewResult {
+  reviewed: number
+  skipped: number
+}
+
+/** 重复知识候选：canonicalTitle 指向项目内主节点 */
+export interface KnowledgeDuplicateItem {
+  id: number
+  title: string
+  knowledgeType: KnowledgeType
+  content: string
+  dedupStatus: KnowledgeDedupStatus
+  duplicateOfId: number | null
+  canonicalTitle: string | null
+  sourceCount: number
+  confidence: number | null
+  createdAt: string
 }

@@ -22,7 +22,9 @@ import com.researchos.user.mapper.SysUserMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -74,11 +76,91 @@ public class KnowledgeGraphVersionService {
         row.setNodeCount(nodesOf(snapshot).size());
         row.setEdgeCount(edgesOf(snapshot).size());
         row.setSnapshot(JsonUtils.toJson(snapshot));
+        row.setPublishStatus("DRAFT");
         row.setCreatedBy(userId);
         versionMapper.insert(row);
         auditService.record(userId, "GRAPH_VERSION_CREATE", "PROJECT", projectId,
                 Map.of("versionNo", row.getVersionNo()));
         return toResponse(row, userNames(List.of(userId)));
+    }
+
+    /**
+     * 发布指定版本快照。发布是显式动作：历史 APPROVED 数据不会自动视为已发布。
+     * 同项目最多保留一个 PUBLISHED，旧版本自动回退为 DRAFT（published_at 保留，用于追溯）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public GraphVersionResponse publish(Long projectId, Long versionId, Long userId, String roleCode) {
+        accessGuard.require(projectId, userId, roleCode);
+        KnowledgeGraphVersion target = requireVersion(projectId, versionId);
+        if (!"PUBLISHED".equals(target.getPublishStatus())) {
+            versionMapper.update(null, new LambdaUpdateWrapper<KnowledgeGraphVersion>()
+                    .eq(KnowledgeGraphVersion::getProjectId, projectId)
+                    .eq(KnowledgeGraphVersion::getDeleted, 0L)
+                    .eq(KnowledgeGraphVersion::getPublishStatus, "PUBLISHED")
+                    .ne(KnowledgeGraphVersion::getId, versionId)
+                    .set(KnowledgeGraphVersion::getPublishStatus, "DRAFT"));
+            KnowledgeGraphVersion patch = new KnowledgeGraphVersion();
+            patch.setId(versionId);
+            patch.setPublishStatus("PUBLISHED");
+            patch.setPublishedAt(LocalDateTime.now());
+            patch.setPublishedBy(userId);
+            versionMapper.updateById(patch);
+            auditService.record(userId, "GRAPH_VERSION_PUBLISH", "PROJECT", projectId,
+                    Map.of("versionId", versionId, "versionNo", target.getVersionNo()));
+        }
+        KnowledgeGraphVersion refreshed = versionMapper.selectById(versionId);
+        return toResponse(refreshed, userNames(Arrays.asList(refreshed.getCreatedBy(),
+                refreshed.getPublishedBy())));
+    }
+
+    /**
+     * 显式生成基线快照并立即发布：用于项目首次发布或发布当前已审核图谱。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public GraphVersionResponse createAndPublish(Long projectId, Long userId, String roleCode,
+                                                 String changeNote) {
+        GraphVersionResponse created = create(projectId, userId, roleCode, changeNote);
+        return publish(projectId, created.id(), userId, roleCode);
+    }
+
+    /**
+     * 当前已发布版本；未发布时返回 null。
+     */
+    public GraphVersionResponse published(Long projectId, Long userId, String roleCode) {
+        accessGuard.require(projectId, userId, roleCode);
+        KnowledgeGraphVersion row = publishedVersion(projectId);
+        if (row == null) {
+            return null;
+        }
+        return toResponse(row, userNames(Arrays.asList(row.getCreatedBy(), row.getPublishedBy())));
+    }
+
+    /**
+     * 已发布快照的节点与关系成员集合，用于派生节点/关系的 PUBLISHED 状态。
+     */
+    public PublishedMembership publishedMembership(Long projectId) {
+        KnowledgeGraphVersion row = publishedVersion(projectId);
+        if (row == null) {
+            return null;
+        }
+        Map<String, Object> snapshot = parse(row.getSnapshot());
+        Set<Long> nodeIds = new HashSet<>();
+        for (Map<String, Object> node : nodesOf(snapshot)) {
+            Long id = longValue(node.get("id"));
+            if (id != null) {
+                nodeIds.add(id);
+            }
+        }
+        Set<String> edgeKeys = new HashSet<>();
+        for (Map<String, Object> edge : edgesOf(snapshot)) {
+            edgeKeys.add(edgeKey(longValue(edge.get("sourceId")), longValue(edge.get("targetId")),
+                    stringValue(edge.get("relationType"))));
+        }
+        return new PublishedMembership(row.getId(), row.getVersionNo(), nodeIds, edgeKeys);
+    }
+
+    public record PublishedMembership(Long versionId, Integer versionNo,
+                                      Set<Long> nodeIds, Set<String> edgeKeys) {
     }
 
     public List<GraphVersionResponse> list(Long projectId, Long userId, String roleCode) {
@@ -88,8 +170,15 @@ public class KnowledgeGraphVersionService {
                         .eq(KnowledgeGraphVersion::getProjectId, projectId)
                         .eq(KnowledgeGraphVersion::getDeleted, 0L)
                         .orderByDesc(KnowledgeGraphVersion::getVersionNo));
-        List<Long> userIds = rows.stream().map(KnowledgeGraphVersion::getCreatedBy)
-                .filter(Objects::nonNull).distinct().toList();
+        List<Long> userIds = new ArrayList<>();
+        for (KnowledgeGraphVersion row : rows) {
+            if (row.getCreatedBy() != null) {
+                userIds.add(row.getCreatedBy());
+            }
+            if (row.getPublishedBy() != null) {
+                userIds.add(row.getPublishedBy());
+            }
+        }
         Map<Long, String> names = userNames(userIds);
         return rows.stream().map(row -> toResponse(row, names)).toList();
     }
@@ -98,9 +187,12 @@ public class KnowledgeGraphVersionService {
                                              String roleCode) {
         accessGuard.require(projectId, userId, roleCode);
         KnowledgeGraphVersion row = requireVersion(projectId, versionId);
-        Map<Long, String> names = userNames(List.of(row.getCreatedBy() == null ? 0L : row.getCreatedBy()));
+        Map<Long, String> names = userNames(Arrays.asList(row.getCreatedBy(), row.getPublishedBy()));
+        String publisherName = row.getPublishedBy() == null ? null
+                : names.getOrDefault(row.getPublishedBy(), "未知用户");
         return new GraphVersionDetailResponse(row.getId(), row.getVersionNo(), row.getChangeNote(),
                 names.getOrDefault(row.getCreatedBy(), "未知用户"), row.getCreatedAt(),
+                row.getPublishStatus(), row.getPublishedAt(), row.getPublishedBy(), publisherName,
                 JsonUtils.fromJson(row.getSnapshot(), Object.class));
     }
 
@@ -154,9 +246,9 @@ public class KnowledgeGraphVersionService {
                 removedEdges.add(edgeItemByKey.get(key));
             }
         }
-        Map<Long, String> names = userNames(List.of(
-                from.getCreatedBy() == null ? 0L : from.getCreatedBy(),
-                to.getCreatedBy() == null ? 0L : to.getCreatedBy()));
+        Map<Long, String> names = userNames(Arrays.asList(
+                from.getCreatedBy(), from.getPublishedBy(),
+                to.getCreatedBy(), to.getPublishedBy()));
         return new GraphVersionCompareResponse(toResponse(from, names), toResponse(to, names),
                 addedNodes, removedNodes, changedNodes, addedEdges, removedEdges);
     }
@@ -294,7 +386,9 @@ public class KnowledgeGraphVersionService {
                         .eq(KnowledgeRelation::getReviewStatus, REVIEW_APPROVED)
                         .orderByAsc(KnowledgeRelation::getId));
         List<Map<String, Object>> nodes = new ArrayList<>();
+        Set<Long> approvedNodeIds = new HashSet<>();
         for (KnowledgeItem item : items) {
+            approvedNodeIds.add(item.getId());
             Map<String, Object> node = new LinkedHashMap<>();
             node.put("id", item.getId());
             node.put("title", item.getTitle());
@@ -306,11 +400,22 @@ public class KnowledgeGraphVersionService {
         }
         List<Map<String, Object>> edges = new ArrayList<>();
         for (KnowledgeRelation relation : relations) {
+            // 快照必须是自洽的图：端点未审核通过的关系不进入发布快照
+            if (!approvedNodeIds.contains(relation.getSourceKnowledgeId())
+                    || !approvedNodeIds.contains(relation.getTargetKnowledgeId())) {
+                continue;
+            }
             Map<String, Object> edge = new LinkedHashMap<>();
             edge.put("sourceId", relation.getSourceKnowledgeId());
             edge.put("targetId", relation.getTargetKnowledgeId());
             edge.put("relationType", relation.getRelationType());
             edge.put("label", relation.getLabel());
+            edge.put("description", relation.getDescription());
+            edge.put("paperId", relation.getPaperId());
+            edge.put("evidenceText", relation.getEvidenceText());
+            edge.put("evidencePage", relation.getEvidencePage());
+            edge.put("evidenceChunkId", relation.getEvidenceChunkId());
+            edge.put("judgmentType", relation.getJudgmentType());
             edges.add(edge);
         }
         Map<String, Object> snapshot = new LinkedHashMap<>();
@@ -370,8 +475,13 @@ public class KnowledgeGraphVersionService {
     }
 
     private String edgeKey(Map<String, Object> edge) {
-        return longValue(edge.get("sourceId")) + "-" + longValue(edge.get("targetId")) + "-"
-                + stringValue(edge.get("relationType"));
+        return edgeKey(longValue(edge.get("sourceId")), longValue(edge.get("targetId")),
+                stringValue(edge.get("relationType")));
+    }
+
+    /** 关系身份键：快照不保存关系主键，用起点 + 终点 + 类型判定是否属于已发布版本 */
+    public static String edgeKey(Long sourceId, Long targetId, String relationType) {
+        return sourceId + "-" + targetId + "-" + relationType;
     }
 
     private GraphVersionEdgeItem toEdgeItem(Map<String, Object> edge) {
@@ -385,9 +495,21 @@ public class KnowledgeGraphVersionService {
     }
 
     private GraphVersionResponse toResponse(KnowledgeGraphVersion row, Map<Long, String> names) {
+        String publisherName = row.getPublishedBy() == null ? null
+                : names.getOrDefault(row.getPublishedBy(), "未知用户");
         return new GraphVersionResponse(row.getId(), row.getProjectId(), row.getVersionNo(),
                 row.getChangeNote(), row.getNodeCount(), row.getEdgeCount(), row.getCreatedBy(),
-                names.getOrDefault(row.getCreatedBy(), "未知用户"), row.getCreatedAt());
+                names.getOrDefault(row.getCreatedBy(), "未知用户"), row.getCreatedAt(),
+                row.getPublishStatus(), row.getPublishedAt(), row.getPublishedBy(), publisherName);
+    }
+
+    private KnowledgeGraphVersion publishedVersion(Long projectId) {
+        return versionMapper.selectOne(new LambdaQueryWrapper<KnowledgeGraphVersion>()
+                .eq(KnowledgeGraphVersion::getProjectId, projectId)
+                .eq(KnowledgeGraphVersion::getDeleted, 0L)
+                .eq(KnowledgeGraphVersion::getPublishStatus, "PUBLISHED")
+                .orderByDesc(KnowledgeGraphVersion::getVersionNo)
+                .last("LIMIT 1"));
     }
 
     private Map<Long, String> userNames(List<Long> userIds) {

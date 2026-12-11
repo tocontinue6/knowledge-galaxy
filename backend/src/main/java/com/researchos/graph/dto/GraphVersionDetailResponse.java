@@ -11,6 +11,10 @@ public record GraphVersionDetailResponse(
         String changeNote,
         String creatorName,
         LocalDateTime createdAt,
+        String publishStatus,
+        LocalDateTime publishedAt,
+        Long publishedBy,
+        String publisherName,
         Object snapshot
 ) {
 }

@@ -6,6 +6,7 @@ import { fetchProjects } from '@/api/project'
 import { usePreferredProject } from '@/composables/usePreferredProject'
 import {
   approveKnowledgeRelation,
+  batchReviewKnowledgeRelations,
   compareGraphVersions,
   createGraphVersion,
   createKnowledgeRelation,
@@ -13,11 +14,26 @@ import {
   fetchGraphVersions,
   fetchKnowledgeGraph,
   fetchProjectRelations,
+  fetchPublishedGraphVersion,
+  publishCurrentGraph,
+  publishGraphVersion,
   rejectKnowledgeRelation,
   restoreGraphVersion,
   suggestKnowledgeRelations,
 } from '@/api/graph'
 import { isApiError } from '@/request/error'
+import {
+  approveKnowledge,
+  batchReviewKnowledge,
+  confirmKnowledgeDuplicate,
+  dismissKnowledgeDuplicate,
+  fetchKnowledge,
+  fetchKnowledgeDuplicates,
+  rejectKnowledge,
+  undoKnowledgeDuplicateMerge,
+} from '@/api/knowledge'
+import { fetchPaper } from '@/api/paper'
+import type { KnowledgeDuplicateItem, KnowledgeItem, KnowledgeSource } from '@/types/knowledge'
 import { formatDateTime } from '@/utils/format'
 import type {
   GraphEdge,
@@ -36,7 +52,7 @@ import {
 import type { Project } from '@/types/project'
 import GraphCanvas from './graph/GraphCanvas.vue'
 import GraphImportDialog from './graph/GraphImportDialog.vue'
-import ShareResourceDialog from '@/components/share/ShareResourceDialog.vue'
+import { KNOWLEDGE_TYPE_GROUPS, relationStyleOf } from './graph/graphVisuals'
 import { useGraphLayout, type LayoutMode } from './graph/useGraphLayout'
 import NavIcon from '@/components/layout/NavIcon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -63,15 +79,32 @@ const selectedNodeId = ref<number | null>(null)
 const selectedEdgeId = ref<number | null>(null)
 const pendingRelations = ref<KnowledgeRelation[]>([])
 const reviewDrawerVisible = ref(false)
+const pendingNodeDrawerVisible = ref(false)
+const selectedPendingNodeIds = ref<number[]>([])
+const selectedPendingRelationIds = ref<number[]>([])
+const batchReviewing = ref(false)
+const duplicateDrawerVisible = ref(false)
+const duplicateTab = ref<'PENDING' | 'MERGED'>('PENDING')
+const pendingDuplicates = ref<KnowledgeDuplicateItem[]>([])
+const mergedDuplicates = ref<KnowledgeDuplicateItem[]>([])
+const duplicatesLoading = ref(false)
+const duplicateActionId = ref<number | null>(null)
 const relationDialogVisible = ref(false)
 const importDialogVisible = ref(false)
-const shareDialogVisible = ref(false)
 const relationSubmitting = ref(false)
 const suggesting = ref(false)
 const canvasWrapper = ref<HTMLElement | null>(null)
 const graphCanvasRef = ref<InstanceType<typeof GraphCanvas> | null>(null)
 const canvasSize = ref({ width: 900, height: 560 })
 const searchKeyword = ref<number | null>(null)
+const showPendingEdges = ref(true)
+const expandNeighbors = ref(false)
+const nodeDetail = ref<KnowledgeItem | null>(null)
+const nodeDetailLoading = ref(false)
+const paperTitles = ref<Record<number, string>>({})
+const nodeReviewing = ref(false)
+const edgeReviewing = ref(false)
+const paperTitleLoading = new Set<number>()
 
 const relationForm = ref<KnowledgeRelationCreatePayload>({
   sourceKnowledgeId: 0,
@@ -87,6 +120,9 @@ const versionsLoading = ref(false)
 const versionNote = ref('')
 const creatingVersion = ref(false)
 const restoringVersionId = ref<number | null>(null)
+const publishedVersion = ref<GraphVersion | null>(null)
+const publishingVersionId = ref<number | null>(null)
+const publishingCurrent = ref(false)
 const compareFrom = ref<number | null>(null)
 const compareTo = ref<number | null>(null)
 const comparing = ref(false)
@@ -97,12 +133,15 @@ let resizeObserver: ResizeObserver | null = null
 const routeProjectId = computed(() => Number(route.params.id ?? 0))
 const isProjectContext = computed(() => routeProjectId.value > 0)
 const projectId = computed(() => (isProjectContext.value ? routeProjectId.value : selectedProjectId.value))
-const currentProjectName = computed(
-  () => projects.value.find((project) => project.id === projectId.value)?.name ?? '当前项目',
-)
 
 const nodes = computed<GraphNode[]>(() => graph.value?.nodes ?? [])
-const edges = computed<GraphEdge[]>(() => graph.value?.edges ?? [])
+const edges = computed<GraphEdge[]>(() => {
+  const all = graph.value?.edges ?? []
+  const visible = all.filter((edge) => edge.reviewStatus !== 'REJECTED')
+  return showPendingEdges.value
+    ? visible
+    : visible.filter((edge) => edge.reviewStatus === 'APPROVED')
+})
 const stats = computed(() => graph.value?.stats ?? null)
 
 const { positions, startDrag, dragTo, endDrag } = useGraphLayout(
@@ -133,6 +172,52 @@ const relatedEdges = computed<GraphEdge[]>(() => {
   )
 })
 
+const pendingNodes = computed<GraphNode[]>(() =>
+  nodes.value.filter((node) => node.reviewStatus === 'PENDING'),
+)
+
+function neighborIdsOf(id: number): Set<number> {
+  const result = new Set<number>([id])
+  edges.value.forEach((edge) => {
+    if (edge.sourceId === id) {
+      result.add(edge.targetId)
+    } else if (edge.targetId === id) {
+      result.add(edge.sourceId)
+    }
+  })
+  return result
+}
+
+/** 点击节点后高亮直接关联结构；「展开周边」再纳入二跳节点 */
+const focusNodeIds = computed<number[]>(() => {
+  if (selectedNode.value) {
+    const base = neighborIdsOf(selectedNode.value.id)
+    if (!expandNeighbors.value) {
+      return [...base]
+    }
+    const expanded = new Set(base)
+    base.forEach((id) => neighborIdsOf(id).forEach((neighbor) => expanded.add(neighbor)))
+    return [...expanded]
+  }
+  if (selectedEdge.value) {
+    return [selectedEdge.value.sourceId, selectedEdge.value.targetId]
+  }
+  return []
+})
+
+const focusEdgeIds = computed<number[]>(() => {
+  if (selectedEdge.value) {
+    return [selectedEdge.value.id]
+  }
+  if (!selectedNode.value) {
+    return []
+  }
+  const active = new Set(focusNodeIds.value)
+  return edges.value
+    .filter((edge) => active.has(edge.sourceId) && active.has(edge.targetId))
+    .map((edge) => edge.id)
+})
+
 const nodeOptions = computed(() =>
   nodes.value.map((node) => ({
     value: node.id,
@@ -160,17 +245,36 @@ async function loadProjects(): Promise<void> {
   }
 }
 
-async function loadGraph(): Promise<void> {
+async function loadGraph(preserveSelection = false): Promise<void> {
   if (!projectId.value) {
     loading.value = false
     return
   }
+  const keepNodeId = selectedNodeId.value
+  const keepEdgeId = selectedEdgeId.value
   loading.value = true
   errorMessage.value = ''
-  selectedNodeId.value = null
-  selectedEdgeId.value = null
+  if (!preserveSelection) {
+    selectedNodeId.value = null
+    selectedEdgeId.value = null
+  }
   try {
-    graph.value = await fetchKnowledgeGraph(projectId.value)
+    // 审核视图同时拉取待审核边，画布用虚线展示；已驳回边由后端排除
+    graph.value = await fetchKnowledgeGraph(projectId.value, true)
+    if (preserveSelection) {
+      const nodeExists = keepNodeId !== null && nodes.value.some((node) => node.id === keepNodeId)
+      const edgeExists = keepEdgeId !== null && edges.value.some((edge) => edge.id === keepEdgeId)
+      if (nodeExists) {
+        selectedNodeId.value = keepNodeId
+        selectedEdgeId.value = null
+      } else if (edgeExists) {
+        selectedEdgeId.value = keepEdgeId
+        selectedNodeId.value = null
+      } else {
+        selectedNodeId.value = null
+        selectedEdgeId.value = null
+      }
+    }
   } catch (error) {
     graph.value = null
     errorMessage.value = resolveErrorMessage(error, '知识图谱加载失败，请稍后重试')
@@ -204,6 +308,404 @@ function selectEdge(id: number): void {
 function clearSelection(): void {
   selectedNodeId.value = null
   selectedEdgeId.value = null
+}
+
+async function ensurePaperTitle(paperId: number): Promise<void> {
+  if (!paperId || paperTitles.value[paperId] || paperTitleLoading.has(paperId)) {
+    return
+  }
+  paperTitleLoading.add(paperId)
+  try {
+    const paper = await fetchPaper(paperId)
+    paperTitles.value = { ...paperTitles.value, [paperId]: paper.title }
+  } catch {
+    // 标题加载失败时回退为文献编号，不影响证据跳转
+  } finally {
+    paperTitleLoading.delete(paperId)
+  }
+}
+
+function paperTitle(paperId: number | null | undefined): string {
+  if (!paperId) {
+    return '未知文献'
+  }
+  return paperTitles.value[paperId] ?? `文献 #${paperId}`
+}
+
+let nodeDetailRequest = 0
+
+watch(selectedNodeId, async (id) => {
+  const request = ++nodeDetailRequest
+  expandNeighbors.value = false
+  nodeDetail.value = null
+  if (id === null) {
+    return
+  }
+  nodeDetailLoading.value = true
+  try {
+    const detail = await fetchKnowledge(id)
+    if (request !== nodeDetailRequest || selectedNodeId.value !== id) {
+      return
+    }
+    nodeDetail.value = detail
+    await Promise.all(detail.sources.map((source) => ensurePaperTitle(source.paperId)))
+  } catch {
+    if (request === nodeDetailRequest) {
+      nodeDetail.value = null
+    }
+  } finally {
+    if (request === nodeDetailRequest) {
+      nodeDetailLoading.value = false
+    }
+  }
+})
+
+watch(selectedEdge, (edge) => {
+  if (edge?.paperId) {
+    void ensurePaperTitle(edge.paperId)
+  }
+})
+
+watch(showPendingEdges, () => {
+  if (selectedEdgeId.value !== null && !edges.value.some((edge) => edge.id === selectedEdgeId.value)) {
+    selectedEdgeId.value = null
+  }
+})
+
+/** 来源证据跳转阅读器，pageNumber 为 PDF 物理页序号 */
+function openSourcePage(source: KnowledgeSource): void {
+  if (!source.pageNumber) {
+    return
+  }
+  void router.push({
+    name: 'literature-read',
+    params: { paperId: source.paperId },
+    query: { page: String(source.pageNumber) },
+  })
+}
+
+function openEdgeSourcePage(): void {
+  const edge = selectedEdge.value
+  if (!edge?.paperId || !edge.evidencePage) {
+    return
+  }
+  void router.push({
+    name: 'literature-read',
+    params: { paperId: edge.paperId },
+    query: { page: String(edge.evidencePage) },
+  })
+}
+
+function locateRelation(relation: KnowledgeRelation): void {
+  if (!edges.value.some((edge) => edge.id === relation.id)) {
+    ElMessage.info('该关系不在当前图谱视图中，可先显示待审核关系')
+    return
+  }
+  reviewDrawerVisible.value = false
+  selectEdge(relation.id)
+}
+
+async function approveSelectedNode(): Promise<void> {
+  const node = selectedNode.value
+  if (!node || nodeReviewing.value) {
+    return
+  }
+  nodeReviewing.value = true
+  try {
+    await approveKnowledge(node.id)
+    ElMessage.success('已审核通过')
+    await Promise.all([loadGraph(true), loadPendingRelations()])
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '审核失败'))
+  } finally {
+    nodeReviewing.value = false
+  }
+}
+
+async function rejectSelectedNode(): Promise<void> {
+  const node = selectedNode.value
+  if (!node) {
+    return
+  }
+  try {
+    const { value } = await ElMessageBox.prompt('请填写驳回原因', '驳回知识节点', {
+      confirmButtonText: '驳回',
+      cancelButtonText: '取消',
+      inputPlaceholder: '例如：证据不足或内容重复',
+      inputValidator: (text) => (text && text.trim().length > 0 ? true : '驳回原因不能为空'),
+    })
+    await rejectKnowledge(node.id, value.trim())
+    ElMessage.success('已驳回节点')
+    await Promise.all([loadGraph(true), loadPendingRelations()])
+  } catch (error) {
+    if (error instanceof Error && error.message) {
+      ElMessage.error(resolveErrorMessage(error, '驳回失败'))
+    }
+  }
+}
+
+async function approveSelectedEdge(): Promise<void> {
+  const edge = selectedEdge.value
+  if (!edge || edgeReviewing.value) {
+    return
+  }
+  edgeReviewing.value = true
+  try {
+    await approveKnowledgeRelation(edge.id)
+    ElMessage.success('已确认关系')
+    await Promise.all([loadGraph(true), loadPendingRelations()])
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '确认失败'))
+  } finally {
+    edgeReviewing.value = false
+  }
+}
+
+async function rejectSelectedEdge(): Promise<void> {
+  const edge = selectedEdge.value
+  if (!edge) {
+    return
+  }
+  try {
+    const { value } = await ElMessageBox.prompt('请填写驳回原因', '驳回候选关系', {
+      confirmButtonText: '驳回',
+      cancelButtonText: '取消',
+      inputPlaceholder: '例如：两条知识之间不存在直接关系',
+      inputValidator: (text) => (text && text.trim().length > 0 ? true : '驳回原因不能为空'),
+    })
+    await rejectKnowledgeRelation(edge.id, value.trim())
+    ElMessage.success('已驳回关系')
+    await Promise.all([loadGraph(true), loadPendingRelations()])
+  } catch (error) {
+    if (error instanceof Error && error.message) {
+      ElMessage.error(resolveErrorMessage(error, '驳回失败'))
+    }
+  }
+}
+
+function sourceTypeLabel(type: string | undefined): string {
+  if (type === 'AI_SUGGESTED') return 'AI 推荐'
+  if (type === 'AI_DRAFT') return 'AI 草稿'
+  if (type === 'IMPORTED') return '导入'
+  if (type === 'GRAPH_RESTORE') return '版本恢复'
+  return '手工创建'
+}
+
+function judgmentLabel(type: string | null | undefined): string {
+  if (type === 'EXPLICIT') return '原文明确陈述'
+  if (type === 'INFERRED') return 'AI 归纳推断'
+  return '未标注'
+}
+
+// ---------------------------------------------------------------- 批量审核与去重确认
+
+watch(pendingRelations, (relations) => {
+  const ids = new Set(relations.map((relation) => relation.id))
+  selectedPendingRelationIds.value = selectedPendingRelationIds.value.filter((id) => ids.has(id))
+})
+
+function openPendingNodeDrawer(): void {
+  selectedPendingNodeIds.value = []
+  pendingNodeDrawerVisible.value = true
+}
+
+function togglePendingNode(id: number, checked: boolean): void {
+  if (checked) {
+    if (!selectedPendingNodeIds.value.includes(id)) {
+      selectedPendingNodeIds.value = [...selectedPendingNodeIds.value, id]
+    }
+  } else {
+    selectedPendingNodeIds.value = selectedPendingNodeIds.value.filter((item) => item !== id)
+  }
+}
+
+function toggleAllPendingNodes(checked: boolean): void {
+  selectedPendingNodeIds.value = checked ? pendingNodes.value.map((node) => node.id) : []
+}
+
+function togglePendingRelation(id: number, checked: boolean): void {
+  if (checked) {
+    if (!selectedPendingRelationIds.value.includes(id)) {
+      selectedPendingRelationIds.value = [...selectedPendingRelationIds.value, id]
+    }
+  } else {
+    selectedPendingRelationIds.value = selectedPendingRelationIds.value.filter((item) => item !== id)
+  }
+}
+
+function toggleAllPendingRelations(checked: boolean): void {
+  selectedPendingRelationIds.value = checked ? pendingRelations.value.map((relation) => relation.id) : []
+}
+
+function selectNodeFromDrawer(id: number): void {
+  pendingNodeDrawerVisible.value = false
+  duplicateDrawerVisible.value = false
+  selectNode(id)
+}
+
+async function promptRejectNote(title: string): Promise<string | null> {
+  try {
+    const { value } = await ElMessageBox.prompt('请填写驳回原因', title, {
+      confirmButtonText: '驳回',
+      cancelButtonText: '取消',
+      inputPlaceholder: '例如：证据不足或内容重复',
+      inputValidator: (text) => (text && text.trim().length > 0 ? true : '驳回原因不能为空'),
+    })
+    return value.trim()
+  } catch {
+    return null
+  }
+}
+
+async function batchReviewNodes(action: 'APPROVE' | 'REJECT'): Promise<void> {
+  if (!projectId.value || selectedPendingNodeIds.value.length === 0 || batchReviewing.value) {
+    return
+  }
+  const note = action === 'REJECT' ? await promptRejectNote('批量驳回知识节点') : null
+  if (action === 'REJECT' && note === null) {
+    return
+  }
+  batchReviewing.value = true
+  try {
+    const result = await batchReviewKnowledge(
+      projectId.value,
+      selectedPendingNodeIds.value,
+      action,
+      note,
+    )
+    ElMessage.success(
+      `已处理 ${result.reviewed} 条知识${result.skipped ? `，跳过 ${result.skipped} 条非待审核记录` : ''}`,
+    )
+    selectedPendingNodeIds.value = []
+    await Promise.all([loadGraph(true), loadPendingRelations()])
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '批量审核知识失败'))
+  } finally {
+    batchReviewing.value = false
+  }
+}
+
+async function batchReviewRelations(action: 'APPROVE' | 'REJECT'): Promise<void> {
+  if (!projectId.value || selectedPendingRelationIds.value.length === 0 || batchReviewing.value) {
+    return
+  }
+  const note = action === 'REJECT' ? await promptRejectNote('批量驳回知识关系') : null
+  if (action === 'REJECT' && note === null) {
+    return
+  }
+  batchReviewing.value = true
+  try {
+    const result = await batchReviewKnowledgeRelations(
+      projectId.value,
+      selectedPendingRelationIds.value,
+      action,
+      note,
+    )
+    ElMessage.success(
+      `已处理 ${result.reviewed} 条关系${result.skipped ? `，跳过 ${result.skipped} 条非待审核记录` : ''}`,
+    )
+    selectedPendingRelationIds.value = []
+    await Promise.all([loadGraph(true), loadPendingRelations()])
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '批量审核关系失败'))
+  } finally {
+    batchReviewing.value = false
+  }
+}
+
+function openDuplicateDrawer(): void {
+  duplicateDrawerVisible.value = true
+  duplicateTab.value = 'PENDING'
+  void loadDuplicates()
+}
+
+async function loadDuplicates(): Promise<void> {
+  if (!projectId.value) {
+    return
+  }
+  duplicatesLoading.value = true
+  try {
+    const [pending, merged] = await Promise.all([
+      fetchKnowledgeDuplicates(projectId.value),
+      fetchKnowledgeDuplicates(projectId.value, 'MERGED'),
+    ])
+    pendingDuplicates.value = pending
+    mergedDuplicates.value = merged
+  } catch (error) {
+    pendingDuplicates.value = []
+    mergedDuplicates.value = []
+    ElMessage.error(resolveErrorMessage(error, '重复知识加载失败'))
+  } finally {
+    duplicatesLoading.value = false
+  }
+}
+
+async function mergeDuplicateItem(item: KnowledgeDuplicateItem): Promise<void> {
+  if (duplicateActionId.value !== null) {
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `合并「${item.title}」后，其来源证据会追加到主节点，关系不迁移，可在「已合并」中撤销。确认合并？`,
+      '合并重复知识',
+      { type: 'warning', confirmButtonText: '合并', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  duplicateActionId.value = item.id
+  try {
+    await confirmKnowledgeDuplicate(item.id)
+    ElMessage.success('已合并到主节点')
+    clearSelection()
+    await Promise.all([loadGraph(), loadPendingRelations(), loadDuplicates()])
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '合并失败'))
+  } finally {
+    duplicateActionId.value = null
+  }
+}
+
+async function dismissDuplicateItem(item: KnowledgeDuplicateItem): Promise<void> {
+  if (duplicateActionId.value !== null) {
+    return
+  }
+  duplicateActionId.value = item.id
+  try {
+    await dismissKnowledgeDuplicate(item.id)
+    ElMessage.success('已保留为独立知识')
+    clearSelection()
+    await Promise.all([loadGraph(), loadDuplicates()])
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '保留独立失败'))
+  } finally {
+    duplicateActionId.value = null
+  }
+}
+
+async function undoMergedDuplicate(item: KnowledgeDuplicateItem): Promise<void> {
+  if (duplicateActionId.value !== null) {
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `撤销「${item.title}」的合并后，来源证据与关系会移回该节点并恢复展示。确认撤销？`,
+      '撤销合并',
+      { type: 'warning', confirmButtonText: '撤销合并', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  duplicateActionId.value = item.id
+  try {
+    await undoKnowledgeDuplicateMerge(item.id)
+    ElMessage.success('已撤销合并')
+    await Promise.all([loadGraph(), loadDuplicates()])
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '撤销合并失败'))
+  } finally {
+    duplicateActionId.value = null
+  }
 }
 
 function handleSearchSelect(id: number): void {
@@ -471,7 +973,7 @@ watch(projectId, async () => {
   if (!isProjectContext.value) {
     remember(selectedProjectId.value)
   }
-  await Promise.all([loadGraph(), loadPendingRelations()])
+  await Promise.all([loadGraph(), loadPendingRelations(), loadPublishedVersion()])
 })
 
 watch(reviewDrawerVisible, (visible) => {
@@ -484,7 +986,19 @@ watch(reviewDrawerVisible, (visible) => {
 
 async function openVersions(): Promise<void> {
   versionDrawerVisible.value = true
-  await loadVersions()
+  await Promise.all([loadVersions(), loadPublishedVersion()])
+}
+
+async function loadPublishedVersion(): Promise<void> {
+  if (!projectId.value) {
+    publishedVersion.value = null
+    return
+  }
+  try {
+    publishedVersion.value = await fetchPublishedGraphVersion(projectId.value)
+  } catch {
+    publishedVersion.value = null
+  }
 }
 
 async function loadVersions(): Promise<void> {
@@ -515,6 +1029,60 @@ async function handleCreateVersion(): Promise<void> {
     ElMessage.error(isApiError(error) && error.message ? error.message : '创建版本失败')
   } finally {
     creatingVersion.value = false
+  }
+}
+
+async function handlePublishVersion(version: GraphVersion): Promise<void> {
+  if (!projectId.value || publishingVersionId.value !== null) {
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `发布 v${version.versionNo} 后，它将替换当前已发布版本；旧版本仍保留为草稿快照。确认发布？`,
+      '发布图谱版本',
+      { type: 'warning', confirmButtonText: '发布', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  publishingVersionId.value = version.id
+  try {
+    const published = await publishGraphVersion(projectId.value, version.id)
+    ElMessage.success(`已发布 v${published.versionNo}`)
+    await Promise.all([loadVersions(), loadPublishedVersion(), loadGraph()])
+  } catch (error) {
+    ElMessage.error(isApiError(error) && error.message ? error.message : '发布版本失败')
+  } finally {
+    publishingVersionId.value = null
+  }
+}
+
+async function handlePublishCurrent(): Promise<void> {
+  if (!projectId.value || publishingCurrent.value) {
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      '将当前已审核节点与已确认关系生成快照并发布，确认继续？',
+      '发布当前图谱',
+      { type: 'warning', confirmButtonText: '发布', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  publishingCurrent.value = true
+  try {
+    const published = await publishCurrentGraph(
+      projectId.value,
+      versionNote.value.trim() || '发布当前已审核图谱',
+    )
+    versionNote.value = ''
+    ElMessage.success(`已发布 v${published.versionNo}`)
+    await Promise.all([loadVersions(), loadPublishedVersion(), loadGraph()])
+  } catch (error) {
+    ElMessage.error(isApiError(error) && error.message ? error.message : '发布当前图谱失败')
+  } finally {
+    publishingCurrent.value = false
   }
 }
 
@@ -566,6 +1134,7 @@ onMounted(async () => {
   await loadProjects()
   await loadGraph()
   await loadPendingRelations()
+  await loadPublishedVersion()
   const nodeParam = Number(route.query.node ?? 0)
   if (nodeParam > 0 && nodes.value.some((node) => node.id === nodeParam)) {
     selectNode(nodeParam)
@@ -613,10 +1182,23 @@ onUnmounted(() => {
           <span class="button-text">AI 推荐关系</span>
         </el-button>
         <el-button @click="reviewDrawerVisible = true">
-          待审核
+          待审核关系
           <span v-if="pendingRelations.length" class="review-badge">{{ pendingRelations.length }}</span>
         </el-button>
+        <el-button @click="openPendingNodeDrawer">
+          待审核节点
+          <span v-if="pendingNodes.length" class="review-badge">{{ pendingNodes.length }}</span>
+        </el-button>
+        <el-button @click="openDuplicateDrawer">重复知识</el-button>
         <el-button @click="openVersions">版本</el-button>
+        <button
+          v-if="publishedVersion"
+          type="button"
+          class="publish-chip"
+          @click="openVersions"
+        >
+          已发布 v{{ publishedVersion.versionNo }}
+        </button>
         <el-button type="primary" :disabled="nodes.length < 2" @click="openCreateDialog()">
           <NavIcon name="plus" :size="15" />
           <span class="button-text">新建关系</span>
@@ -636,7 +1218,6 @@ onUnmounted(() => {
           </template>
         </el-dropdown>
         <el-button @click="importDialogVisible = true">导入</el-button>
-        <el-button @click="shareDialogVisible = true">分享</el-button>
       </div>
     </header>
 
@@ -680,7 +1261,7 @@ onUnmounted(() => {
       <LoadingSkeleton :rows="6" />
     </div>
     <div v-else-if="errorMessage" class="state-card">
-      <ErrorState :message="errorMessage" @retry="loadGraph" />
+      <ErrorState :message="errorMessage" @retry="loadGraph()" />
     </div>
     <div v-else-if="isEmpty" class="state-card">
       <EmptyState
@@ -699,6 +1280,8 @@ onUnmounted(() => {
           :height="canvasSize.height"
           :selected-node-id="selectedNodeId"
           :selected-edge-id="selectedEdgeId"
+          :focus-node-ids="focusNodeIds"
+          :focus-edge-ids="focusEdgeIds"
           @select-node="selectNode"
           @select-edge="selectEdge"
           @background-click="clearSelection"
@@ -722,11 +1305,15 @@ onUnmounted(() => {
               :label="option.label"
             />
           </el-select>
+          <el-checkbox v-model="showPendingEdges" size="small" class="pending-toggle">
+            显示待审核关系
+          </el-checkbox>
         </div>
         <div class="legend">
           <span class="legend-item"><span class="legend-dot is-approved"></span>已审核知识</span>
           <span class="legend-item"><span class="legend-dot is-pending"></span>待审核知识</span>
           <span class="legend-item"><span class="legend-line"></span>关系</span>
+          <span class="legend-item"><span class="legend-line is-pending"></span>待审核关系</span>
         </div>
       </div>
 
@@ -738,36 +1325,87 @@ onUnmounted(() => {
             <div class="panel-tags">
               <span class="tag">{{ KNOWLEDGE_TYPE_LABELS[selectedNode.knowledgeType] ?? selectedNode.knowledgeType }}</span>
               <span class="tag" :class="{ 'is-pending': selectedNode.reviewStatus !== 'APPROVED' }">
-                {{ selectedNode.reviewStatus === 'APPROVED' ? '已审核' : '待审核' }}
+                {{ selectedNode.reviewStatus === 'APPROVED' ? '已审核' : selectedNode.reviewStatus === 'REJECTED' ? '已驳回' : '待审核' }}
               </span>
+              <span class="tag" :class="{ 'is-published': selectedNode.published }">
+                {{ selectedNode.published ? '已发布' : '未发布' }}
+              </span>
+              <span v-if="nodeDetail?.dedupStatus === 'POSSIBLE_DUP'" class="tag is-warning">疑似重复</span>
+              <span v-else-if="nodeDetail?.dedupStatus === 'CONFIRMED_DUP'" class="tag is-warning">确认重复</span>
             </div>
           </div>
-          <dl class="panel-meta">
-            <div><dt>关联关系</dt><dd>{{ selectedNode.degree }}</dd></div>
-            <div><dt>来源证据</dt><dd>{{ selectedNode.sourceCount }}</dd></div>
-            <div><dt>置信度</dt><dd>{{ selectedNode.confidence ?? '—' }}</dd></div>
-          </dl>
-          <div class="panel-actions">
-            <el-button size="small" @click="openKnowledgeDetail(selectedNode.id)">查看知识详情</el-button>
-            <el-button size="small" type="primary" plain @click="openCreateDialog(selectedNode.id)">
-              以它新建关系
-            </el-button>
-          </div>
-          <div class="panel-section">
-            <p class="panel-section-title">直接关联</p>
-            <p v-if="relatedEdges.length === 0" class="panel-empty">暂无关联关系</p>
-            <button
-              v-for="edge in relatedEdges"
-              :key="edge.id"
-              type="button"
-              class="relation-row"
-              @click="selectEdge(edge.id)"
-            >
-              <span class="relation-type">{{ relationTypeLabel(edge.relationType) }}</span>
-              <span class="relation-title">
-                {{ edge.sourceId === selectedNode.id ? nodeTitle(edge.targetId) : nodeTitle(edge.sourceId) }}
-              </span>
-            </button>
+          <div v-loading="nodeDetailLoading" class="panel-content">
+            <p class="panel-desc panel-summary">
+              {{ nodeDetail?.content || '正在加载知识内容…' }}
+            </p>
+            <dl class="panel-meta">
+              <div><dt>关联关系</dt><dd>{{ selectedNode.degree }}</dd></div>
+              <div><dt>来源证据</dt><dd>{{ selectedNode.sourceCount }}</dd></div>
+              <div><dt>置信度</dt><dd>{{ selectedNode.confidence ?? '—' }}</dd></div>
+            </dl>
+            <div class="panel-actions">
+              <el-button size="small" @click="openKnowledgeDetail(selectedNode.id)">知识详情</el-button>
+              <el-button size="small" @click="expandNeighbors = !expandNeighbors">
+                {{ expandNeighbors ? '收起周边' : '展开周边' }}
+              </el-button>
+              <el-button
+                v-if="selectedNode.reviewStatus === 'PENDING'"
+                size="small"
+                type="primary"
+                :loading="nodeReviewing"
+                @click="approveSelectedNode"
+              >
+                审核通过
+              </el-button>
+              <el-button
+                v-if="selectedNode.reviewStatus === 'PENDING'"
+                size="small"
+                @click="rejectSelectedNode"
+              >
+                驳回
+              </el-button>
+              <el-button size="small" type="primary" plain @click="openCreateDialog(selectedNode.id)">
+                新建关系
+              </el-button>
+            </div>
+            <div class="panel-section">
+              <p class="panel-section-title">来源论文与原文证据</p>
+              <p v-if="!nodeDetail?.sources?.length" class="panel-empty">暂无来源证据</p>
+              <div v-for="source in nodeDetail?.sources" :key="source.id" class="source-item">
+                <div class="source-head">
+                  <span class="source-paper">{{ paperTitle(source.paperId) }}</span>
+                  <span v-if="source.pageNumber" class="source-page">第 {{ source.pageNumber }} 页</span>
+                  <el-button
+                    v-if="source.pageNumber"
+                    link
+                    type="primary"
+                    size="small"
+                    @click="openSourcePage(source)"
+                  >
+                    跳转原文
+                  </el-button>
+                </div>
+                <p v-if="source.evidenceText" class="source-evidence">{{ source.evidenceText }}</p>
+                <p v-if="source.chunkId" class="source-chunk">原文块 #{{ source.chunkId }}</p>
+              </div>
+            </div>
+            <div class="panel-section">
+              <p class="panel-section-title">直接关联（{{ relatedEdges.length }}）</p>
+              <p v-if="relatedEdges.length === 0" class="panel-empty">暂无关联关系</p>
+              <button
+                v-for="edge in relatedEdges"
+                :key="edge.id"
+                type="button"
+                class="relation-row"
+                @click="selectEdge(edge.id)"
+              >
+                <span class="relation-type">{{ relationTypeLabel(edge.relationType) }}</span>
+                <span class="relation-title">
+                  {{ edge.sourceId === selectedNode.id ? nodeTitle(edge.targetId) : nodeTitle(edge.sourceId) }}
+                </span>
+                <span v-if="edge.reviewStatus !== 'APPROVED'" class="relation-pending">待审核</span>
+              </button>
+            </div>
           </div>
         </template>
 
@@ -776,26 +1414,87 @@ onUnmounted(() => {
             <span class="panel-eyebrow">知识关系</span>
             <h3 class="panel-title">{{ relationTypeLabel(selectedEdge.relationType) }}</h3>
             <div class="panel-tags">
-              <span class="tag">{{ selectedEdge.sourceType === 'AI_SUGGESTED' ? 'AI 推荐' : '手工创建' }}</span>
+              <span class="tag">{{ sourceTypeLabel(selectedEdge.sourceType) }}</span>
               <span class="tag" :class="{ 'is-pending': selectedEdge.reviewStatus !== 'APPROVED' }">
-                {{ selectedEdge.reviewStatus === 'APPROVED' ? '已确认' : '待审核' }}
+                {{ selectedEdge.reviewStatus === 'APPROVED' ? '已确认' : selectedEdge.reviewStatus === 'REJECTED' ? '已驳回' : '待审核' }}
               </span>
+              <span class="tag" :class="{ 'is-published': selectedEdge.published }">
+                {{ selectedEdge.published ? '已发布' : '未发布' }}
+              </span>
+              <span class="tag">{{ judgmentLabel(selectedEdge.judgmentType) }}</span>
             </div>
           </div>
-          <div class="relation-flow">
-            <span class="flow-node">{{ selectedEdgeSource?.title ?? '—' }}</span>
-            <span class="flow-arrow">→</span>
-            <span class="flow-node">{{ selectedEdgeTarget?.title ?? '—' }}</span>
-          </div>
-          <p v-if="selectedEdge.label" class="panel-desc">{{ selectedEdge.label }}</p>
-          <dl class="panel-meta">
-            <div><dt>关系类型</dt><dd>{{ relationTypeLabel(selectedEdge.relationType) }}</dd></div>
-            <div><dt>置信度</dt><dd>{{ selectedEdge.confidence ?? '—' }}</dd></div>
-          </dl>
-          <div class="panel-actions">
-            <el-button size="small" @click="selectNode(selectedEdge.sourceId)">查看起点</el-button>
-            <el-button size="small" @click="selectNode(selectedEdge.targetId)">查看终点</el-button>
-            <el-button size="small" type="danger" plain @click="removeRelation(selectedEdge)">删除关系</el-button>
+          <div class="panel-content">
+            <div class="relation-flow">
+              <button type="button" class="flow-node" @click="selectNode(selectedEdge.sourceId)">
+                {{ selectedEdgeSource?.title ?? '—' }}
+              </button>
+              <span class="flow-arrow">→</span>
+              <button type="button" class="flow-node" @click="selectNode(selectedEdge.targetId)">
+                {{ selectedEdgeTarget?.title ?? '—' }}
+              </button>
+            </div>
+            <div class="panel-section">
+              <p class="panel-section-title">关系解释</p>
+              <p class="panel-desc">
+                {{ selectedEdge.description || selectedEdge.label || '暂无关系解释' }}
+              </p>
+            </div>
+            <dl class="panel-meta">
+              <div><dt>判断方式</dt><dd>{{ judgmentLabel(selectedEdge.judgmentType) }}</dd></div>
+              <div><dt>置信度</dt><dd>{{ selectedEdge.confidence ?? '—' }}</dd></div>
+              <div><dt>来源类型</dt><dd>{{ sourceTypeLabel(selectedEdge.sourceType) }}</dd></div>
+            </dl>
+            <div class="panel-section">
+              <p class="panel-section-title">来源论文与原文证据</p>
+              <p v-if="!selectedEdge.paperId" class="panel-empty">该关系没有来源论文</p>
+              <div v-else class="source-item">
+                <div class="source-head">
+                  <span class="source-paper">{{ paperTitle(selectedEdge.paperId) }}</span>
+                  <span v-if="selectedEdge.evidencePage" class="source-page">
+                    第 {{ selectedEdge.evidencePage }} 页
+                  </span>
+                  <el-button
+                    v-if="selectedEdge.evidencePage"
+                    link
+                    type="primary"
+                    size="small"
+                    @click="openEdgeSourcePage"
+                  >
+                    跳转原文
+                  </el-button>
+                </div>
+                <p v-if="selectedEdge.evidenceText" class="source-evidence">
+                  {{ selectedEdge.evidenceText }}
+                </p>
+                <p v-if="selectedEdge.evidenceChunkId" class="source-chunk">
+                  原文块 #{{ selectedEdge.evidenceChunkId }}
+                </p>
+              </div>
+            </div>
+            <div class="panel-actions">
+              <el-button
+                v-if="selectedEdge.reviewStatus === 'PENDING'"
+                size="small"
+                type="primary"
+                :loading="edgeReviewing"
+                @click="approveSelectedEdge"
+              >
+                审核通过
+              </el-button>
+              <el-button
+                v-if="selectedEdge.reviewStatus === 'PENDING'"
+                size="small"
+                @click="rejectSelectedEdge"
+              >
+                驳回
+              </el-button>
+              <el-button size="small" @click="selectNode(selectedEdge.sourceId)">查看起点</el-button>
+              <el-button size="small" @click="selectNode(selectedEdge.targetId)">查看终点</el-button>
+              <el-button size="small" type="danger" plain @click="removeRelation(selectedEdge)">
+                删除关系
+              </el-button>
+            </div>
           </div>
         </template>
 
@@ -805,15 +1504,30 @@ onUnmounted(() => {
             <h3 class="panel-title">关系网络</h3>
           </div>
           <p class="panel-desc">
+            节点越大表示层级越高、连接越多；颜色按知识类型分组；箭头方向表示关系方向，「相关」「冲突」为双向箭头。
             点击节点查看知识详情与直接关联；拖动节点调整位置；滚轮缩放，拖动画布平移。
             虚线节点为待审核知识，虚线边为待审核关系。
           </p>
           <div class="panel-section">
-            <p class="panel-section-title">关系类型</p>
+            <p class="panel-section-title">知识类型（颜色）</p>
+            <div class="legend-list">
+              <span v-for="group in KNOWLEDGE_TYPE_GROUPS" :key="group.group" class="legend-item">
+                <span class="legend-dot" :style="{ backgroundColor: group.color }"></span>
+                <span class="legend-label">{{ group.group }}</span>
+              </span>
+            </div>
+          </div>
+          <div class="panel-section">
+            <p class="panel-section-title">关系类型（箭头=方向）</p>
             <div class="type-list">
               <span v-for="(label, key) in RELATION_TYPE_LABELS" :key="key" class="type-item">
-                <span class="type-key">{{ key }}</span>
-                <span class="type-label">{{ label }}</span>
+                <span class="type-key">
+                  <span class="edge-dot" :style="{ backgroundColor: relationStyleOf(key).color }"></span>
+                  {{ key }}
+                </span>
+                <span class="type-label">
+                  {{ label }}<template v-if="relationStyleOf(key).bidirectional"> ⇄</template>
+                </span>
               </span>
             </div>
           </div>
@@ -821,23 +1535,184 @@ onUnmounted(() => {
       </aside>
     </div>
 
-    <el-drawer v-model="reviewDrawerVisible" title="待审核知识关系" size="420px">
-      <p class="drawer-desc">AI 推荐的关系默认待审核，确认后才会进入正式图谱。</p>
+    <el-drawer v-model="reviewDrawerVisible" title="待审核知识关系" size="440px">
+      <p class="drawer-desc">AI 生成的关系默认待审核，确认后才会进入正式图谱。</p>
+      <div class="batch-toolbar">
+        <el-checkbox
+          :model-value="pendingRelations.length > 0 && selectedPendingRelationIds.length === pendingRelations.length"
+          @change="toggleAllPendingRelations($event === true)"
+        >
+          全选
+        </el-checkbox>
+        <span class="batch-count">已选 {{ selectedPendingRelationIds.length }} 条</span>
+        <el-button
+          size="small"
+          type="primary"
+          :disabled="selectedPendingRelationIds.length === 0"
+          :loading="batchReviewing"
+          @click="batchReviewRelations('APPROVE')"
+        >
+          批量通过
+        </el-button>
+        <el-button
+          size="small"
+          :disabled="selectedPendingRelationIds.length === 0"
+          :loading="batchReviewing"
+          @click="batchReviewRelations('REJECT')"
+        >
+          批量驳回
+        </el-button>
+      </div>
       <div v-if="pendingRelations.length === 0" class="drawer-empty">
         <EmptyState title="暂无待审核关系" description="可点击「AI 推荐关系」生成候选关系" />
       </div>
       <div v-for="relation in pendingRelations" :key="relation.id" class="review-card">
-        <p class="review-title">{{ relation.sourceTitle }} → {{ relation.targetTitle }}</p>
+        <div class="review-head">
+          <el-checkbox
+            :model-value="selectedPendingRelationIds.includes(relation.id)"
+            @change="togglePendingRelation(relation.id, $event === true)"
+          />
+          <p class="review-title">{{ relation.sourceTitle }} → {{ relation.targetTitle }}</p>
+        </div>
         <p class="review-meta">
           {{ relationTypeLabel(relation.relationType) }}
+          <span v-if="relation.judgmentType"> · {{ judgmentLabel(relation.judgmentType) }}</span>
+          <span v-if="relation.evidencePage"> · 第 {{ relation.evidencePage }} 页</span>
           <span v-if="relation.confidence"> · 置信度 {{ relation.confidence }}</span>
         </p>
         <p v-if="relation.description" class="review-desc">{{ relation.description }}</p>
         <p v-if="relation.evidenceText" class="review-evidence">证据：{{ relation.evidenceText }}</p>
         <div class="review-actions">
+          <el-button size="small" @click="locateRelation(relation)">定位</el-button>
           <el-button size="small" @click="rejectRelation(relation)">驳回</el-button>
           <el-button size="small" type="primary" @click="approveRelation(relation)">确认</el-button>
         </div>
+      </div>
+    </el-drawer>
+
+    <el-drawer v-model="pendingNodeDrawerVisible" title="待审核知识节点" size="440px">
+      <p class="drawer-desc">新抽取的知识节点默认待审核，通过后可参与关系生成与发布。</p>
+      <div class="batch-toolbar">
+        <el-checkbox
+          :model-value="pendingNodes.length > 0 && selectedPendingNodeIds.length === pendingNodes.length"
+          @change="toggleAllPendingNodes($event === true)"
+        >
+          全选
+        </el-checkbox>
+        <span class="batch-count">已选 {{ selectedPendingNodeIds.length }} 条</span>
+        <el-button
+          size="small"
+          type="primary"
+          :disabled="selectedPendingNodeIds.length === 0"
+          :loading="batchReviewing"
+          @click="batchReviewNodes('APPROVE')"
+        >
+          批量通过
+        </el-button>
+        <el-button
+          size="small"
+          :disabled="selectedPendingNodeIds.length === 0"
+          :loading="batchReviewing"
+          @click="batchReviewNodes('REJECT')"
+        >
+          批量驳回
+        </el-button>
+      </div>
+      <div v-if="pendingNodes.length === 0" class="drawer-empty">
+        <EmptyState
+          title="暂无待审核节点"
+          description="运行图谱草稿任务后，新抽取的知识会进入待审核"
+        />
+      </div>
+      <div v-for="node in pendingNodes" :key="node.id" class="review-card">
+        <div class="review-head">
+          <el-checkbox
+            :model-value="selectedPendingNodeIds.includes(node.id)"
+            @change="togglePendingNode(node.id, $event === true)"
+          />
+          <p class="review-title">{{ node.title }}</p>
+        </div>
+        <p class="review-meta">
+          {{ KNOWLEDGE_TYPE_LABELS[node.knowledgeType] ?? node.knowledgeType }}
+          <span> · 关联 {{ node.degree }}</span>
+          <span> · 来源证据 {{ node.sourceCount }}</span>
+          <span v-if="node.confidence"> · 置信度 {{ node.confidence }}</span>
+        </p>
+        <div class="review-actions">
+          <el-button size="small" @click="selectNodeFromDrawer(node.id)">定位</el-button>
+        </div>
+      </div>
+    </el-drawer>
+
+    <el-drawer v-model="duplicateDrawerVisible" title="重复知识确认" size="520px">
+      <p class="drawer-desc">
+        AI 只在标题与内容高度相似时标记重复；合并只追加来源证据、不迁移关系，可随时撤销。
+      </p>
+      <el-tabs v-model="duplicateTab">
+        <el-tab-pane label="待确认" name="PENDING" />
+        <el-tab-pane label="已合并" name="MERGED" />
+      </el-tabs>
+      <div v-loading="duplicatesLoading">
+        <template v-if="duplicateTab === 'PENDING'">
+          <EmptyState
+            v-if="!duplicatesLoading && pendingDuplicates.length === 0"
+            title="暂无重复候选"
+            description="图谱草稿去重后，疑似重复的知识会显示在这里"
+          />
+          <div v-for="item in pendingDuplicates" :key="item.id" class="review-card">
+            <p class="review-title">{{ item.title }}</p>
+            <p class="review-meta">
+              {{ KNOWLEDGE_TYPE_LABELS[item.knowledgeType] ?? item.knowledgeType }}
+              <span> · {{ item.dedupStatus === 'CONFIRMED_DUP' ? '确认重复' : '疑似重复' }}</span>
+              <span v-if="item.confidence"> · 置信度 {{ item.confidence }}</span>
+            </p>
+            <p class="review-desc">
+              主节点：{{ item.canonicalTitle || (item.duplicateOfId ? `#${item.duplicateOfId}` : '未知节点') }}
+              · 来源 {{ item.sourceCount }} 条
+            </p>
+            <p v-if="item.content" class="review-evidence">{{ item.content }}</p>
+            <div class="review-actions">
+              <el-button size="small" @click="selectNodeFromDrawer(item.id)">定位</el-button>
+              <el-button
+                size="small"
+                :loading="duplicateActionId === item.id"
+                @click="dismissDuplicateItem(item)"
+              >
+                保留独立
+              </el-button>
+              <el-button
+                size="small"
+                type="primary"
+                :loading="duplicateActionId === item.id"
+                @click="mergeDuplicateItem(item)"
+              >
+                合并到主节点
+              </el-button>
+            </div>
+          </div>
+        </template>
+        <template v-else>
+          <EmptyState
+            v-if="!duplicatesLoading && mergedDuplicates.length === 0"
+            title="暂无已合并知识"
+            description="确认合并的重复知识会显示在这里，可撤销"
+          />
+          <div v-for="item in mergedDuplicates" :key="item.id" class="review-card">
+            <p class="review-title">{{ item.title }}</p>
+            <p class="review-meta">
+              已合并到：{{ item.canonicalTitle || (item.duplicateOfId ? `#${item.duplicateOfId}` : '未知节点') }}
+            </p>
+            <div class="review-actions">
+              <el-button
+                size="small"
+                :loading="duplicateActionId === item.id"
+                @click="undoMergedDuplicate(item)"
+              >
+                撤销合并
+              </el-button>
+            </div>
+          </div>
+        </template>
       </div>
     </el-drawer>
 
@@ -895,20 +1770,27 @@ onUnmounted(() => {
     <GraphImportDialog
       v-model:visible="importDialogVisible"
       :project-id="projectId"
-      @imported="loadGraph"
-    />
-    <ShareResourceDialog
-      v-if="projectId > 0"
-      v-model:visible="shareDialogVisible"
-      resource-type="KNOWLEDGE_GRAPH"
-      :resource-id="projectId"
-      :resource-title="currentProjectName"
+      @imported="loadGraph()"
     />
 
     <el-drawer v-model="versionDrawerVisible" title="知识图谱版本" size="540px">
       <p class="drawer-desc">
-        版本快照只包含已审核节点与已确认关系；恢复前会自动备份当前图谱，便于回退。
+        版本快照只包含已审核节点与已确认关系；发布后的版本即为项目正式图谱，恢复前会自动备份当前图谱。
       </p>
+      <div v-if="publishedVersion" class="publish-banner">
+        <div>
+          <p class="publish-banner-title">当前已发布 v{{ publishedVersion.versionNo }}</p>
+          <p class="publish-banner-meta">
+            {{ publishedVersion.publisherName || publishedVersion.creatorName }} ·
+            {{ formatDateTime(publishedVersion.publishedAt || publishedVersion.createdAt) }}
+          </p>
+        </div>
+        <el-tag type="success" size="small" effect="plain">PUBLISHED</el-tag>
+      </div>
+      <div v-else class="publish-banner is-empty">
+        <p class="publish-banner-title">尚未发布</p>
+        <p class="publish-banner-meta">发布后，该版本快照中的节点与关系将成为项目正式图谱</p>
+      </div>
       <div class="version-create">
         <el-input
           v-model="versionNote"
@@ -917,6 +1799,9 @@ onUnmounted(() => {
         />
         <el-button type="primary" :loading="creatingVersion" @click="handleCreateVersion">
           创建版本
+        </el-button>
+        <el-button :loading="publishingCurrent" @click="handlePublishCurrent">
+          发布当前图谱
         </el-button>
       </div>
       <div class="version-compare">
@@ -983,15 +1868,35 @@ onUnmounted(() => {
                 {{ version.nodeCount }} 节点 · {{ version.edgeCount }} 关系 ·
                 {{ version.creatorName }} · {{ formatDateTime(version.createdAt) }}
               </p>
+              <p v-if="version.publishStatus === 'PUBLISHED'" class="version-publish-meta">
+                由 {{ version.publisherName || '未知用户' }} 发布于
+                {{ formatDateTime(version.publishedAt || version.createdAt) }}
+              </p>
               <p v-if="version.changeNote" class="version-note">{{ version.changeNote }}</p>
             </div>
-            <el-button
-              size="small"
-              :loading="restoringVersionId === version.id"
-              @click="handleRestoreVersion(version)"
-            >
-              恢复
-            </el-button>
+            <div class="version-actions">
+              <el-tag v-if="version.publishStatus === 'PUBLISHED'" type="success" size="small">
+                已发布
+              </el-tag>
+              <el-tag v-else-if="version.publishedAt" type="info" size="small">曾发布</el-tag>
+              <el-button
+                v-if="version.publishStatus !== 'PUBLISHED'"
+                size="small"
+                type="primary"
+                plain
+                :loading="publishingVersionId === version.id"
+                @click="handlePublishVersion(version)"
+              >
+                发布
+              </el-button>
+              <el-button
+                size="small"
+                :loading="restoringVersionId === version.id"
+                @click="handleRestoreVersion(version)"
+              >
+                恢复
+              </el-button>
+            </div>
           </li>
         </ul>
       </div>
@@ -1053,6 +1958,21 @@ onUnmounted(() => {
 
 .project-select {
   width: 200px;
+}
+
+.publish-chip {
+  padding: 5px 10px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-success);
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-success);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.publish-chip:hover {
+  opacity: 0.8;
 }
 
 .button-text {
@@ -1160,6 +2080,14 @@ onUnmounted(() => {
   width: 220px;
 }
 
+.pending-toggle {
+  margin-top: var(--space-2);
+  padding: 2px var(--space-2);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
 .node-search {
   width: 100%;
 }
@@ -1204,8 +2132,14 @@ onUnmounted(() => {
   background-color: var(--color-border-strong);
 }
 
+.legend-line.is-pending {
+  height: 0;
+  background: none;
+  border-top: 1px dashed var(--color-border-strong);
+}
+
 .detail-panel {
-  width: 320px;
+  width: 360px;
   flex-shrink: 0;
   padding: var(--space-5);
   overflow-y: auto;
@@ -1247,6 +2181,79 @@ onUnmounted(() => {
 
 .tag.is-pending {
   border-style: dashed;
+}
+
+.tag.is-published {
+  color: var(--color-success);
+  border-color: var(--color-success);
+  background-color: transparent;
+}
+
+.tag.is-warning {
+  color: var(--color-warning);
+  border-color: var(--color-warning);
+  background-color: transparent;
+}
+
+.panel-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.panel-summary {
+  margin-bottom: var(--space-2);
+  white-space: pre-wrap;
+}
+
+.source-item {
+  padding: var(--space-3) 0;
+  border-top: 1px dashed var(--color-border);
+}
+
+.source-item:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+
+.source-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.source-paper {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+.source-page,
+.source-chunk {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.source-evidence {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
+  color: var(--color-text-secondary);
+  background-color: var(--color-bg-subtle);
+  border-left: 2px solid var(--color-border-strong);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  white-space: pre-wrap;
+}
+
+.source-chunk {
+  margin: var(--space-1) 0 0;
+}
+
+.relation-pending {
+  font-size: var(--font-size-xs);
+  color: var(--color-warning);
 }
 
 .panel-meta {
@@ -1334,8 +2341,19 @@ onUnmounted(() => {
 }
 
 .flow-node {
+  padding: 0;
+  font-family: inherit;
   font-size: var(--font-size-sm);
   color: var(--color-text-primary);
+  text-align: left;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.flow-node:hover {
+  color: var(--color-accent, var(--color-text-primary));
+  text-decoration: underline;
 }
 
 .flow-arrow {
@@ -1356,6 +2374,9 @@ onUnmounted(() => {
 }
 
 .type-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-family: var(--font-family-mono);
   color: var(--color-text-tertiary);
 }
@@ -1364,9 +2385,67 @@ onUnmounted(() => {
   color: var(--color-text-secondary);
 }
 
+.legend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.edge-dot {
+  display: inline-block;
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+}
+
 .drawer-desc {
   margin: 0 0 var(--space-4);
   font-size: var(--font-size-sm);
+  color: var(--color-text-tertiary);
+}
+
+.publish-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--color-success);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-subtle);
+}
+
+.publish-banner.is-empty {
+  border-style: dashed;
+  border-color: var(--color-border);
+}
+
+.publish-banner-title {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+.publish-banner-meta {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }
 
@@ -1380,6 +2459,31 @@ onUnmounted(() => {
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
+}
+
+.batch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px dashed var(--color-border);
+}
+
+.batch-count {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.review-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.review-head .review-title {
+  flex: 1;
 }
 
 .review-title {
@@ -1515,6 +2619,20 @@ onUnmounted(() => {
 
 .version-info {
   min-width: 0;
+}
+
+.version-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex-shrink: 0;
+  gap: var(--space-2);
+}
+
+.version-publish-meta {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-success);
 }
 
 .version-title {

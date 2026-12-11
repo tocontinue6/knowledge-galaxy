@@ -18,13 +18,14 @@ import type {
   PdfTextSelection,
   SelectionToolbarAction,
 } from '@/types/annotation'
+import { ANNOTATION_COLORS, annotationColorOf } from '@/types/annotation'
 import { isApiError } from '@/request/error'
 import { loadPdfDocument } from '@/utils/pdf'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import PdfAiPanel from '@/components/pdf/PdfAiPanel.vue'
-import PdfCanvas from '@/components/pdf/PdfCanvas.vue'
+import PdfFlowView from '@/components/pdf/PdfFlowView.vue'
 import PdfOutlinePanel from '@/components/pdf/PdfOutlinePanel.vue'
 import PdfToolbar from '@/components/pdf/PdfToolbar.vue'
 import DocxReaderPanel from '@/components/docx/DocxReaderPanel.vue'
@@ -33,7 +34,7 @@ import DocxReaderPanel from '@/components/docx/DocxReaderPanel.vue'
 const ZOOM_STEP = 0.1
 const MIN_ZOOM = 0.5
 const MAX_ZOOM = 3
-/** 翻页写阅读进度的防抖时长 */
+/** 滚动换页写阅读进度的防抖时长 */
 const PROGRESS_SAVE_DELAY = 600
 
 const route = useRoute()
@@ -54,7 +55,7 @@ const initialReadingStatus = computed(() =>
 const initialPage = computed(() => {
   const raw = route.query.page
   const value = Number(Array.isArray(raw) ? raw[0] : raw)
-  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
+  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 1
 })
 /** DOCX 引用跳转目标段落序号（1 起） */
 const initialParagraph = computed(() => {
@@ -74,13 +75,20 @@ const outlineError = ref('')
 const pdfDoc = shallowRef<PDFDocumentProxy | null>(null)
 const pdfLoading = ref(false)
 const pdfError = ref('')
-/** Mock 数据源不提供真实 PDF 二进制时置为 true，跳过渲染但保留翻页能力 */
+/** Mock 数据源不提供真实 PDF 二进制时置为 true，跳过渲染但保留目录与跳页能力 */
 const pdfSkipped = ref(false)
 
 const pageNumber = ref(1)
 const zoom = ref(1)
 
-/** 批注：一次加载该文献下当前用户的全部批注，页内过滤交由 PdfCanvas 处理 */
+/** 连续滚动视图句柄：目录、页码跳转与批注定位都通过它滚动定位 */
+interface PdfFlowHandle {
+  scrollToPage: (pageNumber: number, smooth?: boolean) => void
+}
+
+const flowRef = ref<PdfFlowHandle | null>(null)
+
+/** 批注：一次加载该文献下当前用户的全部批注，页内过滤交由阅读视图处理 */
 const annotations = ref<PaperAnnotation[]>([])
 const annotationsLoading = ref(false)
 const annotationsError = ref('')
@@ -98,8 +106,13 @@ const deletingAnnotationId = ref<number | null>(null)
 const pendingSelection = ref<PdfTextSelection | null>(null)
 const annotationForm = reactive<{ comment: string; color: AnnotationColor }>({
   comment: '',
-  color: 'INK',
+  color: 'YELLOW',
 })
+
+/** 目录默认展开、助手抽屉默认收起，让正文占满阅读区 */
+const outlineVisible = ref(true)
+const assistantVisible = ref(false)
+const assistantTab = ref<'AI' | 'ANNOTATIONS'>('AI')
 
 /** AI 面板对外能力：由 PdfAiPanel 的 defineExpose 暴露，工具条动作转发到这里 */
 interface PdfAiPanelHandle {
@@ -156,7 +169,7 @@ async function markReadingIfUnread(): Promise<void> {
   await syncReadingProgress({ readingStatus: 'READING' })
 }
 
-/** 翻页写进度做防抖，避免连续翻页产生大量请求 */
+/** 滚动换页写进度做防抖，避免连续滚动产生大量请求 */
 function scheduleProgressSave(): void {
   if (!projectId.value) {
     return
@@ -181,7 +194,7 @@ async function loadOutline(): Promise<void> {
   }
 }
 
-/** 批注加载失败只影响侧栏，不影响 PDF 阅读 */
+/** 批注加载失败只影响右侧抽屉，不影响 PDF 阅读 */
 async function loadAnnotations(): Promise<void> {
   if (!paperId.value) {
     return
@@ -198,7 +211,7 @@ async function loadAnnotations(): Promise<void> {
   }
 }
 
-/** PDF 内选区变化：更新当前选中文本，工具条由 PdfCanvas 自己管理 */
+/** 选区变化：更新当前选中文本，工具条由页组件自行管理 */
 function handleSelection(next: PdfTextSelection): void {
   selection.value = next
 }
@@ -215,8 +228,8 @@ function handleSelectionAction(action: SelectionToolbarAction): void {
   void aiPanelRef.value?.run(action)
 }
 
-/** 高亮：先打开批注弹窗，确认后才落库，避免误点产生脏数据 */
-function handleHighlight(): void {
+/** 点击工具条颜色：打开批注弹窗并预选该颜色 */
+function handleHighlight(color: AnnotationColor): void {
   const current = selection.value
   if (!current) {
     return
@@ -224,7 +237,7 @@ function handleHighlight(): void {
   editingAnnotationId.value = null
   pendingSelection.value = current
   annotationForm.comment = ''
-  annotationForm.color = 'INK'
+  annotationForm.color = color
   annotationDialogVisible.value = true
 }
 
@@ -275,9 +288,11 @@ async function submitAnnotation(): Promise<void> {
   }
 }
 
-/** 点击页内高亮：跳转到批注所在页并在列表中标记 */
+/** 点击页内高亮：滚动到批注所在页，并在抽屉中打开批注列表 */
 function focusAnnotation(annotation: PaperAnnotation): void {
   activeAnnotationId.value = annotation.id
+  assistantVisible.value = true
+  assistantTab.value = 'ANNOTATIONS'
   goToPage(annotation.pageNumber)
 }
 
@@ -361,9 +376,7 @@ async function loadPaper(): Promise<void> {
       void markReadingIfUnread()
       return
     }
-    if (initialPage.value > 0) {
-      pageNumber.value = Math.min(Math.max(initialPage.value, 1), result.pageCount ?? initialPage.value)
-    }
+    pageNumber.value = Math.min(Math.max(initialPage.value, 1), result.pageCount ?? initialPage.value)
     void markReadingIfUnread()
     void loadOutline()
     void loadAnnotations()
@@ -375,25 +388,24 @@ async function loadPaper(): Promise<void> {
   }
 }
 
-/** 页码统一为 PDF 物理页序号（1 起），越界自动收敛 */
+/** 页码统一为 PDF 物理页序号（1 起），越界自动收敛；目录与批注定位共用 */
 function goToPage(target: number): void {
   if (pageCount.value <= 0) {
     return
   }
   const next = Math.min(Math.max(Math.trunc(target), 1), pageCount.value)
+  pageNumber.value = next
+  flowRef.value?.scrollToPage(next)
+  scheduleProgressSave()
+}
+
+/** 滚动换页：更新当前页号并记录阅读进度，目录高亮跟着切换 */
+function handlePageChange(next: number): void {
   if (next === pageNumber.value) {
     return
   }
   pageNumber.value = next
   scheduleProgressSave()
-}
-
-function prevPage(): void {
-  goToPage(pageNumber.value - 1)
-}
-
-function nextPage(): void {
-  goToPage(pageNumber.value + 1)
 }
 
 function zoomIn(): void {
@@ -417,7 +429,7 @@ function backToLiterature(): void {
   void router.push({ name: 'literature' })
 }
 
-// 翻页后旧选区已失效，清空避免 AI 面板继续展示上一页文本
+/** 滚动换页后旧选区已失效，清空避免 AI 面板继续展示上一页文本 */
 watch(pageNumber, () => {
   selection.value = null
 })
@@ -458,95 +470,141 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-else-if="paper">
-      <header class="reader-header">
-        <div class="reader-heading">
-          <h2 class="reader-title">{{ paper.title }}</h2>
-          <p v-if="metaLine" class="reader-meta">{{ metaLine }}</p>
+      <header class="reader-topbar">
+        <div class="topbar-identity">
+          <button type="button" class="back-button" title="返回文献列表" @click="backToLiterature">
+            ←
+          </button>
+          <div class="title-block">
+            <h2 class="reader-title" :title="paper.title">{{ paper.title }}</h2>
+            <p v-if="metaLine" class="reader-meta">{{ metaLine }}</p>
+          </div>
         </div>
-        <el-button size="small" @click="backToLiterature">返回文献列表</el-button>
-      </header>
 
-      <div class="reader-body">
-        <aside class="reader-outline">
-          <PdfOutlinePanel
-            :items="outline"
-            :active-page="pageNumber"
-            :loading="outlineLoading"
-            :error="outlineError"
-            @select="goToPage"
-            @retry="loadOutline"
-          />
-        </aside>
-
-        <div class="reader-main">
+        <div class="topbar-actions">
           <PdfToolbar
             :page-number="pageNumber"
             :page-count="pageCount"
             :zoom="zoom"
-            @prev="prevPage"
-            @next="nextPage"
             @goto="goToPage"
             @zoom-in="zoomIn"
             @zoom-out="zoomOut"
             @fit-width="fitWidth"
           />
-          <div class="reader-canvas">
-            <PdfCanvas
-              v-if="pdfDoc"
-              :doc="pdfDoc"
-              :page-number="pageNumber"
-              :zoom="zoom"
-              :annotations="annotations"
-              @selection="handleSelection"
-              @select-annotation="focusAnnotation"
-              @action="handleSelectionAction"
-              @highlight="handleHighlight"
+          <span class="topbar-divider"></span>
+          <button
+            type="button"
+            class="panel-toggle"
+            :class="{ 'is-active': outlineVisible }"
+            @click="outlineVisible = !outlineVisible"
+          >
+            目录
+          </button>
+          <button
+            type="button"
+            class="panel-toggle"
+            :class="{ 'is-active': assistantVisible }"
+            @click="assistantVisible = !assistantVisible"
+          >
+            助手<span v-if="annotations.length" class="toggle-badge">{{ annotations.length }}</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="reader-stage">
+        <transition name="outline-slide">
+          <aside v-if="outlineVisible" class="reader-outline">
+            <PdfOutlinePanel
+              :items="outline"
+              :active-page="pageNumber"
+              :loading="outlineLoading"
+              :error="outlineError"
+              @select="goToPage"
+              @retry="loadOutline"
             />
-            <div v-else-if="pdfLoading" class="canvas-placeholder">
-              <LoadingSkeleton :rows="6" />
+          </aside>
+        </transition>
+
+        <div class="reader-main">
+          <PdfFlowView
+            v-if="pdfDoc"
+            ref="flowRef"
+            :doc="pdfDoc"
+            :zoom="zoom"
+            :initial-page="pageNumber"
+            :paper-id="paperId"
+            :project-id="projectId"
+            :annotations="annotations"
+            @page-change="handlePageChange"
+            @selection="handleSelection"
+            @select-annotation="focusAnnotation"
+            @action="handleSelectionAction"
+            @highlight="handleHighlight"
+          />
+          <div v-else-if="pdfLoading" class="canvas-placeholder">
+            <LoadingSkeleton :rows="6" />
+          </div>
+          <div v-else-if="pdfError" class="canvas-placeholder">
+            <p class="placeholder-title">PDF 加载失败</p>
+            <p class="placeholder-desc">{{ pdfError }}</p>
+            <div class="placeholder-actions">
+              <el-button size="small" type="primary" plain @click="loadPdf(paper.fileId)">
+                重新加载
+              </el-button>
+              <el-button size="small" @click="backToLiterature">返回文献列表</el-button>
             </div>
-            <div v-else-if="pdfError" class="canvas-placeholder">
-              <p class="placeholder-title">PDF 加载失败</p>
-              <p class="placeholder-desc">{{ pdfError }}</p>
-              <div class="placeholder-actions">
-                <el-button size="small" type="primary" plain @click="loadPdf(paper.fileId)">
-                  重新加载
-                </el-button>
-                <el-button size="small" @click="backToLiterature">返回文献列表</el-button>
-              </div>
-            </div>
-            <div v-else-if="pdfSkipped" class="canvas-placeholder">
-              <p class="placeholder-title">已跳过 PDF 渲染</p>
-              <p class="placeholder-desc">
-                当前数据源未提供 PDF 文件流（Mock 数据不含二进制），页码、目录与工具栏仍可使用。
-              </p>
-            </div>
-            <div v-else class="canvas-placeholder">
-              <EmptyState title="没有可显示的页面" description="该文献暂无可渲染的 PDF 内容" />
-            </div>
+          </div>
+          <div v-else-if="pdfSkipped" class="canvas-placeholder">
+            <p class="placeholder-title">已跳过 PDF 渲染</p>
+            <p class="placeholder-desc">
+              当前数据源未提供 PDF 文件流（Mock 数据不含二进制），目录与页码跳转仍可使用。
+            </p>
+          </div>
+          <div v-else class="canvas-placeholder">
+            <EmptyState title="没有可显示的页面" description="该文献暂无可渲染的 PDF 内容" />
           </div>
         </div>
 
-        <aside class="reader-ai">
-          <div class="reader-ai-panel">
-            <PdfAiPanel
-              ref="aiPanelRef"
-              :paper-id="paperId"
-              :page-number="pageNumber"
-              :project-id="projectId"
-              :selected-text="selectedText"
-              :rects="selection?.rects ?? []"
-              @jump-page="goToPage"
-            />
-          </div>
-
-          <section class="reader-annotations">
-            <header class="annotation-header">
-              <span class="annotation-title">批注</span>
-              <span class="annotation-count">{{ annotations.length }} 条</span>
+        <transition name="drawer-slide">
+          <aside v-if="assistantVisible" class="reader-drawer">
+            <header class="drawer-head">
+              <div class="drawer-tabs">
+                <button
+                  type="button"
+                  class="drawer-tab"
+                  :class="{ 'is-active': assistantTab === 'AI' }"
+                  @click="assistantTab = 'AI'"
+                >
+                  AI 助手
+                </button>
+                <button
+                  type="button"
+                  class="drawer-tab"
+                  :class="{ 'is-active': assistantTab === 'ANNOTATIONS' }"
+                  @click="assistantTab = 'ANNOTATIONS'"
+                >
+                  批注<span class="tab-count">{{ annotations.length }}</span>
+                </button>
+              </div>
+              <button type="button" class="drawer-close" aria-label="收起" @click="assistantVisible = false">
+                ×
+              </button>
             </header>
-            <div class="annotation-body">
-              <LoadingSkeleton v-if="annotationsLoading" :rows="3" />
+
+            <div v-show="assistantTab === 'AI'" class="drawer-ai">
+              <PdfAiPanel
+                ref="aiPanelRef"
+                :paper-id="paperId"
+                :page-number="pageNumber"
+                :project-id="projectId"
+                :selected-text="selectedText"
+                :rects="selection?.rects ?? []"
+                @jump-page="goToPage"
+              />
+            </div>
+
+            <div v-show="assistantTab === 'ANNOTATIONS'" class="drawer-annotations">
+              <LoadingSkeleton v-if="annotationsLoading" :rows="4" />
               <ErrorState
                 v-else-if="annotationsError"
                 :message="annotationsError"
@@ -555,7 +613,7 @@ onBeforeUnmount(() => {
               <EmptyState
                 v-else-if="annotations.length === 0"
                 title="暂无批注"
-                description="选中文本后点击「高亮」即可添加批注"
+                description="选中正文后点击任意色块即可留下彩色高亮"
               />
               <ul v-else class="annotation-list">
                 <li
@@ -566,8 +624,14 @@ onBeforeUnmount(() => {
                   @click="focusAnnotation(item)"
                 >
                   <div class="annotation-meta">
+                    <span class="annotation-color">
+                      <span
+                        class="color-dot"
+                        :style="{ backgroundColor: annotationColorOf(item.color).solid }"
+                      ></span>
+                      {{ annotationColorOf(item.color).label }}
+                    </span>
                     <span class="annotation-page">第 {{ item.pageNumber }} 页</span>
-                    <span class="annotation-color">{{ item.color === 'GRAY' ? '灰色' : '墨色' }}</span>
                   </div>
                   <p v-if="item.quote" class="annotation-quote">{{ item.quote }}</p>
                   <p v-if="item.comment" class="annotation-comment">{{ item.comment }}</p>
@@ -588,14 +652,14 @@ onBeforeUnmount(() => {
                 </li>
               </ul>
             </div>
-          </section>
-        </aside>
+          </aside>
+        </transition>
       </div>
 
       <el-dialog
         v-model="annotationDialogVisible"
         :title="editingAnnotationId ? '编辑批注' : '添加高亮批注'"
-        width="440px"
+        width="480px"
         append-to-body
       >
         <div class="annotation-dialog">
@@ -611,10 +675,20 @@ onBeforeUnmount(() => {
             placeholder="记录你的想法，可留空仅做高亮"
           />
           <p class="dialog-label">高亮颜色</p>
-          <el-radio-group v-model="annotationForm.color" size="small">
-            <el-radio value="INK">墨色</el-radio>
-            <el-radio value="GRAY">灰色</el-radio>
-          </el-radio-group>
+          <div class="color-palette">
+            <button
+              v-for="color in ANNOTATION_COLORS"
+              :key="color.value"
+              type="button"
+              class="palette-swatch"
+              :class="{ 'is-selected': annotationForm.color === color.value }"
+              :style="{ backgroundColor: color.tint, borderColor: color.solid }"
+              :title="color.label"
+              @click="annotationForm.color = color.value"
+            >
+              <span class="palette-dot" :style="{ backgroundColor: color.solid }"></span>
+            </button>
+          </div>
         </div>
         <template #footer>
           <el-button size="small" @click="annotationDialogVisible = false">取消</el-button>
@@ -633,11 +707,14 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 阅读器整体：暖纸底色 + 细分割线，接近 Zotero 的沉浸阅读观感 */
 .reader-page {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - var(--layout-header-height) - var(--layout-content-padding) * 2);
-  min-height: 560px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background-color: #f4f1ea;
 }
 
 .reader-state {
@@ -645,123 +722,245 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   gap: var(--space-3);
+  padding: var(--space-7) var(--space-6);
 }
 
 .state-back {
   align-self: center;
 }
 
-.reader-header {
+.reader-topbar {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  padding-bottom: var(--space-4);
+  flex: none;
+  height: 54px;
+  padding: 0 var(--space-4);
+  background-color: #fbfaf6;
+  border-bottom: 1px solid rgba(28, 32, 38, 0.08);
 }
 
-.reader-heading {
+.topbar-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   min-width: 0;
 }
 
+.back-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  font-size: 15px;
+  color: #5f584a;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid rgba(28, 32, 38, 0.12);
+  border-radius: 50%;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.back-button:hover {
+  color: #14130f;
+  background-color: #fff;
+}
+
+.title-block {
+  min-width: 0;
+  line-height: 1.3;
+}
+
 .reader-title {
-  margin: 0 0 var(--space-1);
-  font-size: var(--font-size-xl);
-  color: var(--color-text-primary);
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--font-family-display);
+  font-size: 14px;
+  font-weight: var(--font-weight-bold);
+  color: #2b2a26;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .reader-meta {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-tertiary);
+  margin: 1px 0 0;
+  overflow: hidden;
+  font-size: 11px;
+  color: #99917f;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.reader-body {
+.topbar-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.topbar-divider {
+  width: 1px;
+  height: 18px;
+  background-color: rgba(28, 32, 38, 0.12);
+}
+
+.panel-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  color: #5f584a;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid rgba(28, 32, 38, 0.12);
+  border-radius: 7px;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.panel-toggle:hover {
+  color: #14130f;
+  background-color: rgba(255, 255, 255, 0.8);
+}
+
+.panel-toggle.is-active {
+  color: #14130f;
+  background-color: #fff;
+  border-color: rgba(28, 32, 38, 0.28);
+}
+
+.toggle-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  font-family: var(--font-family-mono, monospace);
+  font-size: 9px;
+  color: #fff;
+  background-color: #2b2a26;
+  border-radius: 999px;
+}
+
+.reader-stage {
+  position: relative;
   display: flex;
   flex: 1;
-  gap: var(--space-4);
   min-height: 0;
+  overflow: hidden;
 }
 
 .reader-outline {
   flex: none;
-  width: 220px;
+  width: 236px;
   overflow: hidden;
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  background-color: #fbfaf6;
+  border-right: 1px solid rgba(28, 32, 38, 0.08);
 }
 
 .reader-main {
   display: flex;
   flex: 1;
-  flex-direction: column;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
 }
 
-.reader-canvas {
-  flex: 1;
-  min-height: 0;
-  padding: 0 var(--space-4);
-  overflow: auto;
-  background-color: var(--color-bg-subtle);
-}
-
-.reader-ai {
+.reader-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
   display: flex;
-  flex: none;
   flex-direction: column;
-  width: 280px;
-  min-height: 0;
-  overflow: hidden;
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  width: 380px;
+  max-width: 90%;
+  background-color: #fbfaf6;
+  border-left: 1px solid rgba(28, 32, 38, 0.1);
+  box-shadow: -18px 0 40px -28px rgba(28, 32, 38, 0.55);
 }
 
-.reader-ai-panel {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-.reader-annotations {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  max-height: 42%;
-  border-top: 1px solid var(--color-border);
-}
-
-.annotation-header {
+.drawer-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--color-border);
+  flex: none;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid rgba(28, 32, 38, 0.08);
 }
 
-.annotation-title {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text-secondary);
+.drawer-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background-color: rgba(28, 32, 38, 0.05);
+  border-radius: 8px;
 }
 
-.annotation-count {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
+.drawer-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  font-family: inherit;
+  font-size: 12px;
+  color: #6b6455;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 
-.annotation-body {
+.drawer-tab.is-active {
+  color: #14130f;
+  background-color: #fff;
+  box-shadow: 0 1px 3px rgba(28, 32, 38, 0.1);
+}
+
+.tab-count {
+  font-family: var(--font-family-mono, monospace);
+  font-size: 9px;
+  color: #99917f;
+}
+
+.drawer-close {
+  padding: 0 4px;
+  font-size: 18px;
+  line-height: 1;
+  color: #99917f;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+}
+
+.drawer-close:hover {
+  color: #2b2a26;
+}
+
+.drawer-ai,
+.drawer-annotations {
   flex: 1;
   min-height: 0;
-  padding: var(--space-2);
   overflow: auto;
+}
+
+.drawer-annotations {
+  padding: var(--space-2);
 }
 
 .annotation-list {
@@ -776,17 +975,21 @@ onBeforeUnmount(() => {
 .annotation-item {
   padding: var(--space-2) var(--space-3);
   cursor: pointer;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  transition: background-color var(--duration-fast) var(--ease-standard);
+  background-color: #fffdfa;
+  border: 1px solid rgba(28, 32, 38, 0.08);
+  border-radius: 10px;
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
 }
 
 .annotation-item:hover {
-  background-color: var(--color-bg-hover);
+  border-color: rgba(28, 32, 38, 0.2);
 }
 
 .annotation-item.is-active {
-  background-color: var(--color-primary-soft);
+  background-color: #fff;
+  border-color: rgba(28, 32, 38, 0.35);
 }
 
 .annotation-meta {
@@ -794,21 +997,34 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
+  font-size: 11px;
+  color: #99917f;
+}
+
+.annotation-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.color-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
 }
 
 .annotation-quote,
 .annotation-comment {
   margin: var(--space-1) 0 0;
   font-size: var(--font-size-sm);
-  line-height: var(--line-height-base);
-  color: var(--color-text-secondary);
+  line-height: 1.6;
+  color: #5f584a;
   overflow-wrap: anywhere;
 }
 
 .annotation-comment {
-  color: var(--color-text-primary);
+  color: #2b2a26;
 }
 
 .annotation-actions {
@@ -816,6 +1032,38 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: var(--space-1);
   margin-top: var(--space-1);
+}
+
+.canvas-placeholder {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-9) var(--space-6);
+  text-align: center;
+}
+
+.placeholder-title {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+}
+
+.placeholder-desc {
+  margin: 0;
+  max-width: 420px;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
+  color: var(--color-text-tertiary);
+}
+
+.placeholder-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 .annotation-dialog {
@@ -843,33 +1091,86 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
 }
 
-.canvas-placeholder {
+.color-palette {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.palette-swatch {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-9) var(--space-6);
-  text-align: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  cursor: pointer;
+  border: 1.5px solid transparent;
+  border-radius: 50%;
+  transition:
+    transform var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
 }
 
-.placeholder-title {
-  margin: 0;
-  font-size: var(--font-size-base);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text-secondary);
+.palette-swatch:hover {
+  transform: scale(1.08);
 }
 
-.placeholder-desc {
-  margin: 0;
-  max-width: 420px;
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-base);
-  color: var(--color-text-tertiary);
+.palette-swatch.is-selected {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px rgba(28, 32, 38, 0.6);
 }
 
-.placeholder-actions {
-  display: flex;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
+.palette-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+/* 目录与抽屉滑入动画 */
+.outline-slide-enter-active,
+.outline-slide-leave-active {
+  transition: width var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
+}
+
+.outline-slide-enter-from,
+.outline-slide-leave-to {
+  width: 0;
+  opacity: 0;
+}
+
+.drawer-slide-enter-active,
+.drawer-slide-leave-active {
+  transition: transform var(--duration-base) var(--ease-standard), opacity var(--duration-base) var(--ease-standard);
+}
+
+.drawer-slide-enter-from,
+.drawer-slide-leave-to {
+  opacity: 0;
+  transform: translateX(24px);
+}
+
+@media (max-width: 1180px) {
+  .reader-meta {
+    display: none;
+  }
+
+  .reader-outline {
+    width: 200px;
+  }
+}
+
+@media (max-width: 960px) {
+  .reader-outline {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 4;
+    box-shadow: 18px 0 40px -28px rgba(28, 32, 38, 0.55);
+  }
+
+  .topbar-actions {
+    gap: var(--space-2);
+  }
 }
 </style>

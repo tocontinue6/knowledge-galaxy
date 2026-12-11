@@ -165,7 +165,8 @@ public class TaskService {
     }
 
     /**
-     * 知识抽取任务。同一文献、同一模型存在进行中的抽取任务时直接复用。
+     * 知识抽取任务。去重维度是「项目 + 文献」：同一文献关联多个项目时分别抽取，
+     * 避免一个项目的进行中任务被另一个项目复用而漏抽。
      */
     public TaskRecord createKnowledgeTask(Long projectId, Long userId, Long paperId) {
         return createKnowledgeTask(projectId, userId, paperId, null);
@@ -175,6 +176,7 @@ public class TaskService {
                                           Long modelProfileId) {
         LambdaQueryWrapper<TaskRecord> wrapper = new LambdaQueryWrapper<TaskRecord>()
                 .eq(TaskRecord::getTaskType, "KNOWLEDGE")
+                .eq(TaskRecord::getProjectId, projectId)
                 .eq(TaskRecord::getBusinessId, paperId)
                 .eq(TaskRecord::getDeleted, 0L)
                 .in(TaskRecord::getStatus, ACTIVE_STATUS);
@@ -198,6 +200,54 @@ public class TaskService {
         taskMapper.insert(task);
         log.info("知识抽取任务已创建 taskId={} paperId={}", task.getId(), paperId);
         return task;
+    }
+
+    /**
+     * 知识图谱草稿任务：AI 抽取后直接生成候选节点与候选关系。
+     * 去重维度是「项目 + 论文」：同一篇文献关联多个项目时，各项目分别建任务、互不复用。
+     */
+    public TaskRecord createKnowledgeGraphTask(Long projectId, Long userId, Long paperId) {
+        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "KNOWLEDGE_GRAPH")
+                .eq(TaskRecord::getProjectId, projectId)
+                .eq(TaskRecord::getBusinessId, paperId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS)
+                .last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setTaskType("KNOWLEDGE_GRAPH");
+        task.setBusinessId(paperId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(3);
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("知识图谱草稿任务已创建 taskId={} projectId={} paperId={}", task.getId(), projectId, paperId);
+        return task;
+    }
+
+    /**
+     * 记录最后完成的阶段。失败重试只重置进度，不清空阶段与阶段产物。
+     */
+    public void updateStage(Long taskId, String stage, int progress) {
+        taskMapper.update(null, new LambdaUpdateWrapper<TaskRecord>()
+                .eq(TaskRecord::getId, taskId)
+                .set(TaskRecord::getCurrentStage, stage)
+                .set(TaskRecord::getProgress, progress));
+    }
+
+    /** 阶段产物落库（如本次任务创建的节点 ID），供失败重试时续跑 */
+    public void saveOutputData(Long taskId, String outputData) {
+        taskMapper.update(null, new LambdaUpdateWrapper<TaskRecord>()
+                .eq(TaskRecord::getId, taskId)
+                .set(TaskRecord::getOutputData, outputData));
     }
 
     /**
@@ -284,8 +334,9 @@ public class TaskService {
 
     public TaskResponse toResponse(TaskRecord task) {
         return new TaskResponse(task.getId(), task.getProjectId(), task.getTaskType(), task.getBusinessId(),
-                task.getStatus(), task.getProgress(), task.getRetryCount(), task.getMaxRetry(),
-                task.getErrorMessage(), task.getStartedAt(), task.getFinishedAt(), task.getCreatedAt());
+                task.getStatus(), task.getCurrentStage(), task.getProgress(), task.getRetryCount(),
+                task.getMaxRetry(), task.getErrorMessage(), task.getStartedAt(), task.getFinishedAt(),
+                task.getCreatedAt());
     }
 
     public TaskRecord requireOwned(Long taskId, Long userId) {

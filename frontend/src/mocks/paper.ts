@@ -151,10 +151,17 @@ export function getPaperPageMock(paperId: number, pageNumber: number): PaperPage
   return { pageNumber, text, charCount: text.length }
 }
 
-/** 阅读器目录：Mock 只给一条，用于验证跳转与高亮 */
+/** 阅读器目录：Mock 给出三级结构，用于验证层级缩进、跳转与高亮 */
 export function getPaperOutlineMock(paperId: number): OutlineItem[] {
   getPaperMock(paperId)
-  return [{ title: '1. 研究背景', pageNumber: 1 }]
+  return [
+    { title: '1. 研究背景', pageNumber: 1, level: 1 },
+    { title: '1.1 问题定义', pageNumber: 1, level: 2 },
+    { title: '1.1.1 术语约定', pageNumber: 1, level: 3 },
+    { title: '2. 相关工作', pageNumber: 2, level: 1 },
+    { title: '2.1 知识图谱构建', pageNumber: 2, level: 2 },
+    { title: '3. 方法', pageNumber: 3, level: 1 },
+  ]
 }
 
 /** 项目下已解析文件对应的文献，保证项目文献与文件 Mock 数据同源 */

@@ -159,11 +159,26 @@ async function handleSubmit(): Promise<void> {
   }
 }
 
+/** 项目内打开详情时携带项目 id：阅读与返回都留在该项目 */
+const projectId = computed(() => {
+  const raw = route.query.projectId
+  const value = Number(Array.isArray(raw) ? raw[0] : raw)
+  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
+})
+
 function openReader(): void {
-  void router.push({ name: 'literature-read', params: { paperId: paperId.value } })
+  void router.push({
+    name: 'literature-read',
+    params: { paperId: paperId.value },
+    query: projectId.value ? { projectId: String(projectId.value) } : {},
+  })
 }
 
 function backToLiterature(): void {
+  if (projectId.value) {
+    void router.push(`/projects/${projectId.value}/literature`)
+    return
+  }
   void router.push({ name: 'literature' })
 }
 </script>

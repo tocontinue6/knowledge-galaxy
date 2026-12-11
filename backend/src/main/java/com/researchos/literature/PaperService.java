@@ -23,6 +23,8 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 文献读取用例。访问控制必须经 biz_project_paper 关联到项目，
@@ -30,6 +32,10 @@ import java.util.Map;
  */
 @Service
 public class PaperService {
+
+    /** 章节编号前缀：1 / 1.2 / 1.2.3 形式，用于推断目录层级 */
+    private static final Pattern OUTLINE_NUMBER = Pattern.compile("^\\s*(\\d+(?:\\.\\d+)*)(?=[\\s.、:：]|$)");
+    private static final int MAX_OUTLINE_LEVEL = 3;
 
     private final PaperMapper paperMapper;
     private final PaperPageMapper paperPageMapper;
@@ -105,8 +111,20 @@ public class PaperService {
             }
         }
         List<OutlineItem> items = new ArrayList<>();
-        firstPage.forEach((title, page) -> items.add(new OutlineItem(title, page)));
+        firstPage.forEach((title, page) -> items.add(new OutlineItem(title, page, resolveOutlineLevel(title))));
         return items;
+    }
+
+    /**
+     * 目录层级推断：带点分编号（1 / 1.2 / 1.2.3）按编号段数分级，其余标题视为一级。
+     * 仅用于展示缩进，不影响跳转页码。
+     */
+    private int resolveOutlineLevel(String title) {
+        Matcher matcher = OUTLINE_NUMBER.matcher(title);
+        if (matcher.find()) {
+            return Math.min(matcher.group(1).split("\\.").length, MAX_OUTLINE_LEVEL);
+        }
+        return 1;
     }
 
     public PaperResponse findByFile(Long fileId, Long userId, String roleCode) {

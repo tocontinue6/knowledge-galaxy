@@ -3,11 +3,15 @@ package com.researchos.task;
 import com.researchos.agent.document.DocumentArtifactService;
 import com.researchos.file.StoredFile;
 import com.researchos.file.mapper.FileMapper;
+import com.researchos.graph.KnowledgeGraphDraftService;
 import com.researchos.knowledge.KnowledgeExtractionService;
 import com.researchos.links.DocumentLinkService;
+import com.researchos.literature.Paper;
 import com.researchos.literature.analysis.LiteratureAnalysisService;
+import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.parse.DocxParsePipeline;
 import com.researchos.literature.parse.PdfParsePipeline;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.researchos.retrieval.embedding.EmbeddingService;
 import com.researchos.translation.DocumentTranslationService;
 import org.slf4j.Logger;
@@ -27,27 +31,33 @@ public class TaskWorker {
 
     private final TaskService taskService;
     private final FileMapper fileMapper;
+    private final PaperMapper paperMapper;
     private final PdfParsePipeline parsePipeline;
     private final LiteratureAnalysisService analysisService;
     private final KnowledgeExtractionService knowledgeExtractionService;
+    private final KnowledgeGraphDraftService knowledgeGraphDraftService;
     private final EmbeddingService embeddingService;
     private final DocumentArtifactService documentArtifactService;
     private final DocumentTranslationService translationService;
     private final DocumentLinkService linkService;
     private final DocxParsePipeline docxParsePipeline;
 
-    public TaskWorker(TaskService taskService, FileMapper fileMapper, PdfParsePipeline parsePipeline,
+    public TaskWorker(TaskService taskService, FileMapper fileMapper, PaperMapper paperMapper,
+                      PdfParsePipeline parsePipeline,
                       LiteratureAnalysisService analysisService,
                       KnowledgeExtractionService knowledgeExtractionService,
+                      KnowledgeGraphDraftService knowledgeGraphDraftService,
                       EmbeddingService embeddingService,
                       DocumentArtifactService documentArtifactService,
                       DocumentTranslationService translationService,
                       DocumentLinkService linkService, DocxParsePipeline docxParsePipeline) {
         this.taskService = taskService;
         this.fileMapper = fileMapper;
+        this.paperMapper = paperMapper;
         this.parsePipeline = parsePipeline;
         this.analysisService = analysisService;
         this.knowledgeExtractionService = knowledgeExtractionService;
+        this.knowledgeGraphDraftService = knowledgeGraphDraftService;
         this.embeddingService = embeddingService;
         this.documentArtifactService = documentArtifactService;
         this.translationService = translationService;
@@ -80,6 +90,8 @@ public class TaskWorker {
                 generateSummary(task);
             } else if ("KNOWLEDGE".equals(task.getTaskType())) {
                 extractKnowledge(task);
+            } else if ("KNOWLEDGE_GRAPH".equals(task.getTaskType())) {
+                buildKnowledgeGraph(task);
             } else if ("EMBEDDING".equals(task.getTaskType())) {
                 generateEmbeddings(task);
             } else if ("TRANSLATE".equals(task.getTaskType())) {
@@ -92,7 +104,10 @@ public class TaskWorker {
         } catch (Exception ex) {
             log.warn("任务执行异常 taskId={} cause={}", task.getId(), ex.getMessage());
             taskService.markFailed(task.getId(), ex.getMessage());
-            markFileFailed(task.getBusinessId(), ex.getMessage());
+            // 只有解析任务的 businessId 是文件 ID，其他任务（摘要/知识抽取/图谱）都是文献 ID
+            if ("PARSE".equals(task.getTaskType())) {
+                markFileFailed(task.getBusinessId(), ex.getMessage());
+            }
         }
     }
 
@@ -120,6 +135,13 @@ public class TaskWorker {
         taskService.markCompleted(task.getId(), 100);
         log.info("知识抽取任务完成 taskId={} paperId={} created={}", task.getId(),
                 task.getBusinessId(), created);
+    }
+
+    /**
+     * 图谱草稿：抽取 → 去重 → 关系生成分阶段执行，阶段结果落库，失败可从未完成阶段重试。
+     */
+    private void buildKnowledgeGraph(TaskRecord task) {
+        knowledgeGraphDraftService.execute(task);
     }
 
     /**
@@ -174,6 +196,17 @@ public class TaskWorker {
 
         updateFileStatus(file.getId(), "COMPLETED", pages, null);
         taskService.markCompleted(task.getId(), 100);
+
+        // 解析完成后自动为该论文所在项目生成图谱草稿（失败不影响解析结果）
+        Paper paper = paperMapper.selectOne(new LambdaQueryWrapper<Paper>()
+                .eq(Paper::getFileId, file.getId())
+                .eq(Paper::getDeleted, 0L)
+                .orderByDesc(Paper::getId)
+                .last("LIMIT 1"));
+        if (paper != null) {
+            knowledgeGraphDraftService.triggerForProject(task.getProjectId(), paper.getId(),
+                    task.getUserId());
+        }
     }
 
     private void markFileFailed(Long fileId, String message) {

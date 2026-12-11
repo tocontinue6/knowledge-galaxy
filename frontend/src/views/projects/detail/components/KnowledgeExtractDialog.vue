@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { fetchProjectKnowledge, requestKnowledgeExtraction } from '@/api/knowledge'
+import { requestGraphDraft } from '@/api/graph'
 import { fetchProjectPapers } from '@/api/paper'
 import { fetchTask } from '@/api/task'
 import { isApiError } from '@/request/error'
@@ -36,6 +37,7 @@ const papers = ref<PaperOption[]>([])
 const papersLoading = ref(false)
 const papersError = ref('')
 const selectedPaperId = ref<number | null>(null)
+const mode = ref<'KNOWLEDGE' | 'GRAPH_DRAFT'>('KNOWLEDGE')
 const submitting = ref(false)
 const errorMessage = ref('')
 const taskId = ref<number | null>(null)
@@ -56,6 +58,17 @@ const polling = computed(
 )
 const canSubmit = computed(
   () => !papersLoading.value && papers.value.length > 0 && !submitting.value && !polling.value,
+)
+const dialogTitle = computed(() =>
+  mode.value === 'GRAPH_DRAFT' ? 'AI 生成图谱草稿' : 'AI 抽取候选知识',
+)
+const dialogDesc = computed(() =>
+  mode.value === 'GRAPH_DRAFT'
+    ? '从已解析文献中抽取知识、执行去重并生成候选关系；节点与关系均进入待审核，审核通过后发布。'
+    : '从已解析文献中抽取候选知识，抽取结果统一进入「待审核」，审核通过后才会参与 AI 检索。',
+)
+const submitLabel = computed(() =>
+  mode.value === 'GRAPH_DRAFT' ? '生成图谱草稿' : '开始抽取',
 )
 
 /** 只有解析完成的文献可以抽取知识，与后端业务规则一致 */
@@ -94,6 +107,7 @@ watch(
       return
     }
     selectedPaperId.value = null
+    mode.value = 'KNOWLEDGE'
     errorMessage.value = ''
     resetTaskState()
     void loadPapers()
@@ -121,13 +135,20 @@ async function handleSubmit(): Promise<void> {
   submitting.value = true
   errorMessage.value = ''
   try {
+    if (mode.value === 'GRAPH_DRAFT') {
+      const task = await requestGraphDraft(props.projectId, selectedPaperId.value)
+      taskId.value = task.id
+      taskStatus.value = task.status
+      ElMessage.success('已提交图谱草稿任务，完成后可在图谱页审核节点与关系')
+      return
+    }
     pendingTotalBefore.value = await fetchPendingTotal()
     const task = await requestKnowledgeExtraction(props.projectId, selectedPaperId.value)
     taskId.value = task.id
     taskStatus.value = task.status
     ElMessage.success('已提交抽取任务，完成后自动刷新候选知识')
   } catch (error) {
-    errorMessage.value = isApiError(error) ? error.message : '发起抽取失败，请稍后重试'
+    errorMessage.value = isApiError(error) ? error.message : '发起任务失败，请稍后重试'
   } finally {
     submitting.value = false
   }
@@ -144,6 +165,11 @@ async function pollTask(): Promise<void> {
     taskStatus.value = task.status
     if (task.status === 'COMPLETED') {
       finishing.value = true
+      if (mode.value === 'GRAPH_DRAFT') {
+        emit('completed', -1)
+        dialogVisible.value = false
+        return
+      }
       let created = -1
       try {
         created = Math.max((await fetchPendingTotal()) - pendingTotalBefore.value, 0)
@@ -167,7 +193,7 @@ usePolling(polling, pollTask, POLL_INTERVAL_MS)
 <template>
   <el-dialog
     v-model="dialogVisible"
-    title="AI 抽取候选知识"
+    :title="dialogTitle"
     width="560px"
     :close-on-click-modal="false"
   >
@@ -187,9 +213,12 @@ usePolling(polling, pollTask, POLL_INTERVAL_MS)
       :closable="false"
       show-icon
     />
-    <p class="dialog-desc">
-      从已解析文献中抽取候选知识，抽取结果统一进入「待审核」，审核通过后才会参与 AI 检索。
-    </p>
+    <p class="dialog-desc">{{ dialogDesc }}</p>
+
+    <el-radio-group v-model="mode" class="mode-switch" :disabled="polling">
+      <el-radio-button value="KNOWLEDGE">仅抽取候选知识</el-radio-button>
+      <el-radio-button value="GRAPH_DRAFT">抽取并生成图谱草稿</el-radio-button>
+    </el-radio-group>
 
     <el-select
       v-model="selectedPaperId"
@@ -212,7 +241,7 @@ usePolling(polling, pollTask, POLL_INTERVAL_MS)
       <el-button link type="primary" @click="loadPapers">重新加载</el-button>
     </p>
     <p v-else-if="!papersLoading && papers.length === 0" class="select-hint">
-      项目内暂无已解析文献，请先在「项目资料」上传并等待解析完成。
+      项目内暂无已解析文献，请先在「项目文献」上传并等待解析完成。
     </p>
 
     <div v-if="polling" class="task-progress">
@@ -223,7 +252,7 @@ usePolling(polling, pollTask, POLL_INTERVAL_MS)
     <template #footer>
       <el-button :disabled="polling" @click="dialogVisible = false">取消</el-button>
       <el-button type="primary" :loading="submitting || polling" :disabled="!canSubmit" @click="handleSubmit">
-        开始抽取
+        {{ submitLabel }}
       </el-button>
     </template>
   </el-dialog>
@@ -238,6 +267,10 @@ usePolling(polling, pollTask, POLL_INTERVAL_MS)
   margin: 0 0 var(--space-3);
   font-size: var(--font-size-sm);
   color: var(--color-text-tertiary);
+}
+
+.mode-switch {
+  margin-bottom: var(--space-3);
 }
 
 .paper-select {

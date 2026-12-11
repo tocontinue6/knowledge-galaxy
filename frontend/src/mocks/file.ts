@@ -45,7 +45,7 @@ function createInitialState(projectId: number): ProjectFileState {
       id: base + 3,
       projectId,
       parentId: 0,
-      name: '项目资料',
+      name: '项目文献',
       sortOrder: 2,
       createdAt: '2026-11-21T10:00:00',
     },

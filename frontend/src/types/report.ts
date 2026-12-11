@@ -1,5 +1,5 @@
-/** 报告类型：单篇分析 / 多文献比较 / 学习路径 */
-export type ReportType = 'PAPER_ANALYSIS' | 'PAPER_COMPARE' | 'LEARNING_PATH'
+/** 报告类型：单篇分析 / 多文献比较 */
+export type ReportType = 'PAPER_ANALYSIS' | 'PAPER_COMPARE'
 
 /** 导出格式：Markdown / Word / PDF */
 export type ReportExportFormat = 'markdown' | 'docx' | 'pdf'
@@ -41,7 +41,6 @@ export interface ReportUpdatePayload {
 export const REPORT_TYPE_LABELS: Record<ReportType, string> = {
   PAPER_ANALYSIS: '单篇文献分析',
   PAPER_COMPARE: '多文献比较',
-  LEARNING_PATH: '学习路径',
 }
 
 /** 导出选项：扩展名与后端 Content-Disposition 保持一致 */

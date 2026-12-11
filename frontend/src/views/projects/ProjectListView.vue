@@ -162,7 +162,7 @@ async function handleDelete(project: Project): Promise<void> {
     <header class="page-header">
       <div>
         <h2 class="page-title">我的项目</h2>
-        <p class="page-desc">项目是资料、文献与知识的唯一容器，数据仅项目内可见。</p>
+        <p class="page-desc">项目是文献与知识的唯一容器，数据仅项目内可见。</p>
       </div>
       <el-button type="primary" @click="openCreate">新建项目</el-button>
     </header>

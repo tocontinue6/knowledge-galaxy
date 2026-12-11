@@ -21,6 +21,8 @@ import com.researchos.graph.dto.RelationSuggestResponse;
 import com.researchos.graph.mapper.KnowledgeRelationMapper;
 import com.researchos.knowledge.KnowledgeItem;
 import com.researchos.knowledge.KnowledgeSource;
+import com.researchos.knowledge.dto.BatchReviewRequest;
+import com.researchos.knowledge.dto.BatchReviewResponse;
 import com.researchos.knowledge.mapper.KnowledgeItemMapper;
 import com.researchos.knowledge.mapper.KnowledgeSourceMapper;
 import com.researchos.literature.ProjectPaper;
@@ -68,6 +70,7 @@ public class KnowledgeGraphService {
     private final KnowledgeSourceMapper sourceMapper;
     private final KnowledgeRelationMapper relationMapper;
     private final ProjectPaperMapper projectPaperMapper;
+    private final KnowledgeGraphVersionService versionService;
     private final ProjectAccessGuard accessGuard;
     private final ModelClient modelClient;
     private final PromptTemplates promptTemplates;
@@ -76,6 +79,7 @@ public class KnowledgeGraphService {
 
     public KnowledgeGraphService(KnowledgeItemMapper itemMapper, KnowledgeSourceMapper sourceMapper,
                                  KnowledgeRelationMapper relationMapper, ProjectPaperMapper projectPaperMapper,
+                                 KnowledgeGraphVersionService versionService,
                                  ProjectAccessGuard accessGuard, ModelClient modelClient,
                                  PromptTemplates promptTemplates, AuditService auditService,
                                  QuotaService quotaService) {
@@ -83,6 +87,7 @@ public class KnowledgeGraphService {
         this.sourceMapper = sourceMapper;
         this.relationMapper = relationMapper;
         this.projectPaperMapper = projectPaperMapper;
+        this.versionService = versionService;
         this.accessGuard = accessGuard;
         this.modelClient = modelClient;
         this.promptTemplates = promptTemplates;
@@ -101,26 +106,42 @@ public class KnowledgeGraphService {
         items.forEach(item -> itemMap.put(item.getId(), item));
 
         Map<Long, Integer> sourceCounts = countSources(itemMap.keySet());
+        KnowledgeGraphVersionService.PublishedMembership published =
+                versionService.publishedMembership(projectId);
+        Set<Long> publishedNodeIds = published == null ? Set.of() : published.nodeIds();
+        Set<String> publishedEdgeKeys = published == null ? Set.of() : published.edgeKeys();
 
-        List<KnowledgeRelation> relations = relationMapper.selectList(new LambdaQueryWrapper<KnowledgeRelation>()
+        LambdaQueryWrapper<KnowledgeRelation> relationQuery = new LambdaQueryWrapper<KnowledgeRelation>()
                 .eq(KnowledgeRelation::getProjectId, projectId)
                 .eq(KnowledgeRelation::getDeleted, 0L)
-                .eq(!includePendingRelations, KnowledgeRelation::getReviewStatus, "APPROVED")
-                .orderByAsc(KnowledgeRelation::getId));
+                .orderByAsc(KnowledgeRelation::getId);
+        if (includePendingRelations) {
+            // 审核视图只额外包含待审核边，已驳回边不得再出现在图谱中
+            relationQuery.in(KnowledgeRelation::getReviewStatus, "APPROVED", "PENDING");
+        } else {
+            relationQuery.eq(KnowledgeRelation::getReviewStatus, "APPROVED");
+        }
+        List<KnowledgeRelation> relations = relationMapper.selectList(relationQuery);
 
         List<GraphEdgeResponse> edges = new ArrayList<>();
         Map<Long, Integer> degrees = new HashMap<>();
+        int approvedEdges = 0;
         for (KnowledgeRelation relation : relations) {
-            if (!"APPROVED".equals(relation.getReviewStatus())) {
-                continue;
-            }
             if (!itemMap.containsKey(relation.getSourceKnowledgeId())
                     || !itemMap.containsKey(relation.getTargetKnowledgeId())) {
                 continue;
             }
             edges.add(new GraphEdgeResponse(relation.getId(), relation.getSourceKnowledgeId(),
                     relation.getTargetKnowledgeId(), relation.getRelationType(), relation.getLabel(),
-                    relation.getSourceType(), relation.getReviewStatus(), relation.getConfidence()));
+                    relation.getSourceType(), relation.getReviewStatus(), relation.getConfidence(),
+                    relation.getDescription(), relation.getPaperId(), relation.getEvidenceText(),
+                    relation.getEvidencePage(), relation.getEvidenceChunkId(), relation.getJudgmentType(),
+                    publishedEdgeKeys.contains(KnowledgeGraphVersionService.edgeKey(
+                            relation.getSourceKnowledgeId(), relation.getTargetKnowledgeId(),
+                            relation.getRelationType()))));
+            if ("APPROVED".equals(relation.getReviewStatus())) {
+                approvedEdges++;
+            }
             degrees.merge(relation.getSourceKnowledgeId(), 1, Integer::sum);
             degrees.merge(relation.getTargetKnowledgeId(), 1, Integer::sum);
         }
@@ -128,7 +149,8 @@ public class KnowledgeGraphService {
         List<GraphNodeResponse> nodes = items.stream()
                 .map(item -> new GraphNodeResponse(item.getId(), item.getTitle(), item.getKnowledgeType(),
                         item.getReviewStatus(), item.getConfidence(),
-                        sourceCounts.getOrDefault(item.getId(), 0), degrees.getOrDefault(item.getId(), 0)))
+                        sourceCounts.getOrDefault(item.getId(), 0), degrees.getOrDefault(item.getId(), 0),
+                        publishedNodeIds.contains(item.getId())))
                 .toList();
 
         long approvedNodes = items.stream().filter(item -> "APPROVED".equals(item.getReviewStatus())).count();
@@ -137,7 +159,7 @@ public class KnowledgeGraphService {
                 .eq(KnowledgeRelation::getDeleted, 0L)
                 .eq(KnowledgeRelation::getReviewStatus, "PENDING"));
         GraphStatsResponse stats = new GraphStatsResponse(nodes.size(), (int) approvedNodes,
-                nodes.size() - (int) approvedNodes, edges.size(), pendingEdges == null ? 0 : pendingEdges.intValue());
+                nodes.size() - (int) approvedNodes, approvedEdges, pendingEdges == null ? 0 : pendingEdges.intValue());
         return new KnowledgeGraphResponse(nodes, edges, stats);
     }
 
@@ -244,6 +266,53 @@ public class KnowledgeGraphService {
             throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "驳回必须填写原因");
         }
         return review(relationId, userId, roleCode, "REJECTED", note);
+    }
+
+    /**
+     * 批量审核候选关系：只处理当前项目中处于 PENDING 的关系，其余计入 skipped。
+     * 批量驳回必须填写统一原因；结果一次性写审计。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public BatchReviewResponse batchReviewRelations(Long projectId, Long userId, String roleCode,
+                                                    BatchReviewRequest request) {
+        accessGuard.require(projectId, userId, roleCode);
+        String action = request.action() == null ? "" : request.action().trim().toUpperCase();
+        if (!Set.of("APPROVE", "REJECT").contains(action)) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的审核动作：" + request.action());
+        }
+        String note = blankToNull(request.note());
+        if ("REJECT".equals(action) && note == null) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "批量驳回必须填写原因");
+        }
+        List<Long> ids = request.ids().stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "请选择要审核的关系");
+        }
+        List<KnowledgeRelation> relations = relationMapper.selectList(
+                new LambdaQueryWrapper<KnowledgeRelation>()
+                        .eq(KnowledgeRelation::getProjectId, projectId)
+                        .eq(KnowledgeRelation::getDeleted, 0L)
+                        .in(KnowledgeRelation::getId, ids));
+        String status = "APPROVE".equals(action) ? "APPROVED" : "REJECTED";
+        int reviewed = 0;
+        for (KnowledgeRelation relation : relations) {
+            if (!"PENDING".equals(relation.getReviewStatus())) {
+                continue;
+            }
+            KnowledgeRelation patch = new KnowledgeRelation();
+            patch.setId(relation.getId());
+            patch.setReviewStatus(status);
+            patch.setReviewedBy(userId);
+            patch.setReviewedAt(LocalDateTime.now());
+            patch.setReviewNote(note);
+            patch.setUpdatedBy(userId);
+            relationMapper.updateById(patch);
+            reviewed++;
+        }
+        int skipped = ids.size() - reviewed;
+        auditService.record(userId, "KNOWLEDGE_RELATION_BATCH_" + action, "PROJECT", projectId,
+                Map.of("reviewed", reviewed, "skipped", skipped));
+        return new BatchReviewResponse(reviewed, skipped);
     }
 
     /**
@@ -683,7 +752,8 @@ public class KnowledgeGraphService {
                 titles.getOrDefault(relation.getTargetKnowledgeId(), ""),
                 relation.getRelationType(), relation.getLabel(), relation.getDescription(),
                 relation.getSourceType(), relation.getReviewStatus(), relation.getConfidence(),
-                relation.getPaperId(), relation.getEvidenceText(),
+                relation.getPaperId(), relation.getEvidenceText(), relation.getEvidencePage(),
+                relation.getEvidenceChunkId(), relation.getJudgmentType(),
                 relation.getCreatedAt(), relation.getUpdatedAt());
     }
 

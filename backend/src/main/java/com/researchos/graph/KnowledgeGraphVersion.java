@@ -20,6 +20,10 @@ public class KnowledgeGraphVersion {
     private Integer nodeCount;
     private Integer edgeCount;
     private String snapshot;
+    /** DRAFT=草稿快照，PUBLISHED=正式发布版本 */
+    private String publishStatus;
+    private LocalDateTime publishedAt;
+    private Long publishedBy;
     private Long createdBy;
     private LocalDateTime createdAt;
     private Long deleted;
@@ -78,6 +82,30 @@ public class KnowledgeGraphVersion {
 
     public void setSnapshot(String snapshot) {
         this.snapshot = snapshot;
+    }
+
+    public String getPublishStatus() {
+        return publishStatus;
+    }
+
+    public void setPublishStatus(String publishStatus) {
+        this.publishStatus = publishStatus;
+    }
+
+    public LocalDateTime getPublishedAt() {
+        return publishedAt;
+    }
+
+    public void setPublishedAt(LocalDateTime publishedAt) {
+        this.publishedAt = publishedAt;
+    }
+
+    public Long getPublishedBy() {
+        return publishedBy;
+    }
+
+    public void setPublishedBy(Long publishedBy) {
+        this.publishedBy = publishedBy;
     }
 
     public Long getCreatedBy() {

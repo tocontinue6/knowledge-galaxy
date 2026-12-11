@@ -14,16 +14,6 @@ import com.researchos.knowledge.KnowledgeItem;
 import com.researchos.knowledge.mapper.KnowledgeItemMapper;
 import com.researchos.project.Project;
 import com.researchos.project.ProjectAccessGuard;
-import com.researchos.research.ResearchAchievement;
-import com.researchos.research.ResearchDataset;
-import com.researchos.research.ResearchExperiment;
-import com.researchos.research.ResearchIdea;
-import com.researchos.research.ResearchModel;
-import com.researchos.research.mapper.ResearchAchievementMapper;
-import com.researchos.research.mapper.ResearchDatasetMapper;
-import com.researchos.research.mapper.ResearchExperimentMapper;
-import com.researchos.research.mapper.ResearchIdeaMapper;
-import com.researchos.research.mapper.ResearchModelMapper;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -34,8 +24,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 项目数据导出用例：把项目内的知识、关系、空白、想法、数据集、模型、实验、成果
- * 统一压平成"分区 + 行"结构，再渲染成 JSON / CSV / Markdown。
+ * 项目数据导出用例：把项目内的知识、关系与空白统一压平成"分区 + 行"结构，
+ * 再渲染成 JSON / CSV / Markdown。
  * 权限一律先经 ProjectAccessGuard，再按 project_id 过滤，各资源复用既有实体 Mapper。
  */
 @Service
@@ -51,26 +41,13 @@ public class ExportService {
     private final KnowledgeItemMapper knowledgeItemMapper;
     private final KnowledgeRelationMapper knowledgeRelationMapper;
     private final ResearchGapMapper researchGapMapper;
-    private final ResearchIdeaMapper researchIdeaMapper;
-    private final ResearchDatasetMapper researchDatasetMapper;
-    private final ResearchModelMapper researchModelMapper;
-    private final ResearchExperimentMapper researchExperimentMapper;
-    private final ResearchAchievementMapper researchAchievementMapper;
 
     public ExportService(ProjectAccessGuard accessGuard, KnowledgeItemMapper knowledgeItemMapper,
-                         KnowledgeRelationMapper knowledgeRelationMapper, ResearchGapMapper researchGapMapper,
-                         ResearchIdeaMapper researchIdeaMapper, ResearchDatasetMapper researchDatasetMapper,
-                         ResearchModelMapper researchModelMapper, ResearchExperimentMapper researchExperimentMapper,
-                         ResearchAchievementMapper researchAchievementMapper) {
+                         KnowledgeRelationMapper knowledgeRelationMapper, ResearchGapMapper researchGapMapper) {
         this.accessGuard = accessGuard;
         this.knowledgeItemMapper = knowledgeItemMapper;
         this.knowledgeRelationMapper = knowledgeRelationMapper;
         this.researchGapMapper = researchGapMapper;
-        this.researchIdeaMapper = researchIdeaMapper;
-        this.researchDatasetMapper = researchDatasetMapper;
-        this.researchModelMapper = researchModelMapper;
-        this.researchExperimentMapper = researchExperimentMapper;
-        this.researchAchievementMapper = researchAchievementMapper;
     }
 
     public ExportFile export(Long projectId, Long userId, String roleCode, String format) {
@@ -93,11 +70,6 @@ public class ExportService {
         sections.add(new ExportSection("knowledge", "知识条目", knowledgeRows(projectId)));
         sections.add(new ExportSection("relations", "知识关系", relationRows(projectId)));
         sections.add(new ExportSection("gaps", "科研空白", gapRows(projectId)));
-        sections.add(new ExportSection("ideas", "科研想法", ideaRows(projectId)));
-        sections.add(new ExportSection("datasets", "数据集", datasetRows(projectId)));
-        sections.add(new ExportSection("models", "模型与算法", modelRows(projectId)));
-        sections.add(new ExportSection("experiments", "实验记录", experimentRows(projectId)));
-        sections.add(new ExportSection("achievements", "科研成果", achievementRows(projectId)));
         return new ProjectExportBundle(
                 new ProjectExportBundle.ProjectSummary(project.getId(), project.getName(),
                         project.getDescription(), project.getResearchField(), project.getStatus(),
@@ -143,72 +115,6 @@ public class ExportService {
                 .stream()
                 .map(gap -> new ExportRow(gap.getId(), gap.getTitle(), gap.getGapType(),
                         gap.getStatus(), gap.getDescription()))
-                .toList();
-    }
-
-    private List<ExportRow> ideaRows(Long projectId) {
-        return researchIdeaMapper.selectList(new LambdaQueryWrapper<ResearchIdea>()
-                        .eq(ResearchIdea::getProjectId, projectId)
-                        .eq(ResearchIdea::getDeleted, 0L)
-                        .orderByAsc(ResearchIdea::getId)
-                        .last("LIMIT " + MAX_ROWS))
-                .stream()
-                .map(idea -> new ExportRow(idea.getId(), idea.getTitle(), idea.getPriority(),
-                        idea.getStatus(), idea.getContent()))
-                .toList();
-    }
-
-    private List<ExportRow> datasetRows(Long projectId) {
-        return researchDatasetMapper.selectList(new LambdaQueryWrapper<ResearchDataset>()
-                        .eq(ResearchDataset::getProjectId, projectId)
-                        .eq(ResearchDataset::getDeleted, 0L)
-                        .orderByAsc(ResearchDataset::getId)
-                        .last("LIMIT " + MAX_ROWS))
-                .stream()
-                .map(dataset -> new ExportRow(dataset.getId(), dataset.getName(),
-                        joinNonBlank(dataset.getDataType(), dataset.getDomain()), dataset.getVisibility(),
-                        dataset.getDescription()))
-                .toList();
-    }
-
-    private List<ExportRow> modelRows(Long projectId) {
-        return researchModelMapper.selectList(new LambdaQueryWrapper<ResearchModel>()
-                        .eq(ResearchModel::getProjectId, projectId)
-                        .eq(ResearchModel::getDeleted, 0L)
-                        .orderByAsc(ResearchModel::getId)
-                        .last("LIMIT " + MAX_ROWS))
-                .stream()
-                .map(model -> new ExportRow(model.getId(), model.getName(), model.getCategory(),
-                        model.getVisibility(), model.getPrinciple()))
-                .toList();
-    }
-
-    private List<ExportRow> experimentRows(Long projectId) {
-        return researchExperimentMapper.selectList(new LambdaQueryWrapper<ResearchExperiment>()
-                        .eq(ResearchExperiment::getProjectId, projectId)
-                        .eq(ResearchExperiment::getDeleted, 0L)
-                        .orderByAsc(ResearchExperiment::getId)
-                        .last("LIMIT " + MAX_ROWS))
-                .stream()
-                .map(experiment -> new ExportRow(experiment.getId(), experiment.getName(),
-                        joinNonBlank(experiment.getModelName(), experiment.getDatasetName()),
-                        experiment.getStatus(), experiment.getResultSummary()))
-                .toList();
-    }
-
-    private List<ExportRow> achievementRows(Long projectId) {
-        return researchAchievementMapper.selectList(new LambdaQueryWrapper<ResearchAchievement>()
-                        .eq(ResearchAchievement::getProjectId, projectId)
-                        .eq(ResearchAchievement::getDeleted, 0L)
-                        .orderByAsc(ResearchAchievement::getId)
-                        .last("LIMIT " + MAX_ROWS))
-                .stream()
-                .map(achievement -> new ExportRow(achievement.getId(), achievement.getTitle(),
-                        joinNonBlank(achievement.getAchievementType(),
-                                achievement.getAchievedAt() == null ? null
-                                        : achievement.getAchievedAt().toString(),
-                                achievement.getVenue()),
-                        achievement.getStatus(), achievement.getDescription()))
                 .toList();
     }
 

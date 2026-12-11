@@ -17,6 +17,8 @@ public class Conversation {
     private Long id;
     private Long userId;
     private Long projectId;
+    /** 会话锁定模型：NULL 表示未锁定，由统一解析器优先使用 */
+    private Long modelProfileId;
     private String title;
     private LocalDateTime lastMessageAt;
     private Integer messageCount;
@@ -55,6 +57,14 @@ public class Conversation {
 
     public void setProjectId(Long projectId) {
         this.projectId = projectId;
+    }
+
+    public Long getModelProfileId() {
+        return modelProfileId;
+    }
+
+    public void setModelProfileId(Long modelProfileId) {
+        this.modelProfileId = modelProfileId;
     }
 
     public String getTitle() {

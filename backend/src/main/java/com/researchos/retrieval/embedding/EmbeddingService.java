@@ -24,13 +24,13 @@ public class EmbeddingService {
     private static final int BATCH_SIZE = 25;
     private static final int MAX_INPUT_CHARS = 3000;
 
-    private final EmbeddingClient embeddingClient;
+    private final EmbeddingClientResolver clientResolver;
     private final RetrievalMapper retrievalMapper;
     private final VectorStore vectorStore;
 
-    public EmbeddingService(EmbeddingClient embeddingClient, RetrievalMapper retrievalMapper,
+    public EmbeddingService(EmbeddingClientResolver clientResolver, RetrievalMapper retrievalMapper,
                             VectorStore vectorStore) {
-        this.embeddingClient = embeddingClient;
+        this.clientResolver = clientResolver;
         this.retrievalMapper = retrievalMapper;
         this.vectorStore = vectorStore;
     }
@@ -38,21 +38,22 @@ public class EmbeddingService {
     /**
      * @param businessId 大于 0 表示只重建该文献，否则重建项目内全部文献
      */
-    public int embed(Long projectId, Long businessId) {
+    public int embed(Long userId, Long projectId, Long businessId) {
         if (projectId == null) {
             return 0;
         }
+        EmbeddingClient embeddingClient = clientResolver.resolve(userId);
         if (businessId != null && businessId > 0) {
-            return embedPaper(projectId, businessId);
+            return embedPaper(embeddingClient, projectId, businessId);
         }
         int total = 0;
         for (Long paperId : retrievalMapper.selectPaperIds(projectId)) {
-            total += embedPaper(projectId, paperId);
+            total += embedPaper(embeddingClient, projectId, paperId);
         }
         return total;
     }
 
-    private int embedPaper(Long projectId, Long paperId) {
+    private int embedPaper(EmbeddingClient embeddingClient, Long projectId, Long paperId) {
         List<PaperChunk> chunks = retrievalMapper.selectChunksForEmbedding(projectId, paperId);
         int updated = 0;
         for (int start = 0; start < chunks.size(); start += BATCH_SIZE) {

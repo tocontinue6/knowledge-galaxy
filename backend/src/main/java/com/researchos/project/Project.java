@@ -21,6 +21,8 @@ public class Project {
     private String name;
     private String description;
     private String researchField;
+    /** 项目默认模型：NULL 表示未设置，统一解析器在会话未锁定时使用 */
+    private Long modelProfileId;
     private String status;
     private LocalDate startDate;
     private LocalDate endDate;
@@ -72,6 +74,14 @@ public class Project {
 
     public void setResearchField(String researchField) {
         this.researchField = researchField;
+    }
+
+    public Long getModelProfileId() {
+        return modelProfileId;
+    }
+
+    public void setModelProfileId(Long modelProfileId) {
+        this.modelProfileId = modelProfileId;
     }
 
     public String getStatus() {

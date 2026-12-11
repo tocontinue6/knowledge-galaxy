@@ -8,6 +8,7 @@ public record AgentRunUsageResponse(
         Integer completionTokens,
         Long costMicros,
         String billSource,
-        String modelName
+        String modelName,
+        boolean fallback
 ) {
 }

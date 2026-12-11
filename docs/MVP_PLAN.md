@@ -223,7 +223,7 @@ frontend/
 
 ### 2.6 模型接入配置（已定档）
 
-所有模型调用统一走**阿里云百炼的 OpenAI 兼容端点**，一个 Key 同时服务 LLM 与 Embedding。
+默认所有模型调用统一走**阿里云百炼的 OpenAI 兼容端点**，一个 Key 同时服务 LLM 与 Embedding；也可通过 `MODEL_PROVIDER` / `MODEL_BASE_URL` 切换到其他 OpenAI 兼容供应商（如 DeepSeek），此时仅对话走真实模型，Embedding 仍使用离线实现（该供应商不提供向量接口，且百炼 Embedding 维度已锁定，不能混用）。
 
 | 用途 | 模型 | 关键参数 | 备注 |
 |---|---|---|---|
@@ -250,6 +250,7 @@ MODEL_TIMEOUT_MS=60000
 - Embedding 返回前校验维度与 `MODEL_EMBEDDING_DIM` 一致，不一致直接失败，避免脏向量入库。
 - 凭据自检：`scripts/check-bailian.ps1` 读取 `.env.local`，自动探测北京/新加坡与专属域名，验证 chat 可用性与 embedding 实际维度，**不回显 Key**；退出码 0/1/2 分别表示通过/失败/缺凭据。
 - 平台默认模型按本节配置；2026-12-10 起允许用户新增自有模型档案（BYOK，OpenAI 兼容端点，支持完整 URL），按会话级选择。契约见 [`docs/AGENT_PLAN.md`](./AGENT_PLAN.md) §4.1；自有密钥加密存储、接口只回掩码，BYOK 会话不扣平台积分。
+- 档案可设为账号默认模型（新会话自动使用）；提供 OpenAI 兼容 `/embeddings` 的档案可标记为向量来源（每账号仅一条），切换后需按档案重建本人项目向量。
 
 ---
 

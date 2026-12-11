@@ -19,7 +19,7 @@ import com.researchos.conversation.mapper.MessageMapper;
 import com.researchos.knowledge.KnowledgeService;
 import com.researchos.knowledge.dto.KnowledgeResponse;
 import com.researchos.knowledge.dto.KnowledgeSourceInput;
-import com.researchos.model.ModelProfileService;
+import com.researchos.model.EffectiveModelResolver;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
@@ -49,14 +49,14 @@ public class ChatService {
     private final CitationService citationService;
     private final ThreadPoolTaskExecutor agentExecutor;
     private final AuditService auditService;
-    private final ModelProfileService modelProfileService;
+    private final EffectiveModelResolver modelResolver;
 
     public ChatService(ConversationService conversationService, ConversationMapper conversationMapper,
                        MessageMapper messageMapper, AgentRunService agentRunService,
                        AgentOrchestrator orchestrator, IntentDetector intentDetector,
                        KnowledgeService knowledgeService, CitationService citationService,
                        @Qualifier("agentExecutor") ThreadPoolTaskExecutor agentExecutor,
-                       AuditService auditService, ModelProfileService modelProfileService) {
+                       AuditService auditService, EffectiveModelResolver modelResolver) {
         this.conversationService = conversationService;
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
@@ -67,16 +67,18 @@ public class ChatService {
         this.citationService = citationService;
         this.agentExecutor = agentExecutor;
         this.auditService = auditService;
-        this.modelProfileService = modelProfileService;
+        this.modelResolver = modelResolver;
     }
 
     public SendMessageResponse send(Long conversationId, Long userId, String roleCode,
                                     SendMessageRequest request) {
         Conversation conversation = conversationService.requireOwned(conversationId, userId, roleCode);
-        modelProfileService.requireUsable(userId, request.modelProfileId());
+        // 显式选择优先，未指定时解析账号默认；结果写入运行快照，后续不再重新解析
+        Long modelProfileId = modelResolver.resolveProfileId(userId, conversationId,
+                conversation.getProjectId(), request.modelProfileId());
         String content = request.content().trim();
         Message userMessage = insertMessage(conversationId, "USER", content, "COMPLETED", null, null);
-        return startRun(conversation, userMessage, null, userId, roleCode, request.modelProfileId());
+        return startRun(conversation, userMessage, null, userId, roleCode, modelProfileId);
     }
 
     public RegenerateResponse regenerate(Long messageId, Long userId, String roleCode) {
@@ -162,9 +164,10 @@ public class ChatService {
      */
     public SendMessageResponse startSelectionAsk(Conversation conversation, String question, Long userId,
                                                  String roleCode, Long modelProfileId, String contextJson) {
-        modelProfileService.requireUsable(userId, modelProfileId);
+        Long effectiveProfileId = modelResolver.resolveProfileId(userId, conversation.getId(),
+                conversation.getProjectId(), modelProfileId);
         Message userMessage = insertMessage(conversation.getId(), "USER", question, "COMPLETED", null, null);
-        return startRun(conversation, userMessage, null, userId, roleCode, modelProfileId,
+        return startRun(conversation, userMessage, null, userId, roleCode, effectiveProfileId,
                 IntentDetector.SELECTION_ASK, contextJson);
     }
 

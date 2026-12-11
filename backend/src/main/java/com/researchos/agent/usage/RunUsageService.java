@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.researchos.agent.usage.mapper.RunUsageMapper;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -18,16 +19,19 @@ public class RunUsageService {
         this.mapper = mapper;
     }
 
-    public void record(Long runId, Long taskId, Long userId, Long modelProfileId, String billSource,
-                       String modelName, String action, int promptTokens, int completionTokens,
-                       long costMicros) {
+    public void record(Long runId, Long taskId, Long userId, Long projectId, Long modelProfileId,
+                       String billSource, Integer multiplierBp, String modelName, boolean fallback,
+                       String action, int promptTokens, int completionTokens, long costMicros) {
         RunUsage usage = new RunUsage();
         usage.setRunId(runId);
         usage.setTaskId(taskId);
         usage.setUserId(userId);
+        usage.setProjectId(projectId);
         usage.setModelProfileId(modelProfileId);
         usage.setBillSource(billSource);
+        usage.setMultiplierBp(multiplierBp == null ? 10_000 : multiplierBp);
         usage.setModelName(modelName);
+        usage.setFallback(fallback ? 1 : 0);
         usage.setAction(action);
         usage.setPromptTokens(promptTokens);
         usage.setCompletionTokens(completionTokens);
@@ -42,5 +46,12 @@ public class RunUsageService {
                 .orderByDesc(RunUsage::getId)
                 .last("LIMIT 1"));
         return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 指定自然月内平台模型消耗的 token 总量，用于免费池提示 */
+    public long totalPlatformTokens(Long userId, LocalDate periodStart, LocalDate periodEnd) {
+        Long total = mapper.sumPlatformTokens(userId, periodStart.atStartOfDay(),
+                periodEnd.plusDays(1).atStartOfDay());
+        return total == null ? 0L : total;
     }
 }

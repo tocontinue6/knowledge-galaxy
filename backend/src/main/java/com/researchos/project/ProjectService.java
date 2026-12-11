@@ -7,6 +7,7 @@ import com.researchos.audit.AuditService;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.PageResult;
 import com.researchos.common.result.ResultCode;
+import com.researchos.model.ModelProfileService;
 import com.researchos.project.dto.ProjectCreateRequest;
 import com.researchos.project.dto.ProjectOverviewResponse;
 import com.researchos.project.dto.ProjectResponse;
@@ -39,15 +40,17 @@ public class ProjectService {
     private final ProjectStatsMapper statsMapper;
     private final ProjectAccessGuard accessGuard;
     private final AuditService auditService;
+    private final ModelProfileService modelProfileService;
 
     public ProjectService(ProjectMapper projectMapper, ProjectCascadeMapper cascadeMapper,
                           ProjectStatsMapper statsMapper, ProjectAccessGuard accessGuard,
-                          AuditService auditService) {
+                          AuditService auditService, ModelProfileService modelProfileService) {
         this.projectMapper = projectMapper;
         this.cascadeMapper = cascadeMapper;
         this.statsMapper = statsMapper;
         this.accessGuard = accessGuard;
         this.auditService = auditService;
+        this.modelProfileService = modelProfileService;
     }
 
     public PageResult<ProjectResponse> list(Long userId, String status, String keyword, int pageNum, int pageSize) {
@@ -118,6 +121,28 @@ public class ProjectService {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public ProjectResponse updateDefaultModel(Long projectId, Long userId, String roleCode,
+                                              Long modelProfileId) {
+        accessGuard.require(projectId, userId, roleCode);
+        if (modelProfileId != null) {
+            modelProfileService.requireUsable(userId, modelProfileId);
+        }
+        projectMapper.update(null, new LambdaUpdateWrapper<Project>()
+                .eq(Project::getId, projectId)
+                .eq(Project::getDeleted, 0L)
+                .set(Project::getModelProfileId, modelProfileId)
+                .set(Project::getUpdatedBy, userId));
+        if (modelProfileId == null) {
+            auditService.record(userId, "PROJECT_CLEAR_DEFAULT_MODEL", "PROJECT", projectId,
+                    Map.of("defaultModel", false));
+        } else {
+            auditService.record(userId, "PROJECT_DEFAULT_MODEL", "PROJECT", projectId,
+                    Map.of("modelProfileId", modelProfileId));
+        }
+        return toResponse(accessGuard.require(projectId, userId, roleCode));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public void delete(Long projectId, Long userId, String roleCode) {
         accessGuard.require(projectId, userId, roleCode);
 
@@ -154,7 +179,8 @@ public class ProjectService {
 
     private ProjectResponse toResponse(Project project) {
         return new ProjectResponse(project.getId(), project.getName(), project.getDescription(),
-                project.getResearchField(), project.getStatus(), project.getStartDate(), project.getEndDate(),
-                project.getCreatedAt(), project.getUpdatedAt(), project.getVersion());
+                project.getResearchField(), project.getModelProfileId(), project.getStatus(),
+                project.getStartDate(), project.getEndDate(), project.getCreatedAt(),
+                project.getUpdatedAt(), project.getVersion());
     }
 }

@@ -7,6 +7,7 @@ import com.researchos.common.result.PageResult;
 import com.researchos.common.result.Result;
 import com.researchos.conversation.dto.ConversationResponse;
 import com.researchos.conversation.dto.CreateConversationRequest;
+import com.researchos.conversation.dto.LockConversationModelRequest;
 import com.researchos.conversation.dto.MessageResponse;
 import com.researchos.conversation.dto.RegenerateResponse;
 import com.researchos.conversation.dto.SaveKnowledgeRequest;
@@ -97,6 +98,16 @@ public class ConversationController {
                                                @Valid @RequestBody UpdateConversationRequest request) {
         return Result.success(conversationService.updateSettings(id, principal.userId(),
                 principal.roleCode(), request));
+    }
+
+    @Operation(summary = "锁定/解除会话模型")
+    @WebLog
+    @PutMapping("/conversations/{id}/model")
+    public Result<ConversationResponse> lockModel(@AuthenticationPrincipal AuthPrincipal principal,
+                                                  @PathVariable Long id,
+                                                  @RequestBody LockConversationModelRequest request) {
+        return Result.success(conversationService.lockModel(id, principal.userId(),
+                principal.roleCode(), request.modelProfileId()));
     }
 
     @Operation(summary = "删除会话")

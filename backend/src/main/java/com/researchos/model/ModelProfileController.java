@@ -5,8 +5,16 @@ import com.researchos.common.aspect.WebLog;
 import com.researchos.common.result.Result;
 import com.researchos.model.dto.ModelProfileDemoRequest;
 import com.researchos.model.dto.ModelProfileDemoResponse;
+import com.researchos.model.dto.ModelProfileDraftTestRequest;
+import com.researchos.model.dto.ModelProfileDraftTestResponse;
+import com.researchos.model.dto.ModelProfileExportItem;
+import com.researchos.model.dto.ModelProfileImportRequest;
+import com.researchos.model.dto.ModelProfileImportResponse;
+import com.researchos.model.dto.ModelProfileModelsRequest;
+import com.researchos.model.dto.ModelProfileModelsResponse;
 import com.researchos.model.dto.ModelProfileRequest;
 import com.researchos.model.dto.ModelProfileResponse;
+import com.researchos.model.dto.ModelProfileStatusRequest;
 import com.researchos.model.dto.ModelProfileTestResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -22,6 +30,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 模型档案接口：平台档案只读 + 用户 BYOK 档案维护与连通性测试。
@@ -33,9 +42,12 @@ import java.util.List;
 public class ModelProfileController {
 
     private final ModelProfileService service;
+    private final ModelProfileProbeService probeService;
 
-    public ModelProfileController(ModelProfileService service) {
+    public ModelProfileController(ModelProfileService service,
+                                  ModelProfileProbeService probeService) {
         this.service = service;
+        this.probeService = probeService;
     }
 
     @Operation(summary = "模型档案列表（平台 + 本人）")
@@ -43,6 +55,60 @@ public class ModelProfileController {
     @GetMapping
     public Result<List<ModelProfileResponse>> list(@AuthenticationPrincipal AuthPrincipal principal) {
         return Result.success(service.list(principal.userId()));
+    }
+
+    @Operation(summary = "导出本人模型档案（不含密钥）")
+    @WebLog
+    @GetMapping("/export")
+    public Result<List<ModelProfileExportItem>> export(
+            @AuthenticationPrincipal AuthPrincipal principal) {
+        return Result.success(service.export(principal.userId()));
+    }
+
+    @Operation(summary = "批量导入模型档案（逐行校验）")
+    @WebLog
+    @PostMapping("/import")
+    public Result<ModelProfileImportResponse> importProfiles(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @Valid @RequestBody ModelProfileImportRequest request) {
+        return Result.success(service.importProfiles(principal.userId(), request.items()));
+    }
+
+    @Operation(summary = "启用/停用模型档案")
+    @WebLog
+    @PostMapping("/{id}/status")
+    public Result<ModelProfileResponse> updateStatus(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long id,
+            @Valid @RequestBody ModelProfileStatusRequest request) {
+        return Result.success(service.updateStatus(principal.userId(), id, request.status()));
+    }
+
+    @Operation(summary = "复制模型档案")
+    @WebLog
+    @PostMapping("/{id}/duplicate")
+    public Result<ModelProfileResponse> duplicate(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long id) {
+        return Result.success(service.duplicate(principal.userId(), id));
+    }
+
+    @Operation(summary = "保存前连通性测试（草稿）")
+    @WebLog
+    @PostMapping("/draft-test")
+    public Result<ModelProfileDraftTestResponse> draftTest(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @Valid @RequestBody ModelProfileDraftTestRequest request) {
+        return Result.success(probeService.draftTest(principal.userId(), request));
+    }
+
+    @Operation(summary = "拉取供应商模型列表（失败可继续手填）")
+    @WebLog
+    @PostMapping("/available-models")
+    public Result<ModelProfileModelsResponse> availableModels(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @Valid @RequestBody ModelProfileModelsRequest request) {
+        return Result.success(probeService.availableModels(principal.userId(), request));
     }
 
     @Operation(summary = "新建自有模型档案")
@@ -77,6 +143,31 @@ public class ModelProfileController {
     public Result<ModelProfileTestResponse> test(@AuthenticationPrincipal AuthPrincipal principal,
                                                  @PathVariable Long id) {
         return Result.success(service.test(principal.userId(), id));
+    }
+
+    @Operation(summary = "设为账号默认模型，新会话自动使用")
+    @WebLog
+    @PostMapping("/{id}/default")
+    public Result<ModelProfileResponse> setDefault(@AuthenticationPrincipal AuthPrincipal principal,
+                                                   @PathVariable Long id) {
+        return Result.success(service.setDefault(principal.userId(), id));
+    }
+
+    @Operation(summary = "取消默认模型，回到平台默认")
+    @WebLog
+    @PostMapping("/default/clear")
+    public Result<Void> clearDefault(@AuthenticationPrincipal AuthPrincipal principal) {
+        service.clearUserDefault(principal.userId());
+        return Result.success();
+    }
+
+    @Operation(summary = "按档案重建本人项目的检索向量")
+    @WebLog
+    @PostMapping("/{id}/rebuild-vectors")
+    public Result<Map<String, Object>> rebuildVectors(@AuthenticationPrincipal AuthPrincipal principal,
+                                                      @PathVariable Long id) {
+        int projects = service.rebuildVectors(principal.userId(), id);
+        return Result.success(Map.of("projects", projects));
     }
 
     @Operation(summary = "调用演示：用自有档案真实发起一次对话调用")

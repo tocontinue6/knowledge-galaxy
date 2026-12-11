@@ -23,6 +23,7 @@ import com.researchos.literature.ProjectPaper;
 import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.mapper.PaperSummaryMapper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
+import com.researchos.model.EffectiveModelResolver;
 import com.researchos.project.ProjectAccessGuard;
 import com.researchos.task.TaskRecord;
 import com.researchos.task.TaskService;
@@ -68,13 +69,15 @@ public class DocumentActionService {
     private final AgentRunService agentRunService;
     private final GlossaryService glossaryService;
     private final DocumentTranslationService translationService;
+    private final EffectiveModelResolver modelResolver;
 
     public DocumentActionService(ProjectAccessGuard accessGuard, ProjectPaperMapper projectPaperMapper,
                                  ConversationService conversationService, ChatService chatService,
                                  AuditService auditService, PaperMapper paperMapper,
                                  PaperSummaryMapper paperSummaryMapper, TaskService taskService,
                                  AgentRunService agentRunService, GlossaryService glossaryService,
-                                 DocumentTranslationService translationService) {
+                                 DocumentTranslationService translationService,
+                                 EffectiveModelResolver modelResolver) {
         this.accessGuard = accessGuard;
         this.projectPaperMapper = projectPaperMapper;
         this.conversationService = conversationService;
@@ -86,6 +89,7 @@ public class DocumentActionService {
         this.agentRunService = agentRunService;
         this.glossaryService = glossaryService;
         this.translationService = translationService;
+        this.modelResolver = modelResolver;
     }
 
     public DocumentActionResponse execute(Long userId, String roleCode, DocumentActionRequest request) {
@@ -139,12 +143,17 @@ public class DocumentActionService {
                     "文献尚未解析完成，暂不能生成摘要");
         }
         int glossaryVersion = glossaryService.versionOf(request.projectId());
-        PaperSummary cached = latestSummary(request.paperId(), glossaryVersion);
+        Long modelProfileId = modelResolver.resolveProfileId(userId, null, request.projectId(),
+                request.modelProfileId());
+        PaperSummary cached = latestSummary(request.paperId(), glossaryVersion, modelProfileId);
         Map<String, Object> detail = new LinkedHashMap<>();
         detail.put("projectId", request.projectId());
         detail.put("paperId", request.paperId());
         detail.put("action", SUMMARIZE);
         detail.put("glossaryVersion", glossaryVersion);
+        if (modelProfileId != null) {
+            detail.put("modelProfileId", modelProfileId);
+        }
         if (cached != null) {
             detail.put("cached", true);
             detail.put("artifactId", cached.getId());
@@ -152,9 +161,9 @@ public class DocumentActionService {
             return new DocumentActionResponse(null, null, "COMPLETED", false, true, cached.getId());
         }
 
-        TaskRecord task = taskService.createSummaryTask(userId, request.paperId());
+        TaskRecord task = taskService.createSummaryTask(userId, request.paperId(), modelProfileId);
         AgentRun run = agentRunService.createRun(request.projectId(), null, userId, SUMMARY_AGENT_TYPE,
-                null, SUMMARY_INPUT);
+                modelProfileId, SUMMARY_INPUT);
         agentRunService.bindTask(run.getId(), task.getId());
         RunContext context = new RunContext(null, request.paperId(), null, null, null, task.getId(),
                 null, glossaryVersion, null, null, null, null, null, null, null);
@@ -167,16 +176,24 @@ public class DocumentActionService {
                 null);
     }
 
-    /** 缓存判定：同文献、结构化摘要、已完成且术语表版本一致 */
-    private PaperSummary latestSummary(Long paperId, int glossaryVersion) {
-        List<PaperSummary> rows = paperSummaryMapper.selectList(new LambdaQueryWrapper<PaperSummary>()
+    /**
+     * 缓存判定：同文献、结构化摘要、已完成、术语表版本与模型快照一致。
+     * 换模型后必须重新生成，避免复用另一模型产出的摘要。
+     */
+    private PaperSummary latestSummary(Long paperId, int glossaryVersion, Long modelProfileId) {
+        LambdaQueryWrapper<PaperSummary> wrapper = new LambdaQueryWrapper<PaperSummary>()
                 .eq(PaperSummary::getPaperId, paperId)
                 .eq(PaperSummary::getSummaryType, "STRUCTURED")
                 .eq(PaperSummary::getStatus, "COMPLETED")
                 .eq(PaperSummary::getGlossaryVersion, glossaryVersion)
-                .eq(PaperSummary::getDeleted, 0L)
-                .orderByDesc(PaperSummary::getVersion)
-                .last("LIMIT 1"));
+                .eq(PaperSummary::getDeleted, 0L);
+        if (modelProfileId == null) {
+            wrapper.isNull(PaperSummary::getModelProfileId);
+        } else {
+            wrapper.eq(PaperSummary::getModelProfileId, modelProfileId);
+        }
+        List<PaperSummary> rows = paperSummaryMapper.selectList(
+                wrapper.orderByDesc(PaperSummary::getVersion).last("LIMIT 1"));
         return rows.isEmpty() ? null : rows.get(0);
     }
 
@@ -190,8 +207,10 @@ public class DocumentActionService {
         if (targetLang.isEmpty()) {
             throw new BusinessException(ResultCode.PARAM_VALIDATION_FAILED, "请选择目标语言");
         }
+        Long modelProfileId = modelResolver.resolveProfileId(userId, null, request.projectId(),
+                request.modelProfileId());
         TranslationStartResult result = translationService.start(request.projectId(),
-                request.paperId(), targetLang, request.modelProfileId(), userId, roleCode);
+                request.paperId(), targetLang, modelProfileId, userId, roleCode);
         Map<String, Object> detail = new LinkedHashMap<>();
         detail.put("projectId", request.projectId());
         detail.put("paperId", request.paperId());
@@ -199,6 +218,9 @@ public class DocumentActionService {
         detail.put("targetLang", targetLang);
         detail.put("translationId", result.translationId());
         detail.put("cached", result.cached());
+        if (modelProfileId != null) {
+            detail.put("modelProfileId", modelProfileId);
+        }
         if (result.cached()) {
             auditService.record(userId, "DOCUMENT_ACTION", "PAPER_TRANSLATION",
                     result.translationId(), detail);
@@ -214,10 +236,12 @@ public class DocumentActionService {
      * 收集链接：后台任务，仅从文献内提取；重复收集由唯一键去重。
      */
     private DocumentActionResponse collectLinks(DocumentActionRequest request, Long userId) {
+        Long modelProfileId = modelResolver.resolveProfileId(userId, null, request.projectId(),
+                request.modelProfileId());
         TaskRecord task = taskService.createLinkTask(userId, request.projectId(),
-                request.paperId());
+                request.paperId(), modelProfileId);
         AgentRun run = agentRunService.createRun(request.projectId(), null, userId,
-                LINKS_AGENT_TYPE, null, LINKS_INPUT);
+                LINKS_AGENT_TYPE, modelProfileId, LINKS_INPUT);
         agentRunService.bindTask(run.getId(), task.getId());
         RunContext context = new RunContext(null, request.paperId(), null, null, null,
                 task.getId(), null, null, null, null, null, null, null, null, null);

@@ -18,8 +18,9 @@ import com.researchos.literature.ProjectPaper;
 import com.researchos.literature.mapper.PaperChunkMapper;
 import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
+import com.researchos.model.EffectiveModelResolver;
 import com.researchos.model.ModelClient;
-import com.researchos.model.ModelClientFactory;
+import com.researchos.observability.ModelCallContext;
 import com.researchos.model.ModelProfile;
 import com.researchos.model.ModelProfileService;
 import com.researchos.model.PromptTemplates;
@@ -68,9 +69,8 @@ public class DocumentTranslationService {
     private final TaskService taskService;
     private final AgentRunService agentRunService;
     private final GlossaryService glossaryService;
-    private final ModelClient modelClient;
     private final ModelProfileService modelProfileService;
-    private final ModelClientFactory modelClientFactory;
+    private final EffectiveModelResolver modelResolver;
     private final PromptTemplates promptTemplates;
 
     public DocumentTranslationService(ProjectAccessGuard accessGuard,
@@ -79,9 +79,9 @@ public class DocumentTranslationService {
                                       DocumentTranslationMapper translationMapper,
                                       DocumentTranslationSegmentMapper segmentMapper,
                                       TaskService taskService, AgentRunService agentRunService,
-                                      GlossaryService glossaryService, ModelClient modelClient,
+                                      GlossaryService glossaryService,
                                       ModelProfileService modelProfileService,
-                                      ModelClientFactory modelClientFactory,
+                                      EffectiveModelResolver modelResolver,
                                       PromptTemplates promptTemplates) {
         this.accessGuard = accessGuard;
         this.projectPaperMapper = projectPaperMapper;
@@ -93,9 +93,8 @@ public class DocumentTranslationService {
         this.taskService = taskService;
         this.agentRunService = agentRunService;
         this.glossaryService = glossaryService;
-        this.modelClient = modelClient;
         this.modelProfileService = modelProfileService;
-        this.modelClientFactory = modelClientFactory;
+        this.modelResolver = modelResolver;
         this.promptTemplates = promptTemplates;
     }
 
@@ -200,6 +199,7 @@ public class DocumentTranslationService {
                 .set(DocumentTranslation::getStatus, "RUNNING")
                 .set(DocumentTranslation::getErrorMessage, null));
         try {
+            ModelCallContext.open(task.getUserId(), null, task.getId(), "TRANSLATE");
             ModelClient client = resolveClient(translation.getModelProfileId(), task.getUserId());
             List<DocumentTranslationSegment> pending = segmentMapper.selectList(
                     new LambdaQueryWrapper<DocumentTranslationSegment>()
@@ -240,6 +240,8 @@ public class DocumentTranslationService {
         } catch (RuntimeException ex) {
             markFailed(translation.getId(), ex.getMessage());
             throw ex;
+        } finally {
+            ModelCallContext.clear();
         }
     }
 
@@ -321,12 +323,9 @@ public class DocumentTranslationService {
                 .set(DocumentTranslation::getSegmentCount, index - 1));
     }
 
+    /** 翻译同样经过统一解析：演示模式下强制离线，避免绕过用户偏好。 */
     private ModelClient resolveClient(Long modelProfileId, Long userId) {
-        if (modelProfileId == null) {
-            return modelClient;
-        }
-        ModelProfile profile = modelProfileService.requireUsable(userId, modelProfileId);
-        return modelClientFactory.create(profile);
+        return modelResolver.resolveSnapshot(userId, modelProfileId).client();
     }
 
     private String buildPrompt(String targetLang, String constraints, String source) {

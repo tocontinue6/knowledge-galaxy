@@ -20,6 +20,15 @@ public class ModelProfile {
     private String provider;
     private String baseUrl;
     private String modelName;
+    /** 上下文长度（tokens），仅展示与预估 */
+    private Integer contextLength;
+    /** 单次输出上限（tokens），非空时覆盖平台默认 max_tokens */
+    private Integer maxTokens;
+    /** 能力标签，逗号分隔：reasoning,vision,tool,long-context */
+    private String capabilityTags;
+    private String embeddingModelName;
+    private Integer embeddingDim;
+    private Integer useForEmbedding;
     private byte[] apiKeyCipher;
     private String apiKeyMask;
     private Long inputPriceMicros;
@@ -27,6 +36,8 @@ public class ModelProfile {
     private Integer isDefault;
     private String status;
     private LocalDateTime lastTestedAt;
+    /** 最近一次连通性测试延迟（毫秒） */
+    private Integer lastLatencyMs;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private Long createdBy;
@@ -80,6 +91,30 @@ public class ModelProfile {
 
     public void setModelName(String modelName) {
         this.modelName = modelName;
+    }
+
+    public Integer getContextLength() {
+        return contextLength;
+    }
+
+    public void setContextLength(Integer contextLength) {
+        this.contextLength = contextLength;
+    }
+
+    public Integer getMaxTokens() {
+        return maxTokens;
+    }
+
+    public void setMaxTokens(Integer maxTokens) {
+        this.maxTokens = maxTokens;
+    }
+
+    public String getCapabilityTags() {
+        return capabilityTags;
+    }
+
+    public void setCapabilityTags(String capabilityTags) {
+        this.capabilityTags = capabilityTags;
     }
 
     public byte[] getApiKeyCipher() {
@@ -138,6 +173,14 @@ public class ModelProfile {
         this.lastTestedAt = lastTestedAt;
     }
 
+    public Integer getLastLatencyMs() {
+        return lastLatencyMs;
+    }
+
+    public void setLastLatencyMs(Integer lastLatencyMs) {
+        this.lastLatencyMs = lastLatencyMs;
+    }
+
     public LocalDateTime getCreatedAt() {
         return createdAt;
     }
@@ -184,5 +227,29 @@ public class ModelProfile {
 
     public void setDeleted(Long deleted) {
         this.deleted = deleted;
+    }
+
+    public String getEmbeddingModelName() {
+        return embeddingModelName;
+    }
+
+    public void setEmbeddingModelName(String embeddingModelName) {
+        this.embeddingModelName = embeddingModelName;
+    }
+
+    public Integer getEmbeddingDim() {
+        return embeddingDim;
+    }
+
+    public void setEmbeddingDim(Integer embeddingDim) {
+        this.embeddingDim = embeddingDim;
+    }
+
+    public Integer getUseForEmbedding() {
+        return useForEmbedding;
+    }
+
+    public void setUseForEmbedding(Integer useForEmbedding) {
+        this.useForEmbedding = useForEmbedding;
     }
 }

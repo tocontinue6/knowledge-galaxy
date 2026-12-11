@@ -5,6 +5,7 @@ import com.researchos.common.aspect.WebLog;
 import com.researchos.common.result.PageResult;
 import com.researchos.common.result.Result;
 import com.researchos.project.dto.ProjectCreateRequest;
+import com.researchos.project.dto.ProjectDefaultModelRequest;
 import com.researchos.project.dto.ProjectOverviewResponse;
 import com.researchos.project.dto.ProjectResponse;
 import com.researchos.project.dto.ProjectUpdateRequest;
@@ -71,6 +72,16 @@ public class ProjectController {
                                           @PathVariable Long id,
                                           @Valid @RequestBody ProjectUpdateRequest request) {
         return Result.success(projectService.update(id, principal.userId(), principal.roleCode(), request));
+    }
+
+    @Operation(summary = "设置/清除项目默认模型")
+    @WebLog
+    @PutMapping("/{id}/default-model")
+    public Result<ProjectResponse> updateDefaultModel(@AuthenticationPrincipal AuthPrincipal principal,
+                                                      @PathVariable Long id,
+                                                      @RequestBody ProjectDefaultModelRequest request) {
+        return Result.success(projectService.updateDefaultModel(id, principal.userId(),
+                principal.roleCode(), request.modelProfileId()));
     }
 
     @Operation(summary = "删除项目（级联软删除）")

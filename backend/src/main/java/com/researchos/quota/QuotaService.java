@@ -3,6 +3,7 @@ package com.researchos.quota;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.researchos.agent.usage.RunUsageService;
 import com.researchos.audit.AuditService;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.PageResult;
@@ -15,6 +16,7 @@ import com.researchos.quota.dto.QuotaSummaryResponse;
 import com.researchos.quota.dto.QuotaUsageItem;
 import com.researchos.quota.mapper.AiPlanMapper;
 import com.researchos.quota.mapper.AiQuotaMapper;
+import com.researchos.config.ConfigService;
 import com.researchos.quota.mapper.AiUsageMapper;
 import com.researchos.user.SysUser;
 import com.researchos.user.mapper.SysUserMapper;
@@ -51,14 +53,19 @@ public class QuotaService {
     private final AiUsageMapper usageMapper;
     private final SysUserMapper userMapper;
     private final AuditService auditService;
+    private final RunUsageService runUsageService;
+    private final ConfigService configService;
 
     public QuotaService(AiPlanMapper planMapper, AiQuotaMapper quotaMapper, AiUsageMapper usageMapper,
-                        SysUserMapper userMapper, AuditService auditService) {
+                        SysUserMapper userMapper, AuditService auditService,
+                        RunUsageService runUsageService, ConfigService configService) {
         this.planMapper = planMapper;
         this.quotaMapper = quotaMapper;
         this.usageMapper = usageMapper;
         this.userMapper = userMapper;
         this.auditService = auditService;
+        this.runUsageService = runUsageService;
+        this.configService = configService;
     }
 
     // ------------------------------------------------------------------ 用户端
@@ -387,11 +394,20 @@ public class QuotaService {
                 .stream().map(this::toUsageItem).toList();
         int monthlyQuota = quota.getMonthlyQuota() == null ? 0 : quota.getMonthlyQuota();
         int usedQuota = quota.getUsedQuota() == null ? 0 : quota.getUsedQuota();
+        // 免费 token 池只做提示，不改变按次额度与调用链路
+        int freeTokens = configService.freeTokensMonthly();
+        LocalDate periodStart = quota.getPeriodStart() == null ? currentPeriodStart() : quota.getPeriodStart();
+        LocalDate periodEnd = quota.getPeriodEnd() == null
+                ? periodStart.plusMonths(1).minusDays(1) : quota.getPeriodEnd();
+        long usedPlatformTokens = runUsageService.totalPlatformTokens(
+                quota.getUserId(), periodStart, periodEnd);
+        boolean freeTokensExhausted = freeTokens > 0 && usedPlatformTokens >= freeTokens;
         return new QuotaSummaryResponse(quota.getPlanId(),
                 plan == null ? null : plan.getCode(),
                 plan == null ? null : plan.getName(),
                 monthlyQuota, usedQuota, Math.max(monthlyQuota - usedQuota, 0),
-                quota.getPeriodStart(), quota.getPeriodEnd(), recent);
+                quota.getPeriodStart(), quota.getPeriodEnd(), recent,
+                freeTokens, usedPlatformTokens, freeTokensExhausted);
     }
 
     private AdminQuotaItem toAdminItem(SysUser user, AiQuota quota, Map<Long, AiPlan> plans) {

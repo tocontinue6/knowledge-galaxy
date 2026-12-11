@@ -15,6 +15,8 @@ public record UsageEstimateResponse(
         String billSource,
         int thresholdTokens,
         boolean requiresConfirm,
-        String modelName
+        String modelName,
+        int multiplierBp,
+        boolean free
 ) {
 }

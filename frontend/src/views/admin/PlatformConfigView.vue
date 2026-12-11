@@ -44,12 +44,21 @@ const items = [
     hint: '导师处理加入申请的参考时限，用于前端提示',
     ...CONFIG_LIMITS.reviewDeadlineDays,
   },
+  {
+    key: 'freeTokensMonthly',
+    configKey: CONFIG_KEYS.freeTokensMonthly,
+    label: '每月免费 token 池',
+    unit: 'tokens',
+    hint: '平台模型每月免费 token 总量，0 表示不启用提示；用尽后仅提示，不阻断调用',
+    ...CONFIG_LIMITS.freeTokensMonthly,
+  },
 ] as const
 
 const form = reactive<PlatformConfigForm>({
   maxPerMentor: CONFIG_LIMITS.maxPerMentor.fallback,
   maxMembers: CONFIG_LIMITS.maxMembers.fallback,
   reviewDeadlineDays: CONFIG_LIMITS.reviewDeadlineDays.fallback,
+  freeTokensMonthly: CONFIG_LIMITS.freeTokensMonthly.fallback,
 })
 
 const loading = ref(false)
@@ -67,6 +76,10 @@ function applyConfig(values: Record<string, string>): void {
   form.reviewDeadlineDays = toNumber(
     values[CONFIG_KEYS.reviewDeadlineDays],
     CONFIG_LIMITS.reviewDeadlineDays.fallback,
+  )
+  form.freeTokensMonthly = toNumber(
+    values[CONFIG_KEYS.freeTokensMonthly],
+    CONFIG_LIMITS.freeTokensMonthly.fallback,
   )
 }
 
@@ -106,6 +119,8 @@ async function submit(): Promise<void> {
     [CONFIG_KEYS.maxMembers]: form.maxMembers ?? CONFIG_LIMITS.maxMembers.fallback,
     [CONFIG_KEYS.reviewDeadlineDays]:
       form.reviewDeadlineDays ?? CONFIG_LIMITS.reviewDeadlineDays.fallback,
+    [CONFIG_KEYS.freeTokensMonthly]:
+      form.freeTokensMonthly ?? CONFIG_LIMITS.freeTokensMonthly.fallback,
   }
   saving.value = true
   try {

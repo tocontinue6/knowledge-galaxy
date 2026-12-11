@@ -1,10 +1,12 @@
 ﻿# 文献智能分析自检（切片 6 Gate）
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-analysis.ps1
+# 未传 -PaperIdA/-PaperIdB 时自动建项目并上传 sample-rich.pdf 与 sample.pdf
 
 param(
     [string]$BaseUrl = 'http://127.0.0.1:8080',
-    [long]$PaperIdA = 9,
-    [long]$PaperIdB = 11
+    [string]$FixtureDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'database\test-fixtures'),
+    [long]$PaperIdA = 0,
+    [long]$PaperIdB = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,11 +50,86 @@ function Wait-Task {
     return $null
 }
 
+function Send-Upload {
+    param([string]$Path, [string]$FilePath, [string]$Token)
+    $content = New-Object System.Net.Http.MultipartFormDataContent
+    $stream = [System.IO.File]::OpenRead($FilePath)
+    $fileContent = New-Object System.Net.Http.StreamContent($stream)
+    $fileContent.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/pdf')
+    $content.Add($fileContent, 'file', [System.IO.Path]::GetFileName($FilePath))
+    $request = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, "$BaseUrl$Path")
+    $request.Headers.Add('Authorization', "Bearer $Token")
+    $request.Content = $content
+    $response = $client.SendAsync($request).Result
+    $text = $response.Content.ReadAsStringAsync().Result
+    $stream.Dispose()
+    $parsed = $null
+    if ($text) { try { $parsed = $text | ConvertFrom-Json } catch { } }
+    return @{ Status = [int]$response.StatusCode; Body = $parsed; Raw = $text }
+}
+
+function Wait-FileStatus {
+    param([long]$FileId, [string]$Token, [string]$Expected = 'COMPLETED', [int]$TimeoutSec = 60)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        $r = Send-Json -Method 'GET' -Path "/api/v1/files/$FileId" -Token $Token
+        if ($r.Status -eq 200 -and $r.Body.data.processStatus -eq $Expected) { return $r.Body.data }
+        Start-Sleep -Milliseconds 800
+    }
+    return $null
+}
+
+function Wait-EmbeddingTask {
+    param([long]$PaperId, [string]$Token, [int]$TimeoutSec = 90)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        $r = Send-Json -Method 'GET' -Path '/api/v1/tasks?pageNum=1&pageSize=50' -Token $Token
+        $task = @($r.Body.data.records) |
+            Where-Object { $_.taskType -eq 'EMBEDDING' -and $_.businessId -eq $PaperId } |
+            Select-Object -First 1
+        if ($task -and ($task.status -eq 'COMPLETED' -or $task.status -eq 'FAILED')) { return $task }
+        Start-Sleep -Milliseconds 700
+    }
+    return $null
+}
+
 Write-Host '==== 文献智能分析自检 ====' -ForegroundColor Cyan
 
 $login = Send-Json -Method 'POST' -Path '/api/v1/auth/login' -Body @{ email = 'demo@research.local'; password = 'Demo@123456' }
 $token = $login.Body.data.accessToken
 if (-not $token) { Write-Host '登录失败' -ForegroundColor Red; exit 2 }
+$suffix = Get-Random -Minimum 10000 -Maximum 99999
+
+# 未显式传入论文时，自建项目并上传两篇夹具，避免依赖历史固定 ID
+if ($PaperIdA -le 0 -or $PaperIdB -le 0) {
+    $rich = Join-Path $FixtureDir 'sample-rich.pdf'
+    $basic = Join-Path $FixtureDir 'sample.pdf'
+    if (-not (Test-Path $rich) -or -not (Test-Path $basic)) {
+        Write-Host "缺少夹具：$FixtureDir" -ForegroundColor Red
+        exit 2
+    }
+    $project = Send-Json -Method 'POST' -Path '/api/v1/projects' -Token $token -Body @{
+        name = "自检-分析-$suffix"; description = '切片6自检'; researchField = '人工智能'
+    }
+    $projectId = $project.Body.data.id
+    $uploadA = Send-Upload -Path "/api/v1/projects/$projectId/files" -FilePath $rich -Token $token
+    $fileA = $uploadA.Body.data.fileId
+    $null = Wait-FileStatus -FileId $fileA -Token $token -Expected 'COMPLETED'
+    $paperA = Send-Json -Method 'GET' -Path "/api/v1/files/$fileA/paper" -Token $token
+    $PaperIdA = $paperA.Body.data.id
+    $uploadB = Send-Upload -Path "/api/v1/projects/$projectId/files" -FilePath $basic -Token $token
+    $fileB = $uploadB.Body.data.fileId
+    $null = Wait-FileStatus -FileId $fileB -Token $token -Expected 'COMPLETED'
+    $paperB = Send-Json -Method 'GET' -Path "/api/v1/files/$fileB/paper" -Token $token
+    $PaperIdB = $paperB.Body.data.id
+    $null = Wait-EmbeddingTask -PaperId $PaperIdA -Token $token
+    $null = Wait-EmbeddingTask -PaperId $PaperIdB -Token $token
+    Write-Host ("  INFO  自建分析项目：projectId={0} paperA={1} paperB={2}" -f $projectId, $PaperIdA, $PaperIdB)
+}
+if ($PaperIdA -eq $PaperIdB) {
+    Write-Host '两篇文献被识别为同一篇，无法比较；请显式传入 -PaperIdA/-PaperIdB' -ForegroundColor Red
+    exit 2
+}
 
 $before = Send-Json -Method 'GET' -Path "/api/v1/papers/$PaperIdA/analysis" -Token $token
 # 幂等处理：演示文献可能已生成过摘要，此时以当前版本为基线继续验证递增

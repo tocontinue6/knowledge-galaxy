@@ -17,12 +17,13 @@ import com.researchos.conversation.mapper.MessageMapper;
 import com.researchos.glossary.GlossaryService;
 import com.researchos.glossary.GlossaryService.Restatement;
 import com.researchos.literature.Paper;
+import com.researchos.model.AiPreferenceService;
+import com.researchos.model.EffectiveModelResolver;
 import com.researchos.model.ModelClient;
-import com.researchos.model.ModelClientFactory;
-import com.researchos.model.ModelProfile;
-import com.researchos.model.ModelProfileService;
-import com.researchos.model.ModelProperties;
+import com.researchos.model.ModelCatalogService;
+import com.researchos.model.ModelErrorMapper;
 import com.researchos.model.PromptTemplates;
+import com.researchos.observability.ModelCallContext;
 import com.researchos.quota.QuotaService;
 import com.researchos.retrieval.dto.RetrievalItem;
 import org.slf4j.Logger;
@@ -33,6 +34,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Agent 编排器：意图路由 -> 工具调用 -> 证据上下文 -> 模型回答 -> 引用校验 -> 流式推送。
@@ -53,39 +55,37 @@ public class AgentOrchestrator {
     private final com.researchos.agent.mapper.AgentRunMapper runMapper;
     private final MessageMapper messageMapper;
     private final ToolRegistry toolRegistry;
-    private final ModelClient modelClient;
     private final PromptTemplates promptTemplates;
-    private final ModelProperties modelProperties;
     private final CitationService citationService;
     private final AgentEventPublisher eventPublisher;
-    private final ModelProfileService modelProfileService;
-    private final ModelClientFactory modelClientFactory;
+    private final EffectiveModelResolver modelResolver;
     private final RunUsageService runUsageService;
     private final QuotaService quotaService;
     private final GlossaryService glossaryService;
+    private final AiPreferenceService aiPreferenceService;
+    private final ModelCatalogService modelCatalogService;
 
     public AgentOrchestrator(AgentRunService agentRunService,
                              com.researchos.agent.mapper.AgentRunMapper runMapper,
                              MessageMapper messageMapper, ToolRegistry toolRegistry,
-                             ModelClient modelClient, PromptTemplates promptTemplates,
-                             ModelProperties modelProperties, CitationService citationService,
-                             AgentEventPublisher eventPublisher, ModelProfileService modelProfileService,
-                             ModelClientFactory modelClientFactory, RunUsageService runUsageService,
-                             QuotaService quotaService, GlossaryService glossaryService) {
+                             PromptTemplates promptTemplates, CitationService citationService,
+                             AgentEventPublisher eventPublisher, EffectiveModelResolver modelResolver,
+                             RunUsageService runUsageService, QuotaService quotaService,
+                             GlossaryService glossaryService, AiPreferenceService aiPreferenceService,
+                             ModelCatalogService modelCatalogService) {
         this.agentRunService = agentRunService;
         this.runMapper = runMapper;
         this.messageMapper = messageMapper;
         this.toolRegistry = toolRegistry;
-        this.modelClient = modelClient;
         this.promptTemplates = promptTemplates;
-        this.modelProperties = modelProperties;
         this.citationService = citationService;
         this.eventPublisher = eventPublisher;
-        this.modelProfileService = modelProfileService;
-        this.modelClientFactory = modelClientFactory;
+        this.modelResolver = modelResolver;
         this.runUsageService = runUsageService;
         this.quotaService = quotaService;
         this.glossaryService = glossaryService;
+        this.aiPreferenceService = aiPreferenceService;
+        this.modelCatalogService = modelCatalogService;
     }
 
     public void execute(Long runId, String roleCode) {
@@ -99,6 +99,8 @@ public class AgentOrchestrator {
             return;
         }
         try {
+            // 调用日志上下文：Agent 运行线程池没有安全上下文，显式写入用户与运行编号
+            ModelCallContext.open(run.getUserId(), runId, null, "CHAT");
             agentRunService.markRunning(runId, "PLANNING");
             publish(runId, "run_started", map("runId", String.valueOf(runId),
                     "agentType", run.getAgentType()));
@@ -133,12 +135,27 @@ public class AgentOrchestrator {
                 return;
             }
 
-            Execution execution = resolveExecution(run);
-            if ("PLATFORM".equals(execution.billSource())) {
+            EffectiveModelResolver.ResolvedModel execution = resolveExecution(run);
+            RunContext runContext = parseContext(run);
+            QaResult qa;
+            boolean fallback = false;
+            try {
+                qa = generateAnswer(run, context, execution.client(), restatement, runContext);
+            } catch (RuntimeException ex) {
+                // 主模型失败时，按用户开关自动回退平台默认重跑一次
+                if (canFallback(execution) && aiPreferenceService.fallbackEnabled(run.getUserId())) {
+                    log.warn("主模型失败，自动回退平台模型 runId={} cause={}", runId, ex.getMessage());
+                    execution = modelResolver.platformDefault();
+                    fallback = true;
+                    qa = generateAnswer(run, context, execution.client(), restatement, runContext);
+                } else {
+                    throw ex;
+                }
+            }
+            // 演示模式不扣平台额度；平台真实调用按原规则计次
+            if ("PLATFORM".equals(execution.billSource()) && !execution.offline()) {
                 quotaService.consume(run.getUserId(), "CHAT", 1, "Agent 对话");
             }
-            RunContext runContext = parseContext(run);
-            QaResult qa = generateAnswer(run, context, execution.client(), restatement, runContext);
             streamAnswer(run, message.getId(), qa.answer());
             if (agentRunService.isCancelled(runId)) {
                 return;
@@ -160,7 +177,7 @@ public class AgentOrchestrator {
                         "score", citation.score() == null ? 0d : citation.score().doubleValue()));
             }
 
-            recordUsage(run, execution, qa, runContext);
+            recordUsage(run, execution, qa, runContext, fallback);
 
             if (IntentDetector.KNOWLEDGE_WRITE.equals(run.getAgentType())) {
                 recordPendingWrite(run);
@@ -175,14 +192,21 @@ public class AgentOrchestrator {
             }
             complete(run, message, execution.modelName());
         } catch (RuntimeException ex) {
-            log.warn("Agent 运行失败 runId={} cause={}", runId, ex.getMessage());
             ResultCode code = ex instanceof BusinessException business
                     ? business.getResultCode() : ResultCode.AGENT_RUN_FAILED;
-            agentRunService.markFailed(runId, String.valueOf(code.getCode()), ex.getMessage());
+            ModelErrorMapper.MappedError mapped = ModelErrorMapper.map(ex, code);
+            log.warn("Agent 运行失败 runId={} code={} cause={}", runId, mapped.code().getCode(),
+                    mapped.message());
+            String stored = mapped.suggestion() == null || mapped.suggestion().isBlank()
+                    ? mapped.message() : mapped.message() + "；建议：" + mapped.suggestion();
+            agentRunService.markFailed(runId, String.valueOf(mapped.code().getCode()), stored);
             updateMessageStatus(message.getId(), "FAILED");
-            publish(runId, "run_failed", map("code", code.getCode(),
-                    "message", safe(ex.getMessage()), "retryable", true));
+            publish(runId, "run_failed", map("code", mapped.code().getCode(),
+                    "message", mapped.message(), "suggestion", mapped.suggestion(),
+                    "retryable", mapped.retryable()));
             eventPublisher.finish(runId);
+        } finally {
+            ModelCallContext.clear();
         }
     }
 
@@ -529,7 +553,7 @@ public class AgentOrchestrator {
     }
 
     private void complete(AgentRun run, Message message) {
-        complete(run, message, resolveModelName());
+        complete(run, message, modelResolver.platformModelName());
     }
 
     private void complete(AgentRun run, Message message, String modelName) {
@@ -547,32 +571,54 @@ public class AgentOrchestrator {
         eventPublisher.finish(run.getId());
     }
 
-    /** 平台模型走全局客户端；BYOK 档案按运行记录解析，档案不可用时抛 42211。 */
-    private Execution resolveExecution(AgentRun run) {
-        if (run.getModelProfileId() == null) {
-            return new Execution(modelClient, modelProperties.getChatModel(), null, "PLATFORM",
-                    modelProperties.getInputPriceMicros(), modelProperties.getOutputPriceMicros());
-        }
-        ModelProfile profile = modelProfileService.requireUsable(run.getUserId(), run.getModelProfileId());
-        ModelClient client = modelClientFactory.create(profile);
-        String billSource = profile.getUserId() != null && profile.getUserId() == 0L
-                ? "PLATFORM" : "BYOK";
-        return new Execution(client, profile.getModelName(), profile.getId(), billSource,
-                profile.getInputPriceMicros() == null ? 0L : profile.getInputPriceMicros(),
-                profile.getOutputPriceMicros() == null ? 0L : profile.getOutputPriceMicros());
+    /**
+     * 严格按运行创建时的模型快照执行，null 表示平台默认；
+     * 档案被停用或删除时抛 42211，避免静默切换成其他模型。
+     */
+    private EffectiveModelResolver.ResolvedModel resolveExecution(AgentRun run) {
+        EffectiveModelResolver.ResolvedModel model =
+                modelResolver.resolveSnapshot(run.getUserId(), run.getModelProfileId());
+        log.info("Agent 运行使用模型 runId={} profileId={} modelName={} billSource={} offline={}",
+                run.getId(), model.profileId(), model.modelName(), model.billSource(),
+                model.offline());
+        return model;
     }
 
-    /** 用量按字符数折算 token；写入失败只告警，不影响回答。 */
-    private void recordUsage(AgentRun run, Execution execution, QaResult qa, RunContext context) {
+    /** 只有 BYOK 主模型才需要回退；平台默认本身已是兜底 */
+    private boolean canFallback(EffectiveModelResolver.ResolvedModel execution) {
+        return !execution.offline() && !"PLATFORM".equals(execution.billSource());
+    }
+
+    /** 用量按字符数折算 token；平台调用按模型目录的单价与倍率计费，写入失败只告警。 */
+    private void recordUsage(AgentRun run, EffectiveModelResolver.ResolvedModel execution,
+                             QaResult qa, RunContext context, boolean fallback) {
         try {
             String action = context != null && context.paperId() != null ? "SELECTION_ASK" : "CHAT";
             int promptTokens = estimateTokens(qa.promptChars());
             int completionTokens = estimateTokens(qa.answer().length());
-            long costMicros = (promptTokens * execution.inputPriceMicros()
-                    + completionTokens * execution.outputPriceMicros()) / 1000;
-            runUsageService.record(run.getId(), null, run.getUserId(), execution.profileId(),
-                    execution.billSource(), execution.modelName(), action, promptTokens,
-                    completionTokens, costMicros);
+            long inputMicros = execution.inputPriceMicros();
+            long outputMicros = execution.outputPriceMicros();
+            int multiplierBp = 10_000;
+            boolean free = false;
+            if ("PLATFORM".equals(execution.billSource()) && !execution.offline()) {
+                Optional<ModelCatalogService.PlatformPricing> pricing =
+                        modelCatalogService.platformPricing(execution.modelName());
+                if (pricing.isPresent()) {
+                    ModelCatalogService.PlatformPricing item = pricing.get();
+                    inputMicros = item.inputPriceMicros();
+                    outputMicros = item.outputPriceMicros();
+                    multiplierBp = item.multiplierBp();
+                    free = item.free();
+                }
+            }
+            // 先按千 token 单价算基础费用，再乘倍率；限时免费直接记 0
+            long costMicros = free ? 0L
+                    : (promptTokens * inputMicros + completionTokens * outputMicros)
+                            * multiplierBp / 10_000_000L;
+            runUsageService.record(run.getId(), null, run.getUserId(), run.getProjectId(),
+                    execution.profileId(), execution.billSource(), multiplierBp,
+                    execution.modelName(), fallback, action, promptTokens, completionTokens,
+                    costMicros);
         } catch (RuntimeException ex) {
             log.warn("用量记录失败 runId={} cause={}", run.getId(), ex.getMessage());
         }
@@ -609,12 +655,6 @@ public class AgentOrchestrator {
         }
     }
 
-    private String resolveModelName() {
-        boolean bailian = "bailian".equalsIgnoreCase(modelProperties.getProvider());
-        boolean hasKey = modelProperties.getApiKey() != null && !modelProperties.getApiKey().isBlank();
-        return bailian && hasKey ? modelProperties.getChatModel() : "mock(离线)";
-    }
-
     private String safe(String value) {
         return value == null ? "" : value;
     }
@@ -628,9 +668,5 @@ public class AgentOrchestrator {
     }
 
     private record QaResult(String answer, List<ModelCitation> citations, int promptChars) {
-    }
-
-    private record Execution(ModelClient client, String modelName, Long profileId,
-                             String billSource, long inputPriceMicros, long outputPriceMicros) {
     }
 }

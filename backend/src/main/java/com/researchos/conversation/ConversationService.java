@@ -14,6 +14,8 @@ import com.researchos.conversation.dto.MessageResponse;
 import com.researchos.conversation.dto.UpdateConversationRequest;
 import com.researchos.conversation.mapper.ConversationMapper;
 import com.researchos.conversation.mapper.MessageMapper;
+import com.researchos.model.EffectiveModelResolver;
+import com.researchos.model.ModelProfileService;
 import com.researchos.project.ProjectAccessGuard;
 import org.springframework.stereotype.Service;
 
@@ -37,15 +39,20 @@ public class ConversationService {
     private final CitationService citationService;
     private final ProjectAccessGuard accessGuard;
     private final AuditService auditService;
+    private final EffectiveModelResolver modelResolver;
+    private final ModelProfileService modelProfileService;
 
     public ConversationService(ConversationMapper conversationMapper, MessageMapper messageMapper,
                                CitationService citationService, ProjectAccessGuard accessGuard,
-                               AuditService auditService) {
+                               AuditService auditService, EffectiveModelResolver modelResolver,
+                               ModelProfileService modelProfileService) {
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
         this.citationService = citationService;
         this.accessGuard = accessGuard;
         this.auditService = auditService;
+        this.modelResolver = modelResolver;
+        this.modelProfileService = modelProfileService;
     }
 
     /**
@@ -74,7 +81,8 @@ public class ConversationService {
                         .orderByDesc(Conversation::getIsPinned)
                         .orderByDesc(Conversation::getLastMessageAt)
                         .orderByDesc(Conversation::getId));
-        List<ConversationResponse> records = page.getRecords().stream().map(this::toResponse).toList();
+        List<ConversationResponse> records = page.getRecords().stream()
+                .map(conversation -> toResponse(conversation, userId)).toList();
         return new PageResult<>(records, page.getTotal(), safePageNum, safePageSize);
     }
 
@@ -114,11 +122,11 @@ public class ConversationService {
         detail.put("projectId", request.projectId());
         detail.put("category", conversation.getCategory());
         auditService.record(userId, "CONVERSATION_CREATE", "CONVERSATION", conversation.getId(), detail);
-        return toResponse(conversationMapper.selectById(conversation.getId()));
+        return toResponse(conversationMapper.selectById(conversation.getId()), userId);
     }
 
     public ConversationResponse get(Long conversationId, Long userId, String roleCode) {
-        return toResponse(requireOwned(conversationId, userId, roleCode));
+        return toResponse(requireOwned(conversationId, userId, roleCode), userId);
     }
 
     /**
@@ -161,7 +169,33 @@ public class ConversationService {
         detail.put("favorite", request.favorite());
         detail.put("category", request.category());
         auditService.record(userId, "CONVERSATION_UPDATE", "CONVERSATION", conversationId, detail);
-        return toResponse(conversationMapper.selectById(conversationId));
+        return toResponse(conversationMapper.selectById(conversationId), userId);
+    }
+
+    /**
+     * 锁定/解除会话模型：锁定后统一解析器优先使用该档案，输入区切换会同步更新锁定。
+     *
+     * @param modelProfileId 为空表示解除锁定
+     */
+    public ConversationResponse lockModel(Long conversationId, Long userId, String roleCode,
+                                          Long modelProfileId) {
+        requireOwned(conversationId, userId, roleCode);
+        if (modelProfileId != null) {
+            modelProfileService.requireUsable(userId, modelProfileId);
+        }
+        conversationMapper.update(null, new LambdaUpdateWrapper<Conversation>()
+                .eq(Conversation::getId, conversationId)
+                .eq(Conversation::getDeleted, 0L)
+                .set(Conversation::getModelProfileId, modelProfileId)
+                .set(Conversation::getUpdatedBy, userId));
+        if (modelProfileId == null) {
+            auditService.record(userId, "CONVERSATION_UNLOCK_MODEL", "CONVERSATION", conversationId,
+                    Map.of("locked", false));
+        } else {
+            auditService.record(userId, "CONVERSATION_LOCK_MODEL", "CONVERSATION", conversationId,
+                    Map.of("modelProfileId", modelProfileId));
+        }
+        return toResponse(conversationMapper.selectById(conversationId), userId);
     }
 
     public void delete(Long conversationId, Long userId, String roleCode) {
@@ -217,11 +251,14 @@ public class ConversationService {
                         ? citationService.listByMessage(message.getId()) : List.of());
     }
 
-    private ConversationResponse toResponse(Conversation conversation) {
+    private ConversationResponse toResponse(Conversation conversation, Long userId) {
+        Long effective = modelResolver.resolveEffectiveProfileId(userId,
+                conversation.getModelProfileId(), conversation.getProjectId());
         return new ConversationResponse(conversation.getId(), conversation.getProjectId(),
-                conversation.getTitle(), conversation.getMessageCount(),
-                conversation.getLastMessageAt(), conversation.getCreatedAt(),
-                conversation.getIsPinned(), conversation.getIsFavorite(), conversation.getCategory());
+                conversation.getModelProfileId(), effective, conversation.getTitle(),
+                conversation.getMessageCount(), conversation.getLastMessageAt(),
+                conversation.getCreatedAt(), conversation.getIsPinned(),
+                conversation.getIsFavorite(), conversation.getCategory());
     }
 
     private String trimToNull(String value) {

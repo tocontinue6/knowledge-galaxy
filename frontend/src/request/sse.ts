@@ -65,6 +65,8 @@ export interface RunCompletedPayload {
 export interface RunFailedPayload {
   code: number
   message: string
+  /** 服务端给出的排查建议，可能为空 */
+  suggestion?: string
   retryable: boolean
 }
 

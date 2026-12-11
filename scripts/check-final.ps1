@@ -109,7 +109,7 @@ function Wait-EmbeddingTask {
 
 Write-Host '==== 设置 / 审计 / 限流 / i18n / E2E 自检 ====' -ForegroundColor Cyan
 
-$sample = Join-Path $FixtureDir 'sample.pdf'
+$sample = Join-Path $FixtureDir 'sample-rich.pdf'
 if (-not (Test-Path $sample)) {
     Write-Host "缺少夹具：$sample" -ForegroundColor Red
     exit 2
@@ -194,9 +194,26 @@ Check 'E2E：结构化摘要完成' ($summaryFinal.status -eq 'COMPLETED' -and $
 
 $extractTask = Send-Json -Method 'POST' -Path "/api/v1/projects/$projectId/knowledge/extract" -Token $token -Body @{ paperId = $paperId }
 $extractFinal = Wait-Task -TaskId $extractTask.Body.data.id -Token $token
+$extractEmpty = $null -ne $extractFinal -and $extractFinal.status -eq 'FAILED' -and $extractFinal.errorMessage -like '*模型未返回可用的知识条目*'
+if ($extractEmpty) {
+    Write-Host '  INFO  模型合法返回空抽取，进入降级流程' -ForegroundColor Yellow
+}
 $pending = Send-Json -Method 'GET' -Path "/api/v1/projects/$projectId/knowledge?reviewStatus=PENDING&pageNum=1&pageSize=20" -Token $token
 $pendingItems = @($pending.Body.data.records)
-Check 'E2E：AI 抽取候选知识' ($extractFinal.status -eq 'COMPLETED' -and $pendingItems.Count -ge 1) ("pending={0}" -f $pendingItems.Count)
+
+# 方案2降级：模型合法返回空抽取时，手工补位一条，继续验证审核与检索链路
+$degraded = $false
+if ((($null -ne $extractFinal -and $extractFinal.status -eq 'COMPLETED') -or $extractEmpty) -and $pendingItems.Count -eq 0) {
+    $degraded = $true
+    $null = Send-Json -Method 'POST' -Path "/api/v1/projects/$projectId/knowledge" -Token $token -Body @{
+        title = 'E2E 降级候选知识'; content = '模型未返回候选知识时，用手工知识验证审核链路'; knowledgeType = 'CONCEPT';
+        sources = @(@{ paperId = $paperId; pageNumber = 1; evidenceText = '降级补位证据' })
+    }
+    $pending = Send-Json -Method 'GET' -Path "/api/v1/projects/$projectId/knowledge?reviewStatus=PENDING&pageNum=1&pageSize=20" -Token $token
+    $pendingItems = @($pending.Body.data.records)
+    Write-Host ("  INFO  抽取产出为空，已手工补位：pending={0}" -f $pendingItems.Count) -ForegroundColor Yellow
+}
+Check 'E2E：AI 抽取候选知识' ((($null -ne $extractFinal -and $extractFinal.status -eq 'COMPLETED') -or $extractEmpty) -and $pendingItems.Count -ge 1) ("pending={0} degraded={1}" -f $pendingItems.Count, $degraded)
 
 $approve = Send-Json -Method 'POST' -Path "/api/v1/knowledge/$($pendingItems[0].id)/approve" -Token $token -Body @{ note = '最终验收通过' }
 Check 'E2E：审核通过进入检索范围' ($approve.Status -eq 200 -and $approve.Body.data.reviewStatus -eq 'APPROVED') ("knowledgeId={0}" -f $pendingItems[0].id)

@@ -17,6 +17,9 @@ export function useChatRun() {
   const stageKey = ref('')
   const running = ref(false)
   const errorMessage = ref('')
+  /** 失败建议与是否可重试，配合 errorMessage 展示可读提示 */
+  const errorSuggestion = ref('')
+  const errorRetryable = ref(false)
   const citations = ref<CitationItem[]>([])
   const toolCalls = ref<ToolCallView[]>([])
   const glossaryHits = ref<GlossaryHit[]>([])
@@ -31,6 +34,8 @@ export function useChatRun() {
     toolCalls.value = []
     glossaryHits.value = []
     errorMessage.value = ''
+    errorSuggestion.value = ''
+    errorRetryable.value = false
     stage.value = ''
     stageKey.value = ''
     running.value = true
@@ -40,6 +45,8 @@ export function useChatRun() {
       onEvent: handleEvent,
       onError: (error) => {
         errorMessage.value = error.message
+        errorSuggestion.value = ''
+        errorRetryable.value = false
         running.value = false
       },
       onClose: () => {
@@ -101,6 +108,8 @@ export function useChatRun() {
         break
       case 'run_failed':
         errorMessage.value = event.data.message
+        errorSuggestion.value = event.data.suggestion ?? ''
+        errorRetryable.value = event.data.retryable
         running.value = false
         break
       default:
@@ -133,7 +142,10 @@ export function useChatRun() {
     stageKey.value = detail.currentStage ?? ''
     stage.value = statusLabel(detail.status)
     glossaryHits.value = detail.glossaryHits ?? []
-    errorMessage.value = detail.errorMessage ?? ''
+    const error = splitError(detail.errorMessage)
+    errorMessage.value = error.message
+    errorSuggestion.value = error.suggestion
+    errorRetryable.value = false
     running.value = false
   }
 
@@ -155,6 +167,24 @@ export function useChatRun() {
     stage.value = ''
     stageKey.value = ''
     errorMessage.value = ''
+    errorSuggestion.value = ''
+    errorRetryable.value = false
+  }
+
+  /** 运行详情把建议与文案拼在 errorMessage 中，这里拆开便于分区展示 */
+  function splitError(text: string | null): { message: string; suggestion: string } {
+    if (!text) {
+      return { message: '', suggestion: '' }
+    }
+    const marker = '；建议：'
+    const index = text.indexOf(marker)
+    if (index < 0) {
+      return { message: text, suggestion: '' }
+    }
+    return {
+      message: text.slice(0, index),
+      suggestion: text.slice(index + marker.length),
+    }
   }
 
   function normalizeStatus(status: string): ToolCallView['status'] {
@@ -191,6 +221,8 @@ export function useChatRun() {
     stageKey,
     running,
     errorMessage,
+    errorSuggestion,
+    errorRetryable,
     citations,
     toolCalls,
     glossaryHits,

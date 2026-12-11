@@ -3,6 +3,7 @@ package com.researchos.model;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
+import com.researchos.observability.ModelCallContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -15,6 +16,8 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 阿里云百炼（OpenAI 兼容）真实实现。
@@ -25,6 +28,7 @@ import java.util.Map;
 public class BailianModelClient implements ModelClient {
 
     private static final Logger log = LoggerFactory.getLogger(BailianModelClient.class);
+    private static final Pattern HTTP_STATUS = Pattern.compile("HTTP\\s+(\\d{3})");
 
     private final ModelProperties properties;
     private final HttpClient httpClient;
@@ -47,11 +51,45 @@ public class BailianModelClient implements ModelClient {
                 return callOnce(systemPrompt, userPrompt);
             } catch (RuntimeException ex) {
                 lastError = ex;
-                log.warn("模型调用失败，第 {} 次尝试：{}", attempt, ex.getMessage());
+                // 仅网络错误/5xx 重试一次；401/403/404/429/上下文超限直接返回可读错误
+                if (attempt >= 2 || !isRetryable(ex)) {
+                    break;
+                }
+                log.warn("模型调用失败，{}ms 后重试：{}", 500L * attempt, ex.getMessage());
+                ModelCallContext.markRetry();
+                sleepBackoff(500L * attempt);
             }
         }
         throw new BusinessException(ResultCode.MODEL_CALL_FAILED,
-                lastError == null ? "模型调用失败" : lastError.getMessage());
+                lastError == null ? "模型调用失败" : detailOf(lastError));
+    }
+
+    /** 网络类异常与 5xx 可重试；429 等 4xx 不重试，避免放大限流与重复计费。 */
+    private boolean isRetryable(RuntimeException ex) {
+        String message = ex.getMessage() == null ? "" : ex.getMessage();
+        Integer status = httpStatus(message);
+        if (status != null) {
+            return status >= 500;
+        }
+        String lower = message.toLowerCase();
+        return lower.contains("timeout") || lower.contains("timed out")
+                || lower.contains("connect") || lower.contains("unknownhost")
+                || lower.contains("connection reset") || lower.contains("broken pipe")
+                || lower.contains("closedchannel");
+    }
+
+    private Integer httpStatus(String message) {
+        Matcher matcher = HTTP_STATUS.matcher(message);
+        return matcher.find() ? Integer.valueOf(matcher.group(1)) : null;
+    }
+
+    private void sleepBackoff(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("模型调用重试被中断", ex);
+        }
     }
 
     private String callOnce(String systemPrompt, String userPrompt) {
@@ -63,8 +101,11 @@ public class BailianModelClient implements ModelClient {
         if (properties.getMaxTokens() > 0) {
             body.put("max_tokens", properties.getMaxTokens());
         }
-        // 默认关闭思考模式：推理 token 与正文共享 max_tokens，开启时常见 content 为空
-        body.put("enable_thinking", properties.isEnableThinking());
+        // 默认关闭思考模式：推理 token 与正文共享 max_tokens，开启时常见 content 为空。
+        // 该参数仅百炼识别，其他 OpenAI 兼容端点（如 DeepSeek）下发会被判为非法参数。
+        if ("bailian".equalsIgnoreCase(properties.getProvider())) {
+            body.put("enable_thinking", properties.isEnableThinking());
+        }
         body.put("messages", List.of(
                 Map.of("role", "system", "content", systemPrompt),
                 Map.of("role", "user", "content", userPrompt)));
@@ -109,6 +150,36 @@ public class BailianModelClient implements ModelClient {
         } catch (Exception ex) {
             throw new IllegalStateException(ex.getMessage(), ex);
         }
+    }
+
+    /** 底层网络异常常见 message 为空，沿 cause 链取第一条可读信息 */
+    private String detailOf(RuntimeException ex) {
+        Throwable current = ex;
+        Throwable deepest = ex;
+        while (current != null) {
+            deepest = current;
+            String message = current.getMessage();
+            if (message != null && !message.isBlank()) {
+                return message;
+            }
+            current = current.getCause();
+        }
+        return readable(deepest);
+    }
+
+    /** 异常类名翻译为可读原因，避免把 IllegalStateException 直接抛给用户 */
+    private String readable(Throwable ex) {
+        String type = ex.getClass().getSimpleName();
+        if (type.contains("Timeout")) {
+            return "连接超时";
+        }
+        if (type.contains("UnknownHost")) {
+            return "域名解析失败";
+        }
+        if (type.contains("Connect")) {
+            return "连接失败（目标地址不可达或端口未开放）";
+        }
+        return type;
     }
 
     private String truncate(String text) {

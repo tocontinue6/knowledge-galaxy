@@ -13,13 +13,20 @@ public record ModelProfileResponse(
         String provider,
         String baseUrl,
         String modelName,
+        Integer contextLength,
+        Integer maxTokens,
+        String capabilityTags,
         String keyMask,
         boolean hasKey,
         Long inputPricePer1k,
         Long outputPricePer1k,
         boolean isDefault,
+        String embeddingModelName,
+        Integer embeddingDim,
+        boolean useForEmbedding,
         String status,
         LocalDateTime lastTestedAt,
+        Integer lastLatencyMs,
         LocalDateTime createdAt
 ) {
 }

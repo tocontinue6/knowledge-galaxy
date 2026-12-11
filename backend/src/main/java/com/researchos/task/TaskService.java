@@ -65,15 +65,21 @@ public class TaskService {
     }
 
     /**
-     * 文献摘要任务。同一文献存在进行中的摘要任务时直接复用。
+     * 文献摘要任务。同一文献、同一模型存在进行中的摘要任务时直接复用；
+     * 模型作为快照写入任务，重试时沿用，避免账号默认变更影响进行中任务。
      */
     public TaskRecord createSummaryTask(Long userId, Long paperId) {
-        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+        return createSummaryTask(userId, paperId, null);
+    }
+
+    public TaskRecord createSummaryTask(Long userId, Long paperId, Long modelProfileId) {
+        LambdaQueryWrapper<TaskRecord> wrapper = new LambdaQueryWrapper<TaskRecord>()
                 .eq(TaskRecord::getTaskType, "SUMMARY")
                 .eq(TaskRecord::getBusinessId, paperId)
                 .eq(TaskRecord::getDeleted, 0L)
-                .in(TaskRecord::getStatus, ACTIVE_STATUS)
-                .last("LIMIT 1"));
+                .in(TaskRecord::getStatus, ACTIVE_STATUS);
+        applyModelFilter(wrapper, modelProfileId);
+        List<TaskRecord> existing = taskMapper.selectList(wrapper.last("LIMIT 1"));
         if (!existing.isEmpty()) {
             return existing.get(0);
         }
@@ -81,6 +87,7 @@ public class TaskService {
         task.setUserId(userId);
         task.setTaskType("SUMMARY");
         task.setBusinessId(paperId);
+        task.setModelProfileId(modelProfileId);
         task.setStatus("PENDING");
         task.setProgress(0);
         task.setRetryCount(0);
@@ -104,24 +111,39 @@ public class TaskService {
      * businessId 为 biz_document_translation.id，便于断点续译。
      */
     public TaskRecord createTranslateTask(Long userId, Long projectId, Long translationId) {
-        return createDocumentTask(userId, projectId, "TRANSLATE", translationId, 2);
+        // 翻译任务的模型快照已写在 biz_document_translation，任务侧留空避免重复存储
+        return createDocumentTask(userId, projectId, "TRANSLATE", translationId, 2, null);
     }
 
     /**
-     * 文献内链接收集任务。同一文献存在进行中任务时直接复用。
+     * 文献内链接收集任务。同一文献、同一模型存在进行中任务时直接复用。
      */
     public TaskRecord createLinkTask(Long userId, Long projectId, Long paperId) {
-        return createDocumentTask(userId, projectId, "COLLECT_LINKS", paperId, 2);
+        return createLinkTask(userId, projectId, paperId, null);
+    }
+
+    public TaskRecord createLinkTask(Long userId, Long projectId, Long paperId, Long modelProfileId) {
+        return createDocumentTask(userId, projectId, "COLLECT_LINKS", paperId, 2, modelProfileId);
+    }
+
+    /** 任务幂等键包含模型快照：换模型后重新入队，不错误复用另一模型的进行中任务 */
+    private void applyModelFilter(LambdaQueryWrapper<TaskRecord> wrapper, Long modelProfileId) {
+        if (modelProfileId == null) {
+            wrapper.isNull(TaskRecord::getModelProfileId);
+        } else {
+            wrapper.eq(TaskRecord::getModelProfileId, modelProfileId);
+        }
     }
 
     private TaskRecord createDocumentTask(Long userId, Long projectId, String taskType,
-                                          Long businessId, int maxRetry) {
-        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                                          Long businessId, int maxRetry, Long modelProfileId) {
+        LambdaQueryWrapper<TaskRecord> wrapper = new LambdaQueryWrapper<TaskRecord>()
                 .eq(TaskRecord::getTaskType, taskType)
                 .eq(TaskRecord::getBusinessId, businessId)
                 .eq(TaskRecord::getDeleted, 0L)
-                .in(TaskRecord::getStatus, ACTIVE_STATUS)
-                .last("LIMIT 1"));
+                .in(TaskRecord::getStatus, ACTIVE_STATUS);
+        applyModelFilter(wrapper, modelProfileId);
+        List<TaskRecord> existing = taskMapper.selectList(wrapper.last("LIMIT 1"));
         if (!existing.isEmpty()) {
             return existing.get(0);
         }
@@ -130,6 +152,7 @@ public class TaskService {
         task.setProjectId(projectId);
         task.setTaskType(taskType);
         task.setBusinessId(businessId);
+        task.setModelProfileId(modelProfileId);
         task.setStatus("PENDING");
         task.setProgress(0);
         task.setRetryCount(0);
@@ -142,15 +165,21 @@ public class TaskService {
     }
 
     /**
-     * 知识抽取任务。同一文献存在进行中的抽取任务时直接复用。
+     * 知识抽取任务。同一文献、同一模型存在进行中的抽取任务时直接复用。
      */
     public TaskRecord createKnowledgeTask(Long projectId, Long userId, Long paperId) {
-        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+        return createKnowledgeTask(projectId, userId, paperId, null);
+    }
+
+    public TaskRecord createKnowledgeTask(Long projectId, Long userId, Long paperId,
+                                          Long modelProfileId) {
+        LambdaQueryWrapper<TaskRecord> wrapper = new LambdaQueryWrapper<TaskRecord>()
                 .eq(TaskRecord::getTaskType, "KNOWLEDGE")
                 .eq(TaskRecord::getBusinessId, paperId)
                 .eq(TaskRecord::getDeleted, 0L)
-                .in(TaskRecord::getStatus, ACTIVE_STATUS)
-                .last("LIMIT 1"));
+                .in(TaskRecord::getStatus, ACTIVE_STATUS);
+        applyModelFilter(wrapper, modelProfileId);
+        List<TaskRecord> existing = taskMapper.selectList(wrapper.last("LIMIT 1"));
         if (!existing.isEmpty()) {
             return existing.get(0);
         }
@@ -159,6 +188,7 @@ public class TaskService {
         task.setProjectId(projectId);
         task.setTaskType("KNOWLEDGE");
         task.setBusinessId(paperId);
+        task.setModelProfileId(modelProfileId);
         task.setStatus("PENDING");
         task.setProgress(0);
         task.setRetryCount(0);

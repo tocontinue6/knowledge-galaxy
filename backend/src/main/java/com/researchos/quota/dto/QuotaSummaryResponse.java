@@ -15,6 +15,12 @@ public record QuotaSummaryResponse(
         int remaining,
         LocalDate periodStart,
         LocalDate periodEnd,
-        List<QuotaUsageItem> recentUsage
+        List<QuotaUsageItem> recentUsage,
+        /** 每月平台模型免费 token 池，0 表示未启用 */
+        int freeTokens,
+        /** 当月平台模型已用 token 数 */
+        long usedPlatformTokens,
+        /** 免费池是否已用尽（仅提示，不阻断调用） */
+        boolean freeTokensExhausted
 ) {
 }

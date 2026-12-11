@@ -27,16 +27,20 @@ public class ConfigService {
     public static final String KEY_MAX_MEMBERS = "group.max_members";
     /** 加入申请审核时限（天） */
     public static final String KEY_APPLICATION_REVIEW_DAYS = "group.application_review_days";
+    /** 每月平台模型免费 token 池，0 表示不启用提示 */
+    public static final String KEY_FREE_TOKENS_MONTHLY = "ai.free_tokens_monthly";
 
     public static final int DEFAULT_MAX_PER_MENTOR = 5;
     public static final int DEFAULT_MAX_MEMBERS = 50;
     public static final int DEFAULT_APPLICATION_REVIEW_DAYS = 7;
+    public static final int DEFAULT_FREE_TOKENS_MONTHLY = 0;
 
     /** 数值参数的允许区间：key -> {min, max} */
     private static final Map<String, int[]> INT_RANGES = Map.of(
             KEY_MAX_PER_MENTOR, new int[]{1, 50},
             KEY_MAX_MEMBERS, new int[]{3, 500},
-            KEY_APPLICATION_REVIEW_DAYS, new int[]{1, 60});
+            KEY_APPLICATION_REVIEW_DAYS, new int[]{1, 60},
+            KEY_FREE_TOKENS_MONTHLY, new int[]{0, 100_000_000});
 
     private final PlatformConfigMapper configMapper;
     private final AuditService auditService;
@@ -75,6 +79,11 @@ public class ConfigService {
 
     public int applicationReviewDays() {
         return getInt(KEY_APPLICATION_REVIEW_DAYS, DEFAULT_APPLICATION_REVIEW_DAYS);
+    }
+
+    /** 每月平台模型免费 token 池；0 表示不启用提示 */
+    public int freeTokensMonthly() {
+        return getInt(KEY_FREE_TOKENS_MONTHLY, DEFAULT_FREE_TOKENS_MONTHLY);
     }
 
     /** 全部参数键值，按配置行 id 排序，便于前端稳定展示 */

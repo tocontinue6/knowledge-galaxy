@@ -15,6 +15,7 @@ import com.researchos.literature.ProjectPaper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
 import com.researchos.model.ModelClient;
 import com.researchos.model.PromptTemplates;
+import com.researchos.observability.ModelCallContext;
 import com.researchos.project.ProjectAccessGuard;
 import com.researchos.quota.QuotaService;
 import org.slf4j.Logger;
@@ -84,12 +85,15 @@ public class PaperSelectionService {
         quotaService.consume(userId, "PAPER_SELECTION_" + action, 1, "阅读器选中文本 AI");
 
         String userPrompt = buildUserPrompt(action, request.pageNumber(), selectedText, question);
+        ModelCallContext.open(userId, null, null, "SELECTION_ASK");
         String raw;
         try {
             raw = modelClient.complete(promptTemplates.selection(), userPrompt);
         } catch (RuntimeException ex) {
             log.warn("选中文本处理失败 paperId={} action={} cause={}", paperId, action, ex.getMessage());
             throw new BusinessException(ResultCode.MODEL_CALL_FAILED, "模型调用失败，请稍后重试");
+        } finally {
+            ModelCallContext.clear();
         }
         String text = raw == null ? "" : raw.trim();
         if (text.isEmpty()) {

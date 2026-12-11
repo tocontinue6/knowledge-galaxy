@@ -13,9 +13,11 @@ import com.researchos.literature.dto.SummaryResponse;
 import com.researchos.literature.mapper.PaperChunkMapper;
 import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.mapper.PaperSummaryMapper;
+import com.researchos.model.EffectiveModelResolver;
 import com.researchos.model.ModelClient;
 import com.researchos.model.ModelProperties;
 import com.researchos.model.PromptTemplates;
+import com.researchos.observability.ModelCallContext;
 import com.researchos.report.AnalysisReportService;
 import com.researchos.task.TaskRecord;
 import com.researchos.task.TaskService;
@@ -56,12 +58,14 @@ public class LiteratureAnalysisService {
     private final PromptTemplates promptTemplates;
     private final ModelProperties modelProperties;
     private final AnalysisReportService reportService;
+    private final EffectiveModelResolver modelResolver;
 
     public LiteratureAnalysisService(PaperMapper paperMapper, PaperChunkMapper paperChunkMapper,
                                      PaperSummaryMapper paperSummaryMapper, PaperService paperService,
                                      TaskService taskService, ModelClient modelClient,
                                      PromptTemplates promptTemplates, ModelProperties modelProperties,
-                                     AnalysisReportService reportService) {
+                                     AnalysisReportService reportService,
+                                     EffectiveModelResolver modelResolver) {
         this.paperMapper = paperMapper;
         this.paperChunkMapper = paperChunkMapper;
         this.paperSummaryMapper = paperSummaryMapper;
@@ -71,6 +75,7 @@ public class LiteratureAnalysisService {
         this.promptTemplates = promptTemplates;
         this.modelProperties = modelProperties;
         this.reportService = reportService;
+        this.modelResolver = modelResolver;
     }
 
     /**
@@ -81,7 +86,8 @@ public class LiteratureAnalysisService {
         if (!"COMPLETED".equals(paper.getParseStatus())) {
             throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "文献尚未解析完成，暂不能生成摘要");
         }
-        return taskService.createSummaryTask(userId, paperId);
+        Long modelProfileId = modelResolver.resolveProfileId(userId, null, null, null);
+        return taskService.createSummaryTask(userId, paperId, modelProfileId);
     }
 
     public SummaryResponse latest(Long paperId, Long userId, String roleCode) {
@@ -98,36 +104,47 @@ public class LiteratureAnalysisService {
     /**
      * 任务执行入口：返回最终落库状态与摘要编号（COMPLETED / PARTIAL）。
      */
-    public SummaryTaskResult generateSummaryForTask(Long paperId, Long userId) {
+    public SummaryTaskResult generateSummaryForTask(Long paperId, Long userId, Long modelProfileId) {
         Paper paper = paperMapper.selectById(paperId);
         if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
             throw new BusinessException(ResultCode.NOT_FOUND, "文献不存在或已删除");
         }
+        EffectiveModelResolver.ResolvedModel model =
+                modelResolver.resolveSnapshot(userId, modelProfileId);
+        log.info("摘要生成使用模型 paperId={} profileId={} modelName={} billSource={}",
+                paperId, model.profileId(), model.modelName(), model.billSource());
         String context = buildPaperContext(paper, MAX_CONTEXT_CHARS);
         String userPrompt = "标题：" + safe(paper.getTitle()) + "\n"
                 + "作者：" + safe(paper.getAuthors()) + "\n"
                 + "摘要：" + safe(paper.getAbstractText()) + "\n"
                 + "正文（含物理页标记）：\n" + context;
 
-        String raw = modelClient.complete(promptTemplates.summary(), userPrompt);
-        Map<String, Object> parsed = tryParseJson(raw);
-        if (parsed == null || !parsed.keySet().containsAll(REQUIRED_SUMMARY_FIELDS)) {
-            // 重试一次，尽量拿到合法 JSON
-            raw = modelClient.complete(promptTemplates.summary(), userPrompt);
+        ModelCallContext.open(userId, null, null, "SUMMARIZE");
+        String raw;
+        Map<String, Object> parsed;
+        try {
+            raw = model.client().complete(promptTemplates.summary(), userPrompt);
             parsed = tryParseJson(raw);
+            if (parsed == null || !parsed.keySet().containsAll(REQUIRED_SUMMARY_FIELDS)) {
+                // 重试一次，尽量拿到合法 JSON
+                raw = model.client().complete(promptTemplates.summary(), userPrompt);
+                parsed = tryParseJson(raw);
+            }
+        } finally {
+            ModelCallContext.clear();
         }
         if (parsed != null && parsed.keySet().containsAll(REQUIRED_SUMMARY_FIELDS)) {
             Long summaryId = insertSummary(paperId, TYPE_STRUCTURED, JsonUtils.toJson(parsed),
-                    "COMPLETED", userId);
-            archiveSummaryReport(paper, userId, parsed);
+                    "COMPLETED", userId, model.modelName(), modelProfileId);
+            archiveSummaryReport(paper, userId, parsed, model.modelName());
             return new SummaryTaskResult("COMPLETED", summaryId);
         }
         Map<String, Object> fallback = new LinkedHashMap<>();
         fallback.put("rawText", raw);
         fallback.put("notice", "模型输出不是合法结构化 JSON，已保留原文供人工修正");
         Long summaryId = insertSummary(paperId, TYPE_STRUCTURED, JsonUtils.toJson(fallback),
-                "PARTIAL", userId);
-        archiveSummaryReport(paper, userId, fallback);
+                "PARTIAL", userId, model.modelName(), modelProfileId);
+        archiveSummaryReport(paper, userId, fallback, model.modelName());
         log.warn("摘要输出不合法，已降级为 PARTIAL paperId={}", paperId);
         return new SummaryTaskResult("PARTIAL", summaryId);
     }
@@ -175,11 +192,18 @@ public class LiteratureAnalysisService {
         }
 
         String userPrompt = "参与比较的文献 ID：" + includedIds + "\n" + contextBuilder;
-        String raw = modelClient.complete(promptTemplates.compare(), userPrompt);
-        Map<String, Object> parsed = tryParseJson(raw);
-        if (parsed == null || !parsed.containsKey("dimensions")) {
+        ModelCallContext.open(userId, null, null, "SUMMARIZE");
+        String raw;
+        Map<String, Object> parsed;
+        try {
             raw = modelClient.complete(promptTemplates.compare(), userPrompt);
             parsed = tryParseJson(raw);
+            if (parsed == null || !parsed.containsKey("dimensions")) {
+                raw = modelClient.complete(promptTemplates.compare(), userPrompt);
+                parsed = tryParseJson(raw);
+            }
+        } finally {
+            ModelCallContext.clear();
         }
         if (parsed != null && parsed.containsKey("dimensions")) {
             archiveCompareReport(userId, includedIds, titles, parsed);
@@ -195,11 +219,11 @@ public class LiteratureAnalysisService {
     /**
      * 单篇分析归档失败不影响摘要任务本身：摘要已落库，报告可重新生成。
      */
-    private void archiveSummaryReport(Paper paper, Long userId, Object content) {
+    private void archiveSummaryReport(Paper paper, Long userId, Object content, String modelName) {
         try {
             reportService.saveAuto(userId, null, "PAPER_ANALYSIS",
                     "《" + safe(paper.getTitle()) + "》结构化分析",
-                    List.of(paper.getId()), content, modelLabel());
+                    List.of(paper.getId()), content, modelName);
         } catch (RuntimeException ex) {
             log.warn("分析报告自动归档失败 paperId={} cause={}", paper.getId(), ex.getMessage());
         }
@@ -268,7 +292,8 @@ public class LiteratureAnalysisService {
     }
 
     private Long insertSummary(Long paperId, String summaryType, String contentJson,
-                               String status, Long userId) {
+                               String status, Long userId, String modelName,
+                               Long modelProfileId) {
         PaperSummary latest = findLatest(paperId, summaryType);
         int nextVersion = latest == null || latest.getVersion() == null ? 1 : latest.getVersion() + 1;
 
@@ -276,7 +301,8 @@ public class LiteratureAnalysisService {
         summary.setPaperId(paperId);
         summary.setSummaryType(summaryType);
         summary.setContent(contentJson);
-        summary.setModelName(modelLabel());
+        summary.setModelName(modelName);
+        summary.setModelProfileId(modelProfileId);
         summary.setVersion(nextVersion);
         summary.setStatus(status);
         summary.setCreatedBy(userId);

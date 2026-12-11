@@ -99,6 +99,16 @@ export function fetchMessages(
   })
 }
 
+/** 锁定/解除会话模型：modelProfileId 为空表示解除锁定 */
+export function lockConversationModel(
+  conversationId: number,
+  modelProfileId: number | null,
+): Promise<ConversationItem> {
+  return http.put<ConversationItem>(`/v1/conversations/${conversationId}/model`, {
+    modelProfileId,
+  })
+}
+
 /** 发送消息：立即返回 runId，正文通过 SSE 订阅；modelProfileId 为空表示平台默认模型 */
 export function sendMessage(
   conversationId: number,

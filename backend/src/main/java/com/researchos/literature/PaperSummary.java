@@ -19,6 +19,8 @@ public class PaperSummary {
     private String summaryType;
     private String content;
     private String modelName;
+    /** 生成摘要使用的模型档案，NULL=平台默认；参与同参数缓存判定 */
+    private Long modelProfileId;
     private Integer version;
     private String status;
     /** 生成时的项目术语表版本，用于同参数缓存判定 */
@@ -65,6 +67,14 @@ public class PaperSummary {
 
     public void setModelName(String modelName) {
         this.modelName = modelName;
+    }
+
+    public Long getModelProfileId() {
+        return modelProfileId;
+    }
+
+    public void setModelProfileId(Long modelProfileId) {
+        this.modelProfileId = modelProfileId;
     }
 
     public Integer getVersion() {

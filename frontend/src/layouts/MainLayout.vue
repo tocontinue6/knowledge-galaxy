@@ -171,6 +171,14 @@ async function handleUserCommand(command: string): Promise<void> {
     await router.push('/admin/quotas')
     return
   }
+  if (command === 'admin-model-catalog') {
+    await router.push('/admin/model-catalog')
+    return
+  }
+  if (command === 'admin-observability') {
+    await router.push('/admin/observability')
+    return
+  }
   if (command === 'admin-users') {
     await router.push('/admin/users')
     return
@@ -266,6 +274,12 @@ async function handleUserCommand(command: string): Promise<void> {
               <el-dropdown-item command="quota">AI 额度</el-dropdown-item>
               <el-dropdown-item v-if="session.role === 'ADMIN'" command="admin-quota">
                 额度管理
+              </el-dropdown-item>
+              <el-dropdown-item v-if="session.role === 'ADMIN'" command="admin-model-catalog">
+                模型目录
+              </el-dropdown-item>
+              <el-dropdown-item v-if="session.role === 'ADMIN'" command="admin-observability">
+                模型可观测性
               </el-dropdown-item>
               <el-dropdown-item v-if="session.role === 'ADMIN'" command="admin-users">
                 用户管理

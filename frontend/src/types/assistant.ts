@@ -2,6 +2,10 @@
 export interface ConversationItem {
   id: number
   projectId: number | null
+  /** 会话锁定模型；null 表示未锁定 */
+  modelProfileId: number | null
+  /** 解析后的有效模型；null 表示平台默认 */
+  effectiveModelProfileId: number | null
   title: string | null
   messageCount: number
   lastMessageAt: string | null
@@ -78,6 +82,8 @@ export interface RunUsageView {
   costMicros: number | null
   billSource: string
   modelName: string | null
+  /** 本次用量是否由主模型失败自动回退平台产生 */
+  fallback: boolean
 }
 
 /** 本次回答中被重述的术语：可展开释义，也可发起人工纠正 */

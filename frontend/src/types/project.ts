@@ -7,6 +7,8 @@ export interface Project {
   name: string
   description: string | null
   researchField: string | null
+  /** 项目默认模型；null 表示未设置 */
+  defaultModelProfileId: number | null
   status: ProjectStatus
   startDate: string | null
   endDate: string | null

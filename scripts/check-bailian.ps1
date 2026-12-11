@@ -1,13 +1,20 @@
-﻿# 百炼（阿里云 Model Studio）凭据自检脚本
-# 只做读取型验证：chat 调用 + embedding 维度校验，不写入任何业务数据。
+﻿# 模型凭据自检脚本（默认百炼，可参数化任意 OpenAI 兼容端点）
+# 只做读取型验证：chat 调用 +（可选）embedding 维度校验，不写入任何业务数据。
 # 用法：
-#   1) 复制根目录 .env.example 为 .env.local，填写 MODEL_API_KEY（可选 MODEL_WORKSPACE_ID）
-#   2) powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-bailian.ps1
+#   默认：powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-bailian.ps1
+#   自定义：... -BaseUrl https://api.deepseek.com/v1 -ChatModel deepseek-chat -SkipEmbedding
+#   参数优先级：命令行参数 > .env.local/环境变量 > 默认值
 # 退出码：0=全部通过，1=有失败项，2=缺少凭据
 
 param(
     [string]$EnvFile = (Join-Path (Split-Path -Parent $PSScriptRoot) '.env.local'),
-    [int]$TimeoutSec = 40
+    [int]$TimeoutSec = 40,
+    [string]$BaseUrl,
+    [string]$ApiKey,
+    [string]$ChatModel,
+    [string]$EmbeddingModel,
+    [int]$EmbeddingDim = 0,
+    [switch]$SkipEmbedding
 )
 
 $ErrorActionPreference = 'Stop'
@@ -89,27 +96,41 @@ function Invoke-EmbeddingProbe {
 }
 
 # ---------- 读取配置 ----------
+# ---------- 读取配置：命令行 > .env/环境变量 > 默认 ----------
 $cfg = Read-EnvFile -Path $EnvFile
-$apiKey = Resolve-Conf $cfg 'MODEL_API_KEY'
+$provider = Resolve-Conf $cfg 'MODEL_PROVIDER'
+$apiKey = if ($ApiKey) { $ApiKey } else { Resolve-Conf $cfg 'MODEL_API_KEY' }
 $workspaceId = Resolve-Conf $cfg 'MODEL_WORKSPACE_ID'
-$chatModel = Resolve-Conf $cfg 'MODEL_CHAT_MODEL'
-$embModel = Resolve-Conf $cfg 'MODEL_EMBEDDING_MODEL'
-$embDimRaw = Resolve-Conf $cfg 'MODEL_EMBEDDING_DIM'
+$chatModel = if ($ChatModel) { $ChatModel } else { Resolve-Conf $cfg 'MODEL_CHAT_MODEL' }
+$embModel = if ($EmbeddingModel) { $EmbeddingModel } else { Resolve-Conf $cfg 'MODEL_EMBEDDING_MODEL' }
+$embDimRaw = if ($EmbeddingDim -gt 0) { $EmbeddingDim } else { Resolve-Conf $cfg 'MODEL_EMBEDDING_DIM' }
+$configuredBase = if ($BaseUrl) { $BaseUrl } else { Resolve-Conf $cfg 'MODEL_BASE_URL' }
 
 if (-not $chatModel) { $chatModel = 'deepseek-v4.1-flash' }
 if (-not $embModel) { $embModel = 'text-embedding-v4' }
 $embDim = 1024
 if ($embDimRaw) { $embDim = [int]$embDimRaw }
+# 非百炼端点默认无可用的 embedding 接口，除非显式指定 embedding 模型
+$skipEmbedding = $SkipEmbedding.IsPresent
+if (-not $skipEmbedding -and $provider -and $provider -ne 'bailian') {
+    $skipEmbedding = $true
+}
 
-Write-Host '==== 百炼凭据自检 ====' -ForegroundColor Cyan
+Write-Host '==== 模型凭据自检 ====' -ForegroundColor Cyan
 Write-Host ("配置文件     : {0} ({1})" -f $EnvFile, $(if (Test-Path $EnvFile) { '已找到' } else { '不存在，将回退到环境变量' }))
+Write-Host ("供应商       : {0}" -f $(if ($provider) { $provider } else { '未指定（默认按百炼域名探测）' }))
 Write-Host ("LLM 模型     : {0}" -f $chatModel)
-Write-Host ("Embedding    : {0} / {1} 维" -f $embModel, $embDim)
+if ($skipEmbedding) {
+    Write-Host 'Embedding    : 跳过（非百炼端点或显式 -SkipEmbedding）'
+} else {
+    Write-Host ("Embedding    : {0} / {1} 维" -f $embModel, $embDim)
+}
+Write-Host ("Base URL     : {0}" -f $(if ($configuredBase) { $configuredBase } else { '未指定，自动探测百炼地域' }))
 Write-Host ("业务空间 ID  : {0}" -f $(if ($workspaceId) { $workspaceId } else { '未提供（可用 DashScope 通用域名验证）' }))
 
 if (-not $apiKey) {
     Write-Host ''
-    Write-Host '缺少 MODEL_API_KEY。请先在 .env.local 中填写，再重新运行：' -ForegroundColor Yellow
+    Write-Host '缺少 MODEL_API_KEY（或 -ApiKey 参数）。请先在 .env.local 中填写，再重新运行：' -ForegroundColor Yellow
     Write-Host '  MODEL_API_KEY=sk-xxxxxxxx'
     Write-Host '  MODEL_WORKSPACE_ID=llm-xxxxxxxx   # 可选，填了会额外校验专属域名'
     exit 2
@@ -119,13 +140,17 @@ $masked = 'sk-****'
 if ($apiKey.Length -ge 8) { $masked = $apiKey.Substring(0, 3) + '****' + $apiKey.Substring($apiKey.Length - 4) }
 Write-Host ("API Key      : {0}" -f $masked)
 
-# ---------- 候选域名（按键的地域自动探测） ----------
+# ---------- 候选域名：显式 BaseURL 优先，否则探测百炼地域 ----------
 $candidates = New-Object System.Collections.ArrayList
-[void]$candidates.Add(@{ Region = '华北2-北京 (DashScope)'; Base = 'https://dashscope.aliyuncs.com/compatible-mode/v1' })
-[void]$candidates.Add(@{ Region = '新加坡 (DashScope)'; Base = 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' })
-if ($workspaceId) {
-    [void]$candidates.Add(@{ Region = '华北2-北京 (专属域名)'; Base = "https://$workspaceId.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" })
-    [void]$candidates.Add(@{ Region = '新加坡 (专属域名)'; Base = "https://$workspaceId.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1" })
+if ($configuredBase) {
+    [void]$candidates.Add(@{ Region = '自定义 BaseURL'; Base = $configuredBase.TrimEnd('/') })
+} else {
+    [void]$candidates.Add(@{ Region = '华北2-北京 (DashScope)'; Base = 'https://dashscope.aliyuncs.com/compatible-mode/v1' })
+    [void]$candidates.Add(@{ Region = '新加坡 (DashScope)'; Base = 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' })
+    if ($workspaceId) {
+        [void]$candidates.Add(@{ Region = '华北2-北京 (专属域名)'; Base = "https://$workspaceId.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" })
+        [void]$candidates.Add(@{ Region = '新加坡 (专属域名)'; Base = "https://$workspaceId.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1" })
+    }
 }
 
 Write-Host ''
@@ -156,24 +181,31 @@ if (-not $working) {
 Write-Host ''
 Write-Host ("可用 Base URL：{0}" -f $working.Base) -ForegroundColor Green
 Write-Host '---- 第 2 步：验证 embedding 维度 ----' -ForegroundColor Cyan
-try {
-    $dim = Invoke-EmbeddingProbe -BaseUrl $working.Base -Key $apiKey -Model $embModel -Dim $embDim
-    if ($dim -eq $embDim) {
-        Write-Host ("  PASS  返回向量维度 = {0}" -f $dim) -ForegroundColor Green
-    } else {
-        Write-Host ("  FAIL  期望 {0} 维，实际 {1} 维" -f $embDim, $dim) -ForegroundColor Red
+if ($skipEmbedding) {
+    Write-Host '  SKIP  已跳过 embedding 校验（非百炼端点或显式 -SkipEmbedding）' -ForegroundColor Yellow
+} else {
+    try {
+        $dim = Invoke-EmbeddingProbe -BaseUrl $working.Base -Key $apiKey -Model $embModel -Dim $embDim
+        if ($dim -eq $embDim) {
+            Write-Host ("  PASS  返回向量维度 = {0}" -f $dim) -ForegroundColor Green
+        } else {
+            Write-Host ("  FAIL  期望 {0} 维，实际 {1} 维" -f $embDim, $dim) -ForegroundColor Red
+            exit 1
+        }
+    } catch {
+        Write-Host ("  FAIL  {0}" -f (Get-ErrorDetail $_)) -ForegroundColor Red
         exit 1
     }
-} catch {
-    Write-Host ("  FAIL  {0}" -f (Get-ErrorDetail $_)) -ForegroundColor Red
-    exit 1
 }
 
 Write-Host ''
 Write-Host '==== 全部通过 ====' -ForegroundColor Green
-Write-Host '把下面两行写入 .env.local（或部署环境变量）即可：'
+Write-Host '把下面配置写入 .env.local（或部署环境变量）：'
+Write-Host ("  MODEL_PROVIDER={0}" -f $(if ($provider) { $provider } else { 'bailian' }))
 Write-Host ("  MODEL_BASE_URL={0}" -f $working.Base)
 Write-Host ("  MODEL_CHAT_MODEL={0}" -f $chatModel)
-Write-Host ("  MODEL_EMBEDDING_MODEL={0}" -f $embModel)
-Write-Host ("  MODEL_EMBEDDING_DIM={0}" -f $embDim)
+if (-not $skipEmbedding) {
+    Write-Host ("  MODEL_EMBEDDING_MODEL={0}" -f $embModel)
+    Write-Host ("  MODEL_EMBEDDING_DIM={0}" -f $embDim)
+}
 exit 0

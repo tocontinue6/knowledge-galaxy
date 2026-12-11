@@ -12,9 +12,17 @@ export const AGENT_FEATURES = {
   modelSwitcher: 'model.switcher',
   modelByok: 'model.byok',
   modelAdd: 'model.add',
+  modelTemplate: 'model.template',
+  modelProbe: 'model.probe',
   modelApiDemo: 'model.apiDemo',
+  modelDemoMode: 'model.demoMode',
   glossaryPanel: 'glossary.panel',
-  usageBadge: 'usage.badge'
+  usageBadge: 'usage.badge',
+  usageBill: 'usage.bill',
+  modelCatalog: 'model.catalog',
+  modelObservability: 'model.observability',
+  modelStatus: 'model.status',
+  answerFeedback: 'feedback.answer'
 } as const
 
 export type AgentFeature = (typeof AGENT_FEATURES)[keyof typeof AGENT_FEATURES]

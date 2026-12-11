@@ -39,6 +39,14 @@ export function updateProject(projectId: number, payload: ProjectUpdatePayload):
   return http.put<Project>(`/v1/projects/${projectId}`, payload)
 }
 
+/** 设置/清除项目默认模型：modelProfileId 为空表示清除 */
+export function updateProjectDefaultModel(
+  projectId: number,
+  modelProfileId: number | null,
+): Promise<Project> {
+  return http.put<Project>(`/v1/projects/${projectId}/default-model`, { modelProfileId })
+}
+
 /** 删除项目：后端级联软删除，返回 data 为 null */
 export function removeProject(projectId: number): Promise<null> {
   return http.delete<null>(`/v1/projects/${projectId}`)

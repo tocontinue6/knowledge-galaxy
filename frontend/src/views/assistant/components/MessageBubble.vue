@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { ChatMessage, CitationItem, GlossaryHit } from '@/types/assistant'
+import type { FeedbackRating } from '@/types/feedback'
 
 interface Props {
   message: ChatMessage
@@ -8,17 +10,25 @@ interface Props {
   citations: CitationItem[]
   /** 本次回答中被重述的项目术语，空数组表示没有命中 */
   glossaryHits?: GlossaryHit[]
+  /** 运行失败的可读原因与建议，优先于通用失败文案 */
+  errorText?: string
+  /** 当前用户对该回答的评价 */
+  feedback?: FeedbackRating | null
   isLastAssistant: boolean
   streaming: boolean
   stageLabel: string
 }
 
-const props = withDefaults(defineProps<Props>(), { glossaryHits: () => [] })
+const props = withDefaults(defineProps<Props>(), {
+  glossaryHits: () => [],
+  feedback: null,
+})
 
 const emit = defineEmits<{
   regenerate: [message: ChatMessage]
   save: [message: ChatMessage]
   jump: [citation: CitationItem]
+  feedback: [message: ChatMessage, rating: FeedbackRating]
 }>()
 
 const STATUS_TEXT: Record<string, string> = {
@@ -36,6 +46,17 @@ function statusText(): string {
 function isAssistant(): boolean {
   return props.message.role === 'ASSISTANT'
 }
+
+/** 本次回答实际使用的模式：Mock 标记为离线演示，其余标记真实调用 */
+const offlineMessage = computed(
+  () => (props.message.modelName ?? '').toLowerCase().includes('mock'),
+)
+const modeLabel = computed(() => {
+  if (!isAssistant() || !props.message.modelName) {
+    return ''
+  }
+  return offlineMessage.value ? '离线演示' : '真实调用'
+})
 
 function canAct(): boolean {
   return isAssistant() && !props.streaming && props.content.trim().length > 0
@@ -61,6 +82,13 @@ async function copyAnswer(): Promise<void> {
     <header class="message-header">
       <span class="message-role">{{ isAssistant() ? 'AI 助手' : '我' }}</span>
       <span v-if="statusText()" class="message-status">{{ statusText() }}</span>
+      <span
+        v-if="modeLabel"
+        class="message-mode"
+        :class="{ 'is-offline': offlineMessage }"
+      >
+        {{ modeLabel }}
+      </span>
       <span class="message-time">{{ formatTime(message.createdAt) }}</span>
     </header>
 
@@ -75,7 +103,7 @@ async function copyAnswer(): Promise<void> {
         本次回答已停止，未生成内容
       </p>
       <p v-else-if="isAssistant() && message.status === 'FAILED'" class="message-hint message-hint--danger">
-        {{ message.content || '生成失败，请重新生成' }}
+        {{ errorText || message.content || '生成失败，请重新生成' }}
       </p>
     </div>
 
@@ -114,6 +142,22 @@ async function copyAnswer(): Promise<void> {
       </el-button>
       <el-button link type="primary" @click="copyAnswer">复制</el-button>
       <el-button link type="primary" @click="emit('save', message)">保存为知识</el-button>
+      <span class="message-feedback" :data-feature="'feedback.answer'">
+        <el-button
+          link
+          :type="feedback === 'GOOD' ? 'primary' : 'default'"
+          @click="emit('feedback', message, 'GOOD')"
+        >
+          有帮助
+        </el-button>
+        <el-button
+          link
+          :type="feedback === 'BAD' ? 'danger' : 'default'"
+          @click="emit('feedback', message, 'BAD')"
+        >
+          需改进
+        </el-button>
+      </span>
     </footer>
   </article>
 </template>
@@ -152,6 +196,19 @@ async function copyAnswer(): Promise<void> {
   color: var(--color-warning, #b88230);
   background-color: var(--color-bg-page);
   border-radius: var(--radius-sm);
+}
+
+.message-mode {
+  padding: 0 var(--space-1);
+  color: var(--color-text-tertiary);
+  background-color: var(--color-bg-page);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.message-mode.is-offline {
+  color: var(--color-warning, #b88230);
+  border-color: currentcolor;
 }
 
 .message-time {
@@ -245,7 +302,15 @@ async function copyAnswer(): Promise<void> {
 
 .message-actions {
   display: flex;
+  align-items: center;
   gap: var(--space-3);
   margin-top: var(--space-2);
+}
+
+.message-feedback {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
 }
 </style>

@@ -8,6 +8,8 @@ public record ModelProfileTestResponse(
         boolean success,
         long latencyMs,
         String modelName,
-        String reply
+        String reply,
+        /** 本次测试是否顺带关闭了演示模式，前端据此提示"已切换为真实调用" */
+        boolean demoModeDisabled
 ) {
 }

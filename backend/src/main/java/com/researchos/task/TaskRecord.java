@@ -18,6 +18,8 @@ public class TaskRecord {
     private Long projectId;
     private String taskType;
     private Long businessId;
+    /** 任务创建时的模型档案快照，NULL=平台默认；重试沿用，避免默认变更影响进行中任务 */
+    private Long modelProfileId;
     private String status;
     private Integer progress;
     private Integer retryCount;
@@ -71,6 +73,14 @@ public class TaskRecord {
 
     public void setBusinessId(Long businessId) {
         this.businessId = businessId;
+    }
+
+    public Long getModelProfileId() {
+        return modelProfileId;
+    }
+
+    public void setModelProfileId(Long modelProfileId) {
+        this.modelProfileId = modelProfileId;
     }
 
     public String getStatus() {

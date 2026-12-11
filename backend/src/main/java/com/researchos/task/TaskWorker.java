@@ -102,7 +102,8 @@ public class TaskWorker {
     private void generateSummary(TaskRecord task) {
         taskService.updateProgress(task.getId(), 40);
         LiteratureAnalysisService.SummaryTaskResult result =
-                analysisService.generateSummaryForTask(task.getBusinessId(), task.getUserId());
+                analysisService.generateSummaryForTask(task.getBusinessId(), task.getUserId(),
+                        task.getModelProfileId());
         taskService.markCompleted(task.getId(), 100);
         documentArtifactService.onSummaryTaskCompleted(task, result);
         log.info("摘要任务完成 taskId={} paperId={} status={} summaryId={}", task.getId(),
@@ -115,7 +116,7 @@ public class TaskWorker {
     private void extractKnowledge(TaskRecord task) {
         taskService.updateProgress(task.getId(), 40);
         int created = knowledgeExtractionService.extractForTask(task.getProjectId(),
-                task.getBusinessId(), task.getUserId());
+                task.getBusinessId(), task.getUserId(), task.getModelProfileId());
         taskService.markCompleted(task.getId(), 100);
         log.info("知识抽取任务完成 taskId={} paperId={} created={}", task.getId(),
                 task.getBusinessId(), created);
@@ -126,7 +127,7 @@ public class TaskWorker {
      */
     private void generateEmbeddings(TaskRecord task) {
         taskService.updateProgress(task.getId(), 40);
-        int chunks = embeddingService.embed(task.getProjectId(), task.getBusinessId());
+        int chunks = embeddingService.embed(task.getUserId(), task.getProjectId(), task.getBusinessId());
         taskService.markCompleted(task.getId(), 100);
         log.info("向量任务完成 taskId={} projectId={} paperId={} chunks={}", task.getId(),
                 task.getProjectId(), task.getBusinessId(), chunks);

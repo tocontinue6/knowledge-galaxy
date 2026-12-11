@@ -74,6 +74,10 @@ Agent 编排运行时（混合编排）
 | DELETE | `/api/v1/ai/model-profiles/{id}` | 软删除，不能删除平台档案 |
 | POST | `/api/v1/ai/model-profiles/{id}/test` | 连通性测试，返回延迟与模型回显 |
 | POST | `/api/v1/ai/model-profiles/{id}/demo` | 调用演示：服务端用加密存储的 Key 真实调用一次，返回回答、耗时与 token 估算 |
+| POST | `/api/v1/ai/model-profiles/{id}/default` | 设为账号默认模型，新会话自动使用；`POST /default/clear` 恢复平台默认 |
+| POST | `/api/v1/ai/model-profiles/{id}/rebuild-vectors` | 按档案重建本人全部项目的检索向量（逐项目投递 EMBEDDING 任务） |
+
+档案新增字段：`embeddingModelName`（向量模型名）、`embeddingDim`（向量维度）、`useForEmbedding`（是否用作向量来源，每账号仅一条生效）。仅提供 OpenAI 兼容 `/embeddings` 的服务可用作向量来源；切换后必须重建，否则查询向量与库内向量不同源。
 
 `baseUrl` 支持「完整 URL」：以 `/chat/completions` 结尾时原样使用，否则由服务端自动补齐；表单开关与校验见 `ModelProfileDialog`。
 

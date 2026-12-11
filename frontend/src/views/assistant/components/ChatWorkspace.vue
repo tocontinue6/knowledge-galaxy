@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchProjects } from '@/api/project'
@@ -9,6 +10,7 @@ import {
   fetchConversationCategories,
   fetchConversations,
   fetchMessages,
+  lockConversationModel,
   regenerateMessage,
   saveAnswerAsKnowledge,
   sendMessage,
@@ -16,9 +18,21 @@ import {
   type ConversationQuery,
 } from '@/api/conversation'
 import { cancelAgentRun, confirmAgentRun, fetchAgentRun } from '@/api/agent'
-import { fetchModelProfiles } from '@/api/modelProfile'
+import {
+  cancelAnswerFeedback,
+  fetchConversationFeedback,
+  submitAnswerFeedback,
+} from '@/api/feedback'
+import {
+  clearDefaultModelProfile,
+  setDefaultModelProfile,
+  testModelProfile,
+} from '@/api/modelProfile'
 import { isApiError } from '@/request/error'
+import { estimateChatUsage } from '@/api/usage'
+import type { UsageEstimateResult } from '@/types/usage'
 import { useChatRun } from '@/composables/useChatRun'
+import { useModelStore } from '@/stores/model'
 import { AGENT_FEATURES } from '@/config/features'
 import type {
   AgentRunDetail,
@@ -28,6 +42,7 @@ import type {
   GlossaryHit,
   ToolCallView,
 } from '@/types/assistant'
+import type { FeedbackRating } from '@/types/feedback'
 import type { ModelProfile } from '@/types/modelProfile'
 import ModelPicker from '@/components/model/ModelPicker.vue'
 import ModelProfileDialog from '@/components/model/ModelProfileDialog.vue'
@@ -59,6 +74,17 @@ const messages = ref<ChatMessage[]>([])
 const activeId = ref<number | null>(props.conversationId ?? null)
 const activeTitle = ref<string | null>(null)
 const currentRun = ref<AgentRunDetail | null>(null)
+/** 当前打开的会话（含锁定模型与有效默认） */
+const activeConversation = computed(
+  () => conversations.value.find((item) => item.id === activeId.value) ?? null,
+)
+/** 会话锁定模型弹窗 */
+const lockDialogVisible = ref(false)
+const lockTarget = ref<ConversationItem | null>(null)
+const lockSelection = ref(0)
+const lockSaving = ref(false)
+/** 当前会话已评价消息：messageId -> GOOD/BAD */
+const feedbackMap = ref<Record<number, FeedbackRating>>({})
 const loadingList = ref(false)
 const loadingMessages = ref(false)
 const sending = ref(false)
@@ -68,13 +94,27 @@ const errorMessage = ref('')
 const input = ref('')
 const sideTab = ref<'citations' | 'agent' | 'glossary'>('citations')
 const chatBody = ref<HTMLElement | null>(null)
+/** 生成开始 30s 仍未出首字时提示响应较慢，出字或结束后清除 */
+const slowResponse = ref(false)
+let slowTimer: number | undefined
+/** 本次提问的预计消耗：输入或模型变化后防抖查询 */
+const usageEstimate = ref<UsageEstimateResult | null>(null)
+let estimateTimer: number | undefined
 
-/** 模型切换：0 表示平台默认；其余为用户 BYOK 档案 */
-const modelProfiles = ref<ModelProfile[]>([])
-const selectedProfileId = ref(0)
-const loadingProfiles = ref(false)
-/** 模型快速添加弹窗：与 AI 设置页共用同一表单组件 */
+/** 模型状态统一由 Pinia store 维护：0 表示平台默认，其余为用户 BYOK 档案 */
+const modelStore = useModelStore()
+const {
+  profiles: modelProfiles,
+  loading: loadingProfiles,
+  selectedProfileId,
+  demoMode,
+  catalog: modelCatalog,
+  modelStatus,
+  error: modelStoreError,
+} = storeToRefs(modelStore)
+/** 模型快速添加/编辑弹窗：与 AI 设置页共用同一表单组件 */
 const profileDialogVisible = ref(false)
+const editingProfile = ref<ModelProfile | null>(null)
 
 /** 会话面板筛选条件，全部由服务端过滤与排序 */
 const keyword = ref('')
@@ -147,15 +187,65 @@ const traceStage = computed(() => {
 const canSend = computed(
   () => activeId.value !== null && input.value.trim().length > 0 && !sending.value && !running.value,
 )
+/** 本次运行耗时（秒，保留一位小数），用于用量徽章 */
+const runDurationSeconds = computed<number | null>(() => {
+  const start = currentRun.value?.startedAt
+  const end = currentRun.value?.endedAt
+  if (!start || !end) {
+    return null
+  }
+  const ms = Date.parse(end) - Date.parse(start)
+  if (!Number.isFinite(ms) || ms < 0) {
+    return null
+  }
+  return Math.round(ms / 100) / 10
+})
 const usageText = computed(() => {
   const usage = currentRun.value?.usage
   if (!usage) {
     return ''
   }
+  const parts: string[] = []
+  if (usage.modelName) {
+    parts.push(usage.modelName)
+  }
+  if (runDurationSeconds.value !== null) {
+    parts.push(`${runDurationSeconds.value}s`)
+  }
   const total = (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0)
   const yuan = ((usage.costMicros ?? 0) / 1_000_000).toFixed(4)
   const source = usage.billSource === 'BYOK' ? 'BYOK' : '平台额度'
-  return `${source} · ${total} tokens · ¥${yuan}`
+  parts.push(`${total} tokens`, `¥${yuan}`, source)
+  if (usage.fallback) {
+    parts.push('已自动回退到平台模型')
+  }
+  return parts.join(' · ')
+})
+/** 当前运行的可读错误与建议，用于失败回答气泡 */
+const runErrorText = computed(() => {
+  if (!chatRun.errorMessage.value) {
+    return ''
+  }
+  const suggestion = chatRun.errorSuggestion.value
+  return suggestion
+    ? `${chatRun.errorMessage.value}；建议：${suggestion}`
+    : chatRun.errorMessage.value
+})
+/** 预计消耗：复用后端预估接口，展示 tokens、费用、计费来源与倍率 */
+const estimateText = computed(() => {
+  const estimate = usageEstimate.value
+  if (!estimate || !input.value.trim()) {
+    return ''
+  }
+  const yuan = (estimate.estimatedCostMicros / 1_000_000).toFixed(4)
+  const parts = [`预计 ${estimate.estimatedTotalTokens} tokens`, `¥${yuan}`]
+  parts.push(estimate.billSource === 'BYOK' ? 'BYOK 不计平台额度' : '平台额度')
+  if (estimate.free) {
+    parts.push('限时免费')
+  } else if (estimate.multiplierBp !== 10_000) {
+    parts.push(`倍率 ${estimate.multiplierBp / 10_000}x`)
+  }
+  return parts.join(' · ')
 })
 
 function normalizeToolStatus(status: string): ToolCallView['status'] {
@@ -190,6 +280,14 @@ function displayCitations(message: ChatMessage): CitationItem[] {
 
 function isStreaming(message: ChatMessage): boolean {
   return running.value && message.agentRunId !== null && message.agentRunId === chatRun.runId.value
+}
+
+/** 失败回答只展示当前运行的可读原因，历史失败不强行回填 */
+function failureText(message: ChatMessage): string {
+  if (message.status !== 'FAILED' || message.agentRunId === null) {
+    return ''
+  }
+  return message.agentRunId === chatRun.runId.value ? runErrorText.value : ''
 }
 
 /** 列表查询条件：搜索/收藏/分类都交给服务端，前端只透传 */
@@ -256,7 +354,9 @@ async function selectConversation(conversationId: number): Promise<void> {
   }
   const target = conversations.value.find((item) => item.id === conversationId)
   activeTitle.value = target?.title ?? null
+  selectedProfileId.value = target?.effectiveModelProfileId ?? 0
   chatRun.reset()
+  feedbackMap.value = {}
   activeId.value = conversationId
   emit('select-conversation', conversationId)
   await loadMessages(conversationId)
@@ -265,9 +365,15 @@ async function selectConversation(conversationId: number): Promise<void> {
 async function loadMessages(conversationId: number): Promise<void> {
   loadingMessages.value = true
   errorMessage.value = ''
+  // 会话切换/刷新后，输入区选择与后端解析的有效默认保持一致
+  const conversation = conversations.value.find((item) => item.id === conversationId)
+  if (conversation) {
+    selectedProfileId.value = conversation.effectiveModelProfileId ?? 0
+  }
   try {
     const result = await fetchMessages(conversationId)
     messages.value = result.records
+    void loadConversationFeedback(conversationId)
     const lastAssistant = [...result.records]
       .reverse()
       .find((item) => item.role === 'ASSISTANT' && item.agentRunId !== null)
@@ -300,6 +406,39 @@ async function refreshRunState(): Promise<void> {
   await loadConversationsQuiet()
 }
 
+/** 加载当前用户对会话内回答的评价，失败的旧状态不阻断消息展示 */
+async function loadConversationFeedback(conversationId: number): Promise<void> {
+  try {
+    const rows = await fetchConversationFeedback(conversationId)
+    const map: Record<number, FeedbackRating> = {}
+    rows.forEach((row) => {
+      map[row.messageId] = row.rating
+    })
+    feedbackMap.value = map
+  } catch {
+    feedbackMap.value = {}
+  }
+}
+
+/** 点赞/点踩：再次点击同一评价即取消 */
+async function handleFeedback(message: ChatMessage, rating: FeedbackRating): Promise<void> {
+  try {
+    if (feedbackMap.value[message.id] === rating) {
+      await cancelAnswerFeedback(message.id)
+      const next = { ...feedbackMap.value }
+      delete next[message.id]
+      feedbackMap.value = next
+      ElMessage.success('已取消评价')
+      return
+    }
+    await submitAnswerFeedback(message.id, rating)
+    feedbackMap.value = { ...feedbackMap.value, [message.id]: rating }
+    ElMessage.success(rating === 'GOOD' ? '已标记为有帮助' : '已标记为需改进')
+  } catch (error) {
+    ElMessage.error(messageOf(error, '评价提交失败，请稍后重试'))
+  }
+}
+
 async function handleSend(): Promise<void> {
   if (!canSend.value || activeId.value === null) {
     return
@@ -320,42 +459,166 @@ async function handleSend(): Promise<void> {
   }
 }
 
-/** 模型档案只加载当前用户可见项；默认选中用户标记的默认档案 */
+/** 模型档案由 store 统一加载：默认选中账号默认模型，选择失效时自动回落 */
 async function loadModelProfiles(): Promise<void> {
-  loadingProfiles.value = true
+  await modelStore.refresh()
+}
+
+/** 演示模式切换：后端记录为手动设置，开启后所有调用强制离线 */
+async function handleDemoModeChange(enabled: boolean): Promise<void> {
   try {
-    modelProfiles.value = await fetchModelProfiles()
-    const preferred = modelProfiles.value.find((profile) => profile.isDefault)
-    if (preferred) {
-      selectedProfileId.value = preferred.id
-    }
-  } catch {
-    modelProfiles.value = []
-  } finally {
-    loadingProfiles.value = false
+    const preference = await modelStore.toggleDemoMode(enabled)
+    ElMessage.success(
+      preference.demoMode ? '已开启离线演示，不调用真实模型' : '已切换为真实调用',
+    )
+  } catch (error) {
+    ElMessage.error(messageOf(error, '演示模式切换失败，请稍后重试'))
   }
 }
 
 function handleProfileChange(): void {
-  if (messages.value.length > 0) {
-    ElMessage.info('已切换模型，下一次提问将使用新模型（历史上下文会重新发送）')
-  }
+  ElMessage.info('已切换，下一次提问生效（历史上下文将重发）')
 }
 
-/** 模型面板选中：同一模型不重复提示 */
-function selectProfile(id: number): void {
+/** 模型面板选中：会话锁定后切换会同步更新锁定；未锁定时仅影响下一次提问 */
+async function selectProfile(id: number): Promise<void> {
   if (id === selectedProfileId.value) {
     return
+  }
+  const conversation = activeConversation.value
+  if (conversation && conversation.modelProfileId !== null) {
+    try {
+      await ElMessageBox.confirm(
+        '该会话已锁定模型，切换将同步更新会话锁定，后续提问都使用新模型。',
+        '更新会话锁定',
+        { type: 'warning', confirmButtonText: '更新锁定', cancelButtonText: '取消' },
+      )
+    } catch {
+      return
+    }
+    const previous = selectedProfileId.value
+    try {
+      const updated = await lockConversationModel(conversation.id, id === 0 ? null : id)
+      applyConversationModel(updated)
+      selectedProfileId.value = updated.effectiveModelProfileId ?? 0
+      ElMessage.success(id === 0 ? '已解除会话锁定，后续使用默认模型' : '会话模型已更新并锁定')
+    } catch (error) {
+      selectedProfileId.value = previous
+      ElMessage.error(messageOf(error, '更新会话锁定失败，请稍后重试'))
+    }
+    return
+  }
+  if (running.value) {
+    try {
+      await ElMessageBox.confirm(
+        '当前回答仍在生成，切换模型只影响下一次提问，是否继续切换？',
+        '切换模型',
+        { type: 'warning', confirmButtonText: '切换', cancelButtonText: '取消' },
+      )
+    } catch {
+      return
+    }
   }
   selectedProfileId.value = id
   handleProfileChange()
 }
 
+/** 会话锁定变更后同步列表项，保持标签与有效默认一致 */
+function applyConversationModel(updated: ConversationItem): void {
+  conversations.value = conversations.value.map((item) =>
+    item.id === updated.id
+      ? {
+          ...item,
+          modelProfileId: updated.modelProfileId,
+          effectiveModelProfileId: updated.effectiveModelProfileId,
+        }
+      : item,
+  )
+}
+
+function openLockDialog(conversation: ConversationItem): void {
+  lockTarget.value = conversation
+  lockSelection.value = conversation.modelProfileId ?? 0
+  lockDialogVisible.value = true
+}
+
+/** 锁定弹窗：0 表示解除锁定，其余表示锁定到该档案 */
+async function handleLockModel(): Promise<void> {
+  const target = lockTarget.value
+  if (!target) {
+    return
+  }
+  lockSaving.value = true
+  const previous = selectedProfileId.value
+  try {
+    const updated = await lockConversationModel(
+      target.id,
+      lockSelection.value === 0 ? null : lockSelection.value,
+    )
+    applyConversationModel(updated)
+    if (updated.id === activeId.value) {
+      selectedProfileId.value = updated.effectiveModelProfileId ?? 0
+    }
+    ElMessage.success(lockSelection.value === 0 ? '已解除会话锁定' : '会话模型已锁定')
+    lockDialogVisible.value = false
+  } catch (error) {
+    selectedProfileId.value = previous
+    ElMessage.error(messageOf(error, '锁定失败，请稍后重试'))
+  } finally {
+    lockSaving.value = false
+  }
+}
+
+/** 打开新增模型弹窗，确保不会复用上一次编辑对象 */
+function openProfileAdd(): void {
+  editingProfile.value = null
+  profileDialogVisible.value = true
+}
+
+/** 在模型面板中直接编辑某条档案 */
+function handleProfileEdit(profile: ModelProfile): void {
+  editingProfile.value = profile
+  profileDialogVisible.value = true
+}
+
+/** 模型面板快捷测试：成功后刷新健康状态 */
+async function handleProfileTest(profile: ModelProfile): Promise<void> {
+  try {
+    const result = await testModelProfile(profile.id)
+    if (result.demoModeDisabled) {
+      await modelStore.loadPreference()
+    }
+    ElMessage.success(`连通成功：${result.modelName}，${result.latencyMs}ms`)
+    await modelStore.refresh()
+  } catch (error) {
+    ElMessage.error(messageOf(error, '连通性测试失败'))
+  }
+}
+
 /** 新模型添加成功后刷新列表并立即切换到该模型 */
 async function handleProfileSaved(saved: ModelProfile): Promise<void> {
+  editingProfile.value = null
   await loadModelProfiles()
   selectedProfileId.value = saved.id
   handleProfileChange()
+}
+
+/** 账号级默认模型：设为默认后新会话自动使用；id=0 表示恢复平台默认 */
+async function handleSetDefaultModel(id: number): Promise<void> {
+  try {
+    if (id === 0) {
+      await clearDefaultModelProfile()
+      ElMessage.success('已恢复平台默认模型')
+    } else {
+      await setDefaultModelProfile(id)
+      ElMessage.success('已设为默认模型，新会话将自动使用')
+    }
+    await loadModelProfiles()
+    // 恢复平台默认时当前选择同步回到平台，避免刷新后仍停留在旧档案
+    modelStore.select(id)
+  } catch (error) {
+    ElMessage.error(messageOf(error, '默认模型设置失败，请稍后重试'))
+  }
 }
 
 async function handleStop(): Promise<void> {
@@ -477,6 +740,7 @@ async function handleCreate(): Promise<void> {
     chatRun.reset()
     activeId.value = conversation.id
     activeTitle.value = conversation.title
+    selectedProfileId.value = conversation.effectiveModelProfileId ?? 0
     emit('select-conversation', conversation.id)
     await loadMessages(conversation.id)
   } catch (error) {
@@ -570,6 +834,7 @@ async function handleDelete(conversationId: number): Promise<void> {
       chatRun.reset()
       messages.value = []
       currentRun.value = null
+      feedbackMap.value = {}
       activeId.value = null
       activeTitle.value = null
     }
@@ -595,6 +860,8 @@ function handleConversationCommand(conversation: ConversationItem, command: unkn
     void toggleFavorite(conversation)
   } else if (command === 'category') {
     void handleCategoryConversation(conversation)
+  } else if (command === 'lock-model') {
+    openLockDialog(conversation)
   } else if (command === 'delete') {
     void handleDelete(conversation.id)
   }
@@ -608,9 +875,28 @@ function scrollToBottom(): void {
   })
 }
 
+/** 开始计时：30s 内未收到任何正文则提示响应较慢 */
+function startSlowTimer(): void {
+  clearSlowTimer()
+  slowTimer = window.setTimeout(() => {
+    slowResponse.value = true
+  }, 30_000)
+}
+
+function clearSlowTimer(): void {
+  window.clearTimeout(slowTimer)
+  slowTimer = undefined
+  slowResponse.value = false
+}
+
 watch(
   () => chatRun.running.value,
   (value) => {
+    if (value) {
+      startSlowTimer()
+    } else {
+      clearSlowTimer()
+    }
     if (!value && chatRun.runId.value !== null) {
       void refreshRunState()
     }
@@ -619,16 +905,24 @@ watch(
 
 watch(
   () => chatRun.content.value,
-  () => scrollToBottom(),
+  (value) => {
+    if (value) {
+      clearSlowTimer()
+    }
+    scrollToBottom()
+  },
 )
 
 watch(
   () => props.conversationId,
   (value) => {
     if (value !== undefined && value !== activeId.value) {
-      activeTitle.value = conversations.value.find((item) => item.id === value)?.title ?? null
+      const target = conversations.value.find((item) => item.id === value)
+      activeTitle.value = target?.title ?? null
       chatRun.reset()
+      feedbackMap.value = {}
       activeId.value = value
+      selectedProfileId.value = target?.effectiveModelProfileId ?? 0
       void loadMessages(value)
     }
   },
@@ -651,12 +945,38 @@ watch([favoriteOnly, categoryFilter], () => {
   void loadConversations()
 })
 
+/** 输入或模型变化后防抖查询预计消耗，失败静默降级 */
+watch([input, selectedProfileId], () => {
+  window.clearTimeout(estimateTimer)
+  const text = input.value.trim()
+  if (!text || activeId.value === null) {
+    usageEstimate.value = null
+    return
+  }
+  estimateTimer = window.setTimeout(() => {
+    void refreshEstimate(text)
+  }, 600)
+})
+
+async function refreshEstimate(text: string): Promise<void> {
+  try {
+    usageEstimate.value = await estimateChatUsage(text, selectedProfileId.value || null)
+  } catch {
+    usageEstimate.value = null
+  }
+}
+
 onBeforeUnmount(() => {
   window.clearTimeout(keywordTimer)
+  window.clearTimeout(estimateTimer)
+  clearSlowTimer()
 })
 
 onMounted(async () => {
   void loadModelProfiles()
+  void modelStore.loadPreference()
+  void modelStore.loadCatalog()
+  void modelStore.loadModelStatus()
   void loadCategories()
   await loadConversations()
   if (activeId.value !== null) {
@@ -747,6 +1067,7 @@ onMounted(async () => {
                     {{ conversation.isFavorite === 1 ? '取消收藏' : '收藏' }}
                   </el-dropdown-item>
                   <el-dropdown-item command="category">设置分类</el-dropdown-item>
+                  <el-dropdown-item command="lock-model">锁定模型</el-dropdown-item>
                   <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
@@ -810,12 +1131,15 @@ onMounted(async () => {
             :content="displayContent(message)"
             :citations="displayCitations(message)"
             :glossary-hits="message.id === lastAssistantId ? restatedHits : []"
+            :error-text="failureText(message)"
+            :feedback="feedbackMap[message.id] ?? null"
             :is-last-assistant="message.id === lastAssistantId"
             :streaming="isStreaming(message)"
             :stage-label="stageLabel"
             @regenerate="handleRegenerate"
             @save="handleSave"
             @jump="handleJump"
+            @feedback="handleFeedback"
           />
         </div>
       </div>
@@ -828,6 +1152,10 @@ onMounted(async () => {
             确认保存
           </el-button>
         </div>
+      </div>
+
+      <div v-if="slowResponse && running" class="slow-hint">
+        <span>响应较慢，可继续等待、点击「停止生成」，或切换模型后重试。</span>
       </div>
 
       <div class="chat-input">
@@ -848,11 +1176,27 @@ onMounted(async () => {
               :model-value="selectedProfileId"
               :profiles="modelProfiles"
               :loading="loadingProfiles"
+              :demo-mode="demoMode"
+              :catalog="modelCatalog"
+              :status="modelStatus"
+              :error="modelStoreError"
               @update:model-value="selectProfile"
-              @add="profileDialogVisible = true"
+              @update:demo-mode="handleDemoModeChange"
+              @add="openProfileAdd"
               @manage="router.push('/settings/ai')"
+              @set-default="handleSetDefaultModel"
+              @retry="loadModelProfiles"
+              @test="handleProfileTest"
+              @edit="handleProfileEdit"
             />
             <span class="input-hint">Enter 发送，Shift + Enter 换行</span>
+            <span
+              v-if="estimateText"
+              class="estimate-hint"
+              :data-feature="AGENT_FEATURES.usageBill"
+            >
+              {{ estimateText }}
+            </span>
           </div>
           <el-button
             v-if="running"
@@ -939,7 +1283,30 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
-    <ModelProfileDialog v-model="profileDialogVisible" @saved="handleProfileSaved" />
+    <el-dialog v-model="lockDialogVisible" title="会话锁定模型" width="440px">
+      <p class="lock-desc">
+        锁定后该会话的所有提问都使用所选模型；输入区切换会二次确认并同步更新锁定。
+      </p>
+      <el-select v-model="lockSelection" class="lock-select" placeholder="选择模型">
+        <el-option :value="0" label="平台默认（解除锁定）" />
+        <el-option
+          v-for="profile in modelProfiles.filter((item) => item.status === 'ACTIVE')"
+          :key="profile.id"
+          :value="profile.id"
+          :label="`${profile.name} · ${profile.modelName}`"
+        />
+      </el-select>
+      <template #footer>
+        <el-button @click="lockDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="lockSaving" @click="handleLockModel">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <ModelProfileDialog
+      v-model="profileDialogVisible"
+      :profile="editingProfile"
+      @saved="handleProfileSaved"
+    />
   </section>
 </template>
 
@@ -1220,6 +1587,30 @@ onMounted(async () => {
 .confirm-actions {
   display: flex;
   gap: var(--space-2);
+}
+
+.slow-hint {
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--font-size-xs);
+  color: var(--color-warning);
+  background-color: var(--color-bg-page);
+  border-top: 1px solid var(--color-border);
+}
+
+.estimate-hint {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.lock-desc {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+}
+
+.lock-select {
+  width: 100%;
 }
 
 .chat-input {

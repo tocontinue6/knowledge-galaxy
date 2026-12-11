@@ -208,6 +208,18 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '额度管理', requiresAdmin: true },
       },
       {
+        path: 'admin/model-catalog',
+        name: 'admin-model-catalog',
+        component: () => import('@/views/admin/ModelCatalogView.vue'),
+        meta: { title: '模型目录', requiresAdmin: true },
+      },
+      {
+        path: 'admin/observability',
+        name: 'admin-observability',
+        component: () => import('@/views/admin/AdminObservabilityView.vue'),
+        meta: { title: '模型可观测性', requiresAdmin: true },
+      },
+      {
         path: 'admin/users',
         name: 'admin-users',
         component: () => import('@/views/admin/UserAdminView.vue'),

@@ -11,6 +11,8 @@ public record ProjectResponse(
         String name,
         String description,
         String researchField,
+        /** 项目默认模型；null 表示未设置 */
+        Long defaultModelProfileId,
         String status,
         LocalDate startDate,
         LocalDate endDate,

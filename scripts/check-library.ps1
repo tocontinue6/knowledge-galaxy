@@ -65,7 +65,7 @@ function Wait-FileStatus {
 
 Write-Host '==== 文献中心自检 ====' -ForegroundColor Cyan
 
-$sample = Join-Path $FixtureDir 'sample.pdf'
+$sample = Join-Path $FixtureDir 'sample-rich.pdf'
 if (-not (Test-Path $sample)) { Write-Host "缺少夹具：$sample" -ForegroundColor Red; exit 2 }
 
 $login = Send-Json -Method 'POST' -Path '/api/v1/auth/login' -Body @{ email = 'demo@research.local'; password = 'Demo@123456' }
@@ -91,7 +91,7 @@ $item = @($listA.Body.data.records)[0]
 Check '项目文献列表' ($listA.Status -eq 200 -and $item.paperId -eq $paperId -and $item.readingStatus -eq 'UNREAD') ("records={0} status={1}" -f @($listA.Body.data.records).Count, $item.readingStatus)
 
 # 关键字与状态筛选
-$kw = Send-Json -Method 'GET' -Path "/api/v1/projects/$projectA/papers?keyword=sample&pageNum=1&pageSize=20" -Token $token
+$kw = Send-Json -Method 'GET' -Path "/api/v1/projects/$projectA/papers?keyword=SciRet&pageNum=1&pageSize=20" -Token $token
 $kwMiss = Send-Json -Method 'GET' -Path "/api/v1/projects/$projectA/papers?keyword=nonexistent&pageNum=1&pageSize=20" -Token $token
 Check '关键字筛选生效' ($kw.Status -eq 200 -and @($kw.Body.data.records).Count -eq 1 -and @($kwMiss.Body.data.records).Count -eq 0) ("hit={0} miss={1}" -f @($kw.Body.data.records).Count, @($kwMiss.Body.data.records).Count)
 

@@ -11,6 +11,7 @@ import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.mapper.PaperPageMapper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
 import com.researchos.model.ModelProfile;
+import com.researchos.model.ModelCatalogService;
 import com.researchos.model.ModelProperties;
 import com.researchos.model.mapper.ModelProfileMapper;
 import com.researchos.project.Project;
@@ -18,6 +19,7 @@ import com.researchos.project.mapper.ProjectMapper;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -41,11 +43,12 @@ public class UsageEstimator {
     private final ModelProfileMapper modelProfileMapper;
     private final ModelProperties modelProperties;
     private final AgentUsageProperties usageProperties;
+    private final ModelCatalogService modelCatalogService;
 
     public UsageEstimator(PaperMapper paperMapper, PaperPageMapper paperPageMapper,
                           ProjectPaperMapper projectPaperMapper, ProjectMapper projectMapper,
                           ModelProfileMapper modelProfileMapper, ModelProperties modelProperties,
-                          AgentUsageProperties usageProperties) {
+                          AgentUsageProperties usageProperties, ModelCatalogService modelCatalogService) {
         this.paperMapper = paperMapper;
         this.paperPageMapper = paperPageMapper;
         this.projectPaperMapper = projectPaperMapper;
@@ -53,6 +56,7 @@ public class UsageEstimator {
         this.modelProfileMapper = modelProfileMapper;
         this.modelProperties = modelProperties;
         this.usageProperties = usageProperties;
+        this.modelCatalogService = modelCatalogService;
     }
 
     public UsageEstimateResponse estimate(Long userId, UsageEstimateRequest request) {
@@ -88,8 +92,10 @@ public class UsageEstimator {
         }
 
         ProfilePricing pricing = resolvePricing(userId, request.modelProfileId());
-        long costMicros = (promptTokens * pricing.inputPriceMicros()
-                + completionTokens * pricing.outputPriceMicros()) / 1000;
+        long costMicros = pricing.free() ? 0L
+                : (promptTokens * pricing.inputPriceMicros()
+                        + completionTokens * pricing.outputPriceMicros())
+                        * pricing.multiplierBp() / 10_000_000L;
         int threshold = usageProperties.getUsageThresholdTokens();
         int total = promptTokens + completionTokens;
         return new UsageEstimateResponse(
@@ -104,7 +110,9 @@ public class UsageEstimator {
                 pricing.billSource(),
                 threshold,
                 total > threshold,
-                pricing.modelName());
+                pricing.modelName(),
+                pricing.multiplierBp(),
+                pricing.free());
     }
 
     private String normalizeAction(String raw) {
@@ -175,9 +183,20 @@ public class UsageEstimator {
 
     private ProfilePricing resolvePricing(Long userId, Long modelProfileId) {
         if (modelProfileId == null) {
+            long inputMicros = modelProperties.getInputPriceMicros();
+            long outputMicros = modelProperties.getOutputPriceMicros();
+            int multiplierBp = 10_000;
+            boolean free = false;
+            Optional<ModelCatalogService.PlatformPricing> catalog =
+                    modelCatalogService.platformPricing(modelProperties.getChatModel());
+            if (catalog.isPresent()) {
+                inputMicros = catalog.get().inputPriceMicros();
+                outputMicros = catalog.get().outputPriceMicros();
+                multiplierBp = catalog.get().multiplierBp();
+                free = catalog.get().free();
+            }
             return new ProfilePricing(null, modelProperties.getChatModel(),
-                    modelProperties.getInputPriceMicros(), modelProperties.getOutputPriceMicros(),
-                    "PLATFORM");
+                    inputMicros, outputMicros, "PLATFORM", multiplierBp, free);
         }
         ModelProfile profile = modelProfileMapper.selectOne(new LambdaQueryWrapper<ModelProfile>()
                 .eq(ModelProfile::getId, modelProfileId)
@@ -195,7 +214,7 @@ public class UsageEstimator {
         return new ProfilePricing(profile.getId(), profile.getModelName(),
                 profile.getInputPriceMicros() == null ? 0L : profile.getInputPriceMicros(),
                 profile.getOutputPriceMicros() == null ? 0L : profile.getOutputPriceMicros(),
-                billSource);
+                billSource, 10_000, false);
     }
 
     private int clamp(int value, int min, int max) {
@@ -203,6 +222,7 @@ public class UsageEstimator {
     }
 
     private record ProfilePricing(Long profileId, String modelName, long inputPriceMicros,
-                                  long outputPriceMicros, String billSource) {
+                                  long outputPriceMicros, String billSource,
+                                  int multiplierBp, boolean free) {
     }
 }

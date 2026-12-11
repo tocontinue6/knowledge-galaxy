@@ -12,7 +12,7 @@ import com.researchos.literature.PaperService;
 import com.researchos.literature.analysis.LiteratureAnalysisService;
 import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
-import com.researchos.model.ModelClient;
+import com.researchos.model.EffectiveModelResolver;
 import com.researchos.model.PromptTemplates;
 import com.researchos.project.ProjectAccessGuard;
 import com.researchos.task.TaskRecord;
@@ -53,15 +53,16 @@ public class KnowledgeExtractionService {
     private final KnowledgeItemMapper itemMapper;
     private final KnowledgeSourceMapper sourceMapper;
     private final LiteratureAnalysisService analysisService;
-    private final ModelClient modelClient;
     private final PromptTemplates promptTemplates;
     private final TaskService taskService;
+    private final EffectiveModelResolver modelResolver;
 
     public KnowledgeExtractionService(ProjectAccessGuard accessGuard, PaperService paperService,
                                       PaperMapper paperMapper, ProjectPaperMapper projectPaperMapper,
                                       KnowledgeItemMapper itemMapper, KnowledgeSourceMapper sourceMapper,
-                                      LiteratureAnalysisService analysisService, ModelClient modelClient,
-                                      PromptTemplates promptTemplates, TaskService taskService) {
+                                      LiteratureAnalysisService analysisService,
+                                      PromptTemplates promptTemplates, TaskService taskService,
+                                      EffectiveModelResolver modelResolver) {
         this.accessGuard = accessGuard;
         this.paperService = paperService;
         this.paperMapper = paperMapper;
@@ -69,9 +70,9 @@ public class KnowledgeExtractionService {
         this.itemMapper = itemMapper;
         this.sourceMapper = sourceMapper;
         this.analysisService = analysisService;
-        this.modelClient = modelClient;
         this.promptTemplates = promptTemplates;
         this.taskService = taskService;
+        this.modelResolver = modelResolver;
     }
 
     /**
@@ -90,28 +91,33 @@ public class KnowledgeExtractionService {
         if (linked == null || linked == 0) {
             throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "该文献不属于当前项目");
         }
-        return taskService.createKnowledgeTask(projectId, userId, paperId);
+        Long modelProfileId = modelResolver.resolveProfileId(userId, null, projectId, null);
+        return taskService.createKnowledgeTask(projectId, userId, paperId, modelProfileId);
     }
 
     /**
      * 任务执行入口，返回写入的候选知识条数。
      */
     @Transactional(rollbackFor = Exception.class)
-    public int extractForTask(Long projectId, Long paperId, Long userId) {
+    public int extractForTask(Long projectId, Long paperId, Long userId, Long modelProfileId) {
         Paper paper = paperMapper.selectById(paperId);
         if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
             throw new BusinessException(ResultCode.NOT_FOUND, "文献不存在或已删除");
         }
+        EffectiveModelResolver.ResolvedModel model =
+                modelResolver.resolveSnapshot(userId, modelProfileId);
+        log.info("知识抽取使用模型 paperId={} profileId={} modelName={} billSource={}",
+                paperId, model.profileId(), model.modelName(), model.billSource());
         String context = analysisService.contextForPaper(paperId, CONTEXT_CHARS);
         String userPrompt = "论文ID：" + paperId + "\n"
                 + "标题：" + safe(paper.getTitle()) + "\n"
                 + "摘要：" + safe(paper.getAbstractText()) + "\n"
                 + "正文（含物理页标记）：\n" + context;
 
-        String raw = modelClient.complete(promptTemplates.knowledge(), userPrompt);
+        String raw = model.client().complete(promptTemplates.knowledge(), userPrompt);
         List<Map<String, Object>> items = parseItems(raw);
         if (items.isEmpty()) {
-            raw = modelClient.complete(promptTemplates.knowledge(), userPrompt);
+            raw = model.client().complete(promptTemplates.knowledge(), userPrompt);
             items = parseItems(raw);
         }
         if (items.isEmpty()) {

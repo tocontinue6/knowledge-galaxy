@@ -56,6 +56,8 @@ app:
   # BYOK 密钥加密主密钥：生产必须配置 32 字节 Base64，缺失时启动失败
   security:
     secret-key: ${APP_SECRET_KEY:}
+    # 允许跨域的前端来源，逗号分隔；默认仅本机开发端口，部署时改为正式域名
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
   # Agent 用量预算：超过阈值需要用户二次确认
   agent:
     usage-threshold-tokens: ${AGENT_USAGE_THRESHOLD_TOKENS:8000}

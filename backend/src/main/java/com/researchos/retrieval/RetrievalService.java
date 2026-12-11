@@ -9,6 +9,7 @@ import com.researchos.model.EmbeddingClient;
 import com.researchos.project.ProjectAccessGuard;
 import com.researchos.retrieval.dto.RetrievalItem;
 import com.researchos.retrieval.dto.RetrievalPreviewResponse;
+import com.researchos.retrieval.embedding.EmbeddingClientResolver;
 import com.researchos.retrieval.keyword.KeywordStore;
 import com.researchos.retrieval.vector.VectorStore;
 import org.slf4j.Logger;
@@ -38,16 +39,16 @@ public class RetrievalService {
     private static final double KNOWLEDGE_KEYWORD_SCORE = 0.9;
 
     private final ProjectAccessGuard accessGuard;
-    private final EmbeddingClient embeddingClient;
+    private final EmbeddingClientResolver clientResolver;
     private final KeywordStore keywordStore;
     private final VectorStore vectorStore;
     private final KnowledgeItemMapper knowledgeItemMapper;
 
-    public RetrievalService(ProjectAccessGuard accessGuard, EmbeddingClient embeddingClient,
+    public RetrievalService(ProjectAccessGuard accessGuard, EmbeddingClientResolver clientResolver,
                             KeywordStore keywordStore, VectorStore vectorStore,
                             KnowledgeItemMapper knowledgeItemMapper) {
         this.accessGuard = accessGuard;
-        this.embeddingClient = embeddingClient;
+        this.clientResolver = clientResolver;
         this.keywordStore = keywordStore;
         this.vectorStore = vectorStore;
         this.knowledgeItemMapper = knowledgeItemMapper;
@@ -72,6 +73,8 @@ public class RetrievalService {
         }
         int limit = Math.max(1, Math.min(topK, MAX_TOP_K));
         int candidateLimit = limit * CANDIDATE_FACTOR;
+        // 查询向量与建库向量必须同源：按用户解析其选定的向量档案
+        EmbeddingClient embeddingClient = clientResolver.resolve(userId);
 
         boolean vectorReady = vectorStore.hasVectors(projectId);
         float[] queryVector = null;
@@ -106,7 +109,7 @@ public class RetrievalService {
         for (KnowledgeItem item : approvedKnowledge(projectId, keyword, limit)) {
             Candidate candidate = Candidate.fromKnowledge(item);
             candidate.keywordScore = KNOWLEDGE_KEYWORD_SCORE;
-            candidate.vectorScore = queryVector == null ? 0 : knowledgeVector(queryVector, item);
+            candidate.vectorScore = queryVector == null ? 0 : knowledgeVector(queryVector, item, embeddingClient);
             candidates.put("KNOWLEDGE:" + item.getId(), candidate);
         }
 
@@ -136,7 +139,7 @@ public class RetrievalService {
                 .last("LIMIT " + limit));
     }
 
-    private double knowledgeVector(float[] queryVector, KnowledgeItem item) {
+    private double knowledgeVector(float[] queryVector, KnowledgeItem item, EmbeddingClient embeddingClient) {
         try {
             String text = (item.getTitle() == null ? "" : item.getTitle()) + "\n"
                     + (item.getContent() == null ? "" : item.getContent());

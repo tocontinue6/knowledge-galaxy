@@ -18,9 +18,15 @@ public class RunUsage {
     private Long runId;
     private Long taskId;
     private Long userId;
+    /** 所属项目：用于按项目统计，未绑定项目为空 */
+    private Long projectId;
     private Long modelProfileId;
     private String billSource;
+    /** 账单倍率快照，万分比；历史行为 10000（1 倍） */
+    private Integer multiplierBp;
     private String modelName;
+    /** 1=本次用量由主模型失败自动回退平台产生 */
+    private Integer fallback;
     private String action;
     private Integer promptTokens;
     private Integer completionTokens;
@@ -59,6 +65,14 @@ public class RunUsage {
         this.userId = userId;
     }
 
+    public Long getProjectId() {
+        return projectId;
+    }
+
+    public void setProjectId(Long projectId) {
+        this.projectId = projectId;
+    }
+
     public Long getModelProfileId() {
         return modelProfileId;
     }
@@ -79,8 +93,24 @@ public class RunUsage {
         return modelName;
     }
 
+    public Integer getMultiplierBp() {
+        return multiplierBp;
+    }
+
+    public void setMultiplierBp(Integer multiplierBp) {
+        this.multiplierBp = multiplierBp;
+    }
+
     public void setModelName(String modelName) {
         this.modelName = modelName;
+    }
+
+    public Integer getFallback() {
+        return fallback;
+    }
+
+    public void setFallback(Integer fallback) {
+        this.fallback = fallback;
     }
 
     public String getAction() {

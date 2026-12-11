@@ -19,6 +19,12 @@ export interface MyQuota {
   periodStart: string
   periodEnd: string
   recentUsage: QuotaUsageItem[]
+  /** 每月平台模型免费 token 池，0 表示未启用 */
+  freeTokens: number
+  /** 当月平台模型已用 token 数 */
+  usedPlatformTokens: number
+  /** 免费池是否已用尽（仅提示，不阻断调用） */
+  freeTokensExhausted: boolean
 }
 
 /** AI 套餐，与后端 PlanResponse 一致 */

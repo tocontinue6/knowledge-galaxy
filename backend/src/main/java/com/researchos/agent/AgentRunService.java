@@ -188,7 +188,8 @@ public class AgentRunService {
         RunUsage usage = runUsageService.latestByRun(runId);
         AgentRunUsageResponse usageResponse = usage == null ? null
                 : new AgentRunUsageResponse(usage.getPromptTokens(), usage.getCompletionTokens(),
-                        usage.getCostMicros(), usage.getBillSource(), usage.getModelName());
+                        usage.getCostMicros(), usage.getBillSource(), usage.getModelName(),
+                        usage.getFallback() != null && usage.getFallback() == 1);
         RunContext context = parseContext(run.getContextJson());
         return new AgentRunResponse(run.getId(), run.getConversationId(), run.getProjectId(),
                 run.getAgentType(), run.getStatus(), run.getCurrentStage(), run.getInputText(),

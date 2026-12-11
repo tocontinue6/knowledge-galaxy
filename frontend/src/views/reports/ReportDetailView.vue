@@ -41,12 +41,9 @@ const versions = ref<ReportVersion[]>([])
 const versionsLoading = ref(false)
 const restoringId = ref<number | null>(null)
 
-const sourceLabel = computed(() =>
-  report.value?.reportType === 'LEARNING_PATH' ? '知识节点' : '文献',
-)
+const sourceLabel = '文献'
 
-const sourceLink = (id: number): string =>
-  report.value?.reportType === 'LEARNING_PATH' ? `/knowledge/${id}` : `/literature/${id}`
+const sourceLink = (id: number): string => `/literature/${id}`
 
 function messageOf(error: unknown, fallback: string): string {
   return isApiError(error) && error.message ? error.message : fallback

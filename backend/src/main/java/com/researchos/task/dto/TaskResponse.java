@@ -11,6 +11,7 @@ public record TaskResponse(
         String taskType,
         Long businessId,
         String status,
+        String currentStage,
         Integer progress,
         Integer retryCount,
         Integer maxRetry,

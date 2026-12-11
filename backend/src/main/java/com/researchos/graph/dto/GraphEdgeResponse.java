@@ -13,6 +13,13 @@ public record GraphEdgeResponse(
         String label,
         String sourceType,
         String reviewStatus,
-        BigDecimal confidence
+        BigDecimal confidence,
+        String description,
+        Long paperId,
+        String evidenceText,
+        Integer evidencePage,
+        Long evidenceChunkId,
+        String judgmentType,
+        boolean published
 ) {
 }

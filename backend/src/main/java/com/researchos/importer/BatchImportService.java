@@ -1,6 +1,5 @@
 package com.researchos.importer;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.researchos.audit.AuditService;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.ResultCode;
@@ -14,11 +13,8 @@ import com.researchos.literature.mapper.PaperImportMapper;
 import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
 import com.researchos.project.ProjectAccessGuard;
-import com.researchos.research.ResearchAchievement;
-import com.researchos.research.mapper.ResearchAchievementMapper;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,21 +23,13 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 批量导入：论文元数据 / 参考文献 / 科研成果，支持 CSV 与 JSON 文本。
+ * 批量导入：论文元数据 / 参考文献，支持 CSV 与 JSON 文本。
  * 逐行校验并回执，单行失败不阻断其它行；论文按 DOI 或标题在项目内查重。
  */
 @Service
 public class BatchImportService {
 
-    private static final Set<String> TYPES = Set.of("PAPER", "REFERENCE", "ACHIEVEMENT");
-    private static final Set<String> ACHIEVEMENT_TYPES = Set.of("PAPER", "PATENT", "COMPETITION", "SOFTWARE");
-    private static final Set<String> ACHIEVEMENT_STATUSES =
-            Set.of("IN_PROGRESS", "SUBMITTED", "PUBLISHED", "ACHIEVED");
-    private static final Map<String, String> ACHIEVEMENT_TYPE_ALIASES = Map.of(
-            "论文", "PAPER", "专利", "PATENT", "竞赛", "COMPETITION",
-            "软件", "SOFTWARE", "软件著作权", "SOFTWARE");
-    private static final Map<String, String> ACHIEVEMENT_STATUS_ALIASES = Map.of(
-            "进行中", "IN_PROGRESS", "已提交", "SUBMITTED", "已发表", "PUBLISHED", "已取得", "ACHIEVED");
+    private static final Set<String> TYPES = Set.of("PAPER", "REFERENCE");
     private static final int MAX_ROWS = 500;
     private static final int MAX_CONTENT_CHARS = 2_000_000;
     private static final int MAX_AUTHOR_COUNT = 50;
@@ -50,17 +38,15 @@ public class BatchImportService {
     private final PaperMapper paperMapper;
     private final ProjectPaperMapper projectPaperMapper;
     private final PaperImportMapper paperImportMapper;
-    private final ResearchAchievementMapper achievementMapper;
     private final AuditService auditService;
 
     public BatchImportService(ProjectAccessGuard accessGuard, PaperMapper paperMapper,
                               ProjectPaperMapper projectPaperMapper, PaperImportMapper paperImportMapper,
-                              ResearchAchievementMapper achievementMapper, AuditService auditService) {
+                              AuditService auditService) {
         this.accessGuard = accessGuard;
         this.paperMapper = paperMapper;
         this.projectPaperMapper = projectPaperMapper;
         this.paperImportMapper = paperImportMapper;
-        this.achievementMapper = achievementMapper;
         this.auditService = auditService;
     }
 
@@ -102,9 +88,7 @@ public class BatchImportService {
             }
             int rowNumber = json ? index : index + 1;
             try {
-                Long targetId = "ACHIEVEMENT".equals(type)
-                        ? importAchievement(projectId, userId, row)
-                        : importPaper(projectId, userId, type, row);
+                Long targetId = importPaper(projectId, userId, type, row);
                 success++;
                 results.add(new BatchImportRowResult(rowNumber, "SUCCESS", "导入成功", targetId));
             } catch (DuplicateRowException ex) {
@@ -163,39 +147,6 @@ public class BatchImportService {
         link.setUpdatedBy(userId);
         projectPaperMapper.insert(link);
         return paper.getId();
-    }
-
-    // ---------------------------------------------------------------- 科研成果
-
-    private Long importAchievement(Long projectId, Long userId, Map<String, String> row) {
-        String title = trimToNull(field(row, "title", "成果名称", "标题"));
-        if (title == null) {
-            throw new BusinessException(ResultCode.PARAM_INVALID, "成果名称不能为空");
-        }
-        title = truncate(title, 255);
-        Long duplicate = achievementMapper.selectCount(new LambdaQueryWrapper<ResearchAchievement>()
-                .eq(ResearchAchievement::getProjectId, projectId)
-                .eq(ResearchAchievement::getTitle, title)
-                .eq(ResearchAchievement::getDeleted, 0L));
-        if (duplicate != null && duplicate > 0) {
-            throw new DuplicateRowException("项目内已存在同名成果");
-        }
-        ResearchAchievement achievement = new ResearchAchievement();
-        achievement.setProjectId(projectId);
-        achievement.setTitle(title);
-        achievement.setAchievementType(normalizeAlias(field(row, "achievementType", "成果类型", "类型"),
-                ACHIEVEMENT_TYPES, ACHIEVEMENT_TYPE_ALIASES, "PAPER", "成果类型"));
-        achievement.setStatus(normalizeAlias(field(row, "status", "状态", "成果状态"),
-                ACHIEVEMENT_STATUSES, ACHIEVEMENT_STATUS_ALIASES, "IN_PROGRESS", "成果状态"));
-        achievement.setAchievedAt(parseDate(field(row, "achievedAt", "取得时间", "时间", "日期")));
-        achievement.setVenue(truncate(trimToNull(field(row, "venue", "期刊或会议", "期刊", "会议")), 255));
-        achievement.setAuthorOrder(truncate(trimToNull(field(row, "authorOrder", "作者排序", "排名")), 64));
-        achievement.setDescription(truncate(trimToNull(field(row, "description", "说明", "简介")), 2000));
-        achievement.setPublicVisible(parseFlag(field(row, "publicVisible", "是否公开", "公开")));
-        achievement.setCreatedBy(userId);
-        achievement.setUpdatedBy(userId);
-        achievementMapper.insert(achievement);
-        return achievement.getId();
     }
 
     // ---------------------------------------------------------------- 解析
@@ -295,7 +246,7 @@ public class BatchImportService {
         String upper = type == null ? "" : type.trim().toUpperCase(Locale.ROOT);
         if (!TYPES.contains(upper)) {
             throw new BusinessException(ResultCode.PARAM_INVALID,
-                    "不支持的导入类型：" + type + "（可选 PAPER / REFERENCE / ACHIEVEMENT）");
+                    "不支持的导入类型：" + type + "（可选 PAPER / REFERENCE）");
         }
         return upper;
     }
@@ -368,47 +319,6 @@ public class BatchImportService {
         } catch (NumberFormatException ex) {
             throw new BusinessException(ResultCode.PARAM_INVALID, "年份格式不正确：" + text);
         }
-    }
-
-    private LocalDate parseDate(String raw) {
-        String text = trimToNull(raw);
-        if (text == null) {
-            return null;
-        }
-        String normalized = text.replace('/', '-').replace('.', '-')
-                .replace("年", "-").replace("月", "-").replace("日", "");
-        try {
-            return LocalDate.parse(normalized);
-        } catch (RuntimeException ex) {
-            throw new BusinessException(ResultCode.PARAM_INVALID, "日期格式不正确，应为 yyyy-MM-dd：" + text);
-        }
-    }
-
-    private String normalizeAlias(String raw, Set<String> allowed, Map<String, String> aliases,
-                                  String fallback, String label) {
-        String value = trimToNull(raw);
-        if (value == null) {
-            return fallback;
-        }
-        String upper = value.toUpperCase(Locale.ROOT);
-        if (allowed.contains(upper)) {
-            return upper;
-        }
-        String alias = aliases.get(value);
-        if (alias != null) {
-            return alias;
-        }
-        throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的" + label + "：" + value);
-    }
-
-    private Integer parseFlag(String raw) {
-        String value = trimToNull(raw);
-        if (value == null) {
-            return 0;
-        }
-        String normalized = value.toUpperCase(Locale.ROOT);
-        return "1".equals(normalized) || "TRUE".equals(normalized) || "是".equals(value)
-                || "公开".equals(value) ? 1 : 0;
     }
 
     private String trimToNull(String value) {

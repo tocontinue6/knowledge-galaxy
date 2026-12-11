@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { TaskItem } from '@/types/task'
 import { formatDateTime } from '@/utils/format'
-import { taskTypeLabel } from '@/utils/task'
+import { taskTypeLabel, taskStageLabel } from '@/utils/task'
 import StatusTag from '@/components/common/StatusTag.vue'
 
 const props = defineProps<{ task: TaskItem | null }>()
@@ -46,6 +46,9 @@ const progressStatus = computed<'' | 'success' | 'exception'>(() => {
       </el-descriptions-item>
       <el-descriptions-item label="进度">
         <el-progress :percentage="task.progress" :status="progressStatus" :stroke-width="8" />
+      </el-descriptions-item>
+      <el-descriptions-item label="执行阶段">
+        {{ taskStageLabel(task.currentStage) }}
       </el-descriptions-item>
       <el-descriptions-item label="重试次数">
         {{ task.retryCount }} / {{ task.maxRetry }}

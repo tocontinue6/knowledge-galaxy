@@ -16,8 +16,7 @@ public final class ReportContentRenderer {
     private static final int MAX_SOURCE_DISPLAY = 50;
     private static final Map<String, String> TYPE_LABELS = Map.of(
             "PAPER_ANALYSIS", "单篇文献分析",
-            "PAPER_COMPARE", "多文献比较",
-            "LEARNING_PATH", "学习与探索路径");
+            "PAPER_COMPARE", "多文献比较");
     private static final Map<String, String> FIELD_LABELS = Map.ofEntries(
             Map.entry("researchProblem", "研究问题"),
             Map.entry("method", "研究方法"),

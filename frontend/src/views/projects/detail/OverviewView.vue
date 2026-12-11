@@ -98,10 +98,6 @@ watch(() => route.params.id, loadOverview, { immediate: true })
             <span class="quick-title">科研空白</span>
             <span class="quick-desc">基于已审核知识与文献摘要分析前沿空白</span>
           </RouterLink>
-          <RouterLink class="quick-link" :to="{ name: 'project-research', params: { id: projectId } }">
-            <span class="quick-title">科研资产</span>
-            <span class="quick-desc">管理科研想法、数据集、模型、实验与成果</span>
-          </RouterLink>
           <RouterLink class="quick-link" :to="{ name: 'project-assistant', params: { id: projectId } }">
             <span class="quick-title">科研对话</span>
             <span class="quick-desc">带引用与证据定位的项目问答</span>

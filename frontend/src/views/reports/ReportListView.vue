@@ -19,7 +19,6 @@ const TYPE_FILTERS: Array<{ value: ReportType | ''; label: string }> = [
   { value: '', label: '全部' },
   { value: 'PAPER_ANALYSIS', label: '单篇文献分析' },
   { value: 'PAPER_COMPARE', label: '多文献比较' },
-  { value: 'LEARNING_PATH', label: '学习路径' },
 ]
 
 const loading = ref(true)
@@ -100,7 +99,7 @@ onMounted(loadReports)
     <header class="page-header">
       <h2 class="page-title">分析报告</h2>
       <p class="page-desc">
-        AI 完成文献分析、多文献比较或学习路径后会自动归档到这里，可编辑、批注、查看历史版本并导出。
+        AI 完成文献分析或多文献比较后会自动归档到这里，可编辑、批注、查看历史版本并导出。
       </p>
     </header>
 
@@ -132,7 +131,7 @@ onMounted(loadReports)
       <template #empty>
         <EmptyState
           title="暂无分析报告"
-          description="在文献详情页生成结构化摘要、比较多篇文献，或生成学习路径后，报告会自动出现在这里"
+          description="在文献详情页生成结构化摘要或比较多篇文献后，报告会自动出现在这里"
         />
       </template>
 

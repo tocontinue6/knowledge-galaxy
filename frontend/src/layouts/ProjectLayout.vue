@@ -16,7 +16,7 @@ type ProjectNavIcon =
   | 'knowledge'
   | 'graph'
   | 'insight'
-  | 'research'
+  | 'import'
   | 'assistant'
   | 'tasks'
   | 'settings'
@@ -32,14 +32,14 @@ interface ProjectNavGroup {
   items: ProjectNavItem[]
 }
 
-/** 项目内导航：按「资料 → 知识 → 协作」三段组织，设置单独沉底 */
+/** 项目内导航：按「文献 → 知识 → 协作」三段组织，设置单独沉底 */
 const PROJECT_NAV_GROUPS: ProjectNavGroup[] = [
   {
     label: '工作区',
     items: [
       { segment: 'overview', label: '概览', icon: 'dashboard' },
-      { segment: 'files', label: '资料', icon: 'projects' },
       { segment: 'literature', label: '文献', icon: 'literature' },
+      { segment: 'import', label: '批量导入', icon: 'import' },
     ],
   },
   {
@@ -53,7 +53,6 @@ const PROJECT_NAV_GROUPS: ProjectNavGroup[] = [
   {
     label: '协作',
     items: [
-      { segment: 'research', label: '科研资产', icon: 'research' },
       { segment: 'assistant', label: '对话', icon: 'assistant' },
       { segment: 'agent-runs', label: 'Agent 运行', icon: 'tasks' },
     ],

@@ -21,6 +21,9 @@ public record KnowledgeRelationResponse(
         BigDecimal confidence,
         Long paperId,
         String evidenceText,
+        Integer evidencePage,
+        Long evidenceChunkId,
+        String judgmentType,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
 ) {

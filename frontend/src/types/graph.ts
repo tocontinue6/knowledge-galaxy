@@ -11,7 +11,10 @@ export type KnowledgeRelationType =
 
 export type KnowledgeReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 
-export type RelationSourceType = 'MANUAL' | 'AI_SUGGESTED'
+export type RelationSourceType = 'MANUAL' | 'AI_SUGGESTED' | 'AI_DRAFT'
+
+/** 关系判断方式：原文明确陈述 / AI 归纳推断 */
+export type RelationJudgmentType = 'EXPLICIT' | 'INFERRED'
 
 /** 图谱节点 */
 export interface GraphNode {
@@ -22,6 +25,7 @@ export interface GraphNode {
   confidence: number | null
   sourceCount: number
   degree: number
+  published?: boolean
 }
 
 /** 图谱边 */
@@ -34,6 +38,13 @@ export interface GraphEdge {
   sourceType: RelationSourceType
   reviewStatus: string
   confidence: number | null
+  description?: string | null
+  paperId?: number | null
+  evidenceText?: string | null
+  evidencePage?: number | null
+  evidenceChunkId?: number | null
+  judgmentType?: RelationJudgmentType | null
+  published?: boolean
 }
 
 /** 图谱统计 */
@@ -68,6 +79,9 @@ export interface KnowledgeRelation {
   confidence: number | null
   paperId: number | null
   evidenceText: string | null
+  evidencePage?: number | null
+  evidenceChunkId?: number | null
+  judgmentType?: RelationJudgmentType | null
   createdAt: string
   updatedAt: string
 }
@@ -169,6 +183,10 @@ export interface GraphVersion {
   createdBy: number | null
   creatorName: string
   createdAt: string
+  publishStatus?: 'DRAFT' | 'PUBLISHED'
+  publishedAt?: string | null
+  publishedBy?: number | null
+  publisherName?: string | null
 }
 
 /** 版本对比节点 */

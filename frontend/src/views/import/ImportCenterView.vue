@@ -1,17 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { UploadFile } from 'element-plus'
-import { fetchProjects } from '@/api/project'
 import { importBatch } from '@/api/import'
 import type { BatchImportResult, BatchImportType } from '@/api/import'
-import { usePreferredProject } from '@/composables/usePreferredProject'
 import { isApiError } from '@/request/error'
-import type { Project } from '@/types/project'
 
 const route = useRoute()
-const PROJECT_PAGE_SIZE = 100
 
 type ImportFormat = 'CSV' | 'JSON'
 
@@ -26,11 +22,6 @@ const TYPE_OPTIONS: Array<{ value: BatchImportType; label: string; hint: string 
     label: '参考文献',
     hint: '按参考文献条目导入为项目文献，标记来源为批量参考文献',
   },
-  {
-    value: 'ACHIEVEMENT',
-    label: '科研成果',
-    hint: '导入论文、专利、竞赛、软件著作权等成果；成果名称必填',
-  },
 ]
 
 const TEMPLATES: Record<BatchImportType, Record<ImportFormat, string>> = {
@@ -42,19 +33,9 @@ const TEMPLATES: Record<BatchImportType, Record<ImportFormat, string>> = {
     CSV: 'title,authors,journal,year,doi\nAttention Is All You Need,Vaswani et al.,NeurIPS,2017,10.5555/3295222',
     JSON: '[\n  {\n    "title": "Attention Is All You Need",\n    "authors": "Vaswani et al.",\n    "journal": "NeurIPS",\n    "year": 2017,\n    "doi": "10.5555/3295222"\n  }\n]',
   },
-  ACHIEVEMENT: {
-    CSV: 'title,achievementType,status,achievedAt,venue,authorOrder,description,publicVisible\n知识图谱构建方法,专利,已取得,2025-06-01,国家知识产权局,第一作者,发明专利,是',
-    JSON: '[\n  {\n    "title": "知识图谱构建方法",\n    "achievementType": "专利",\n    "status": "已取得",\n    "achievedAt": "2025-06-01",\n    "venue": "国家知识产权局",\n    "authorOrder": "第一作者",\n    "description": "发明专利",\n    "publicVisible": "是"\n  }\n]',
-  },
 }
 
-const projects = ref<Project[]>([])
-const { selectedProjectId, remember, pickDefault } = usePreferredProject()
-const routeProjectId = computed(() => Number(route.params.id ?? 0))
-const isProjectContext = computed(() => routeProjectId.value > 0)
-const projectId = computed(() =>
-  isProjectContext.value ? routeProjectId.value : selectedProjectId.value,
-)
+const projectId = computed(() => Number(route.params.id ?? 0))
 
 const type = ref<BatchImportType>('PAPER')
 const format = ref<ImportFormat>('CSV')
@@ -84,19 +65,6 @@ function statusLabel(status: string): string {
   return status === 'DUPLICATE' ? '重复' : '校验失败'
 }
 
-async function loadProjects(): Promise<void> {
-  if (isProjectContext.value) {
-    return
-  }
-  try {
-    const page = await fetchProjects({ pageNum: 1, pageSize: PROJECT_PAGE_SIZE })
-    projects.value = page.records
-    selectedProjectId.value = await pickDefault(page.records)
-  } catch {
-    projects.value = []
-  }
-}
-
 function fillTemplate(): void {
   content.value = TEMPLATES[type.value][format.value]
 }
@@ -115,14 +83,9 @@ async function handleFileChange(file: UploadFile): Promise<void> {
   format.value = raw.name.toLowerCase().endsWith('.json') ? 'JSON' : 'CSV'
 }
 
-function handleProjectChange(): void {
-  remember(projectId.value)
-  result.value = null
-}
-
 async function handleSubmit(): Promise<void> {
   if (!projectId.value) {
-    ElMessage.warning('请先选择导入目标项目')
+    ElMessage.warning('项目参数缺失，请从项目工作台进入批量导入')
     return
   }
   if (!content.value.trim()) {
@@ -152,8 +115,6 @@ async function handleSubmit(): Promise<void> {
     submitting.value = false
   }
 }
-
-onMounted(loadProjects)
 </script>
 
 <template>
@@ -161,26 +122,12 @@ onMounted(loadProjects)
     <header class="page-header">
       <h2 class="page-title">批量导入</h2>
       <p class="page-desc">
-        支持论文元数据、参考文献与科研成果的 CSV / JSON 批量导入。每行独立校验，重复与错误行不会阻断其它行，导入后会返回逐行回执。
+        支持论文元数据与参考文献的 CSV / JSON 批量导入。每行独立校验，重复与错误行不会阻断其它行，导入后会返回逐行回执。
       </p>
     </header>
 
     <div class="toolbar">
-      <el-select
-        v-if="!isProjectContext"
-        v-model="selectedProjectId"
-        placeholder="选择导入目标项目"
-        class="project-select"
-        @change="handleProjectChange"
-      >
-        <el-option
-          v-for="project in projects"
-          :key="project.id"
-          :label="project.name"
-          :value="project.id"
-        />
-      </el-select>
-      <span v-else class="project-label">项目 #{{ projectId }}</span>
+      <span class="project-label">项目 #{{ projectId }}</span>
       <span class="limit-hint">单次最多 500 行 · 内容不超过 2MB</span>
     </div>
 

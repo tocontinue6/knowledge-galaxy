@@ -3,6 +3,7 @@ package com.researchos.graph;
 import com.researchos.auth.AuthPrincipal;
 import com.researchos.common.aspect.WebLog;
 import com.researchos.common.result.Result;
+import com.researchos.graph.dto.GraphDraftRequest;
 import com.researchos.graph.dto.GraphImportRequest;
 import com.researchos.graph.dto.GraphImportResponse;
 import com.researchos.graph.dto.GraphVersionCompareResponse;
@@ -14,7 +15,11 @@ import com.researchos.graph.dto.KnowledgeRelationCreateRequest;
 import com.researchos.graph.dto.KnowledgeRelationResponse;
 import com.researchos.graph.dto.KnowledgeRelationUpdateRequest;
 import com.researchos.graph.dto.RelationSuggestResponse;
+import com.researchos.knowledge.dto.BatchReviewRequest;
+import com.researchos.knowledge.dto.BatchReviewResponse;
 import com.researchos.knowledge.dto.ReviewRequest;
+import com.researchos.task.TaskService;
+import com.researchos.task.dto.TaskResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -41,11 +46,27 @@ public class KnowledgeGraphController {
 
     private final KnowledgeGraphService graphService;
     private final KnowledgeGraphVersionService versionService;
+    private final KnowledgeGraphDraftService draftService;
+    private final TaskService taskService;
 
     public KnowledgeGraphController(KnowledgeGraphService graphService,
-                                    KnowledgeGraphVersionService versionService) {
+                                    KnowledgeGraphVersionService versionService,
+                                    KnowledgeGraphDraftService draftService,
+                                    TaskService taskService) {
         this.graphService = graphService;
         this.versionService = versionService;
+        this.draftService = draftService;
+        this.taskService = taskService;
+    }
+
+    @Operation(summary = "生成知识图谱草稿（AI 抽取 → 去重 → 候选关系，异步任务）")
+    @WebLog
+    @PostMapping("/projects/{projectId}/knowledge/graph/draft")
+    public Result<TaskResponse> createDraft(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable Long projectId,
+            @Valid @RequestBody GraphDraftRequest request) {
+        return Result.success(taskService.toResponse(draftService.requestDraft(projectId,
+                request.paperId(), principal.userId(), principal.roleCode())));
     }
 
     @Operation(summary = "项目知识图谱（节点 + 边 + 统计）")
@@ -76,6 +97,36 @@ public class KnowledgeGraphController {
     public Result<List<GraphVersionResponse>> versions(
             @AuthenticationPrincipal AuthPrincipal principal, @PathVariable Long projectId) {
         return Result.success(versionService.list(projectId, principal.userId(),
+                principal.roleCode()));
+    }
+
+    @Operation(summary = "当前已发布版本（未发布时返回 null）")
+    @WebLog
+    @GetMapping("/projects/{projectId}/knowledge/graph/versions/published")
+    public Result<GraphVersionResponse> publishedVersion(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable Long projectId) {
+        return Result.success(versionService.published(projectId, principal.userId(),
+                principal.roleCode()));
+    }
+
+    @Operation(summary = "创建并发布当前图谱基线快照")
+    @WebLog
+    @PostMapping("/projects/{projectId}/knowledge/graph/versions/publish")
+    public Result<GraphVersionResponse> publishCurrent(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable Long projectId,
+            @RequestBody(required = false) GraphVersionCreateRequest request) {
+        String note = request == null ? null : request.changeNote();
+        return Result.success(versionService.createAndPublish(projectId, principal.userId(),
+                principal.roleCode(), note));
+    }
+
+    @Operation(summary = "发布指定图谱版本（同项目仅保留一个已发布版本）")
+    @WebLog
+    @PostMapping("/projects/{projectId}/knowledge/graph/versions/{versionId}/publish")
+    public Result<GraphVersionResponse> publishVersion(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable Long projectId,
+            @PathVariable Long versionId) {
+        return Result.success(versionService.publish(projectId, versionId, principal.userId(),
                 principal.roleCode()));
     }
 
@@ -177,6 +228,16 @@ public class KnowledgeGraphController {
                                @PathVariable Long relationId) {
         graphService.delete(relationId, principal.userId(), principal.roleCode());
         return Result.success();
+    }
+
+    @Operation(summary = "批量审核候选关系（仅处理待审核关系）")
+    @WebLog
+    @PostMapping("/projects/{projectId}/knowledge/relations/batch-review")
+    public Result<BatchReviewResponse> batchReviewRelations(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable Long projectId,
+            @Valid @RequestBody BatchReviewRequest request) {
+        return Result.success(graphService.batchReviewRelations(projectId, principal.userId(),
+                principal.roleCode(), request));
     }
 
     @Operation(summary = "确认候选知识关系")

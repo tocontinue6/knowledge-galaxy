@@ -25,6 +25,14 @@ public class KnowledgeItem {
     private String reviewStatus;
     private BigDecimal confidence;
     private String tags;
+    /** 标题归一化哈希，仅用于去重预筛；不单独作为合并依据 */
+    private String dedupKey;
+    /** 疑似/确认重复时指向项目内已有知识 */
+    private Long duplicateOfId;
+    /** NULL=未评估，UNIQUE=独立，POSSIBLE_DUP=疑似重复，CONFIRMED_DUP=确认重复，MERGED=已人工合并 */
+    private String dedupStatus;
+    /** 合并快照：移动到主节点的来源证据 ID 与被隐藏的关系 ID，用于撤销 */
+    private String dedupMergeMeta;
     private Long reviewedBy;
     private LocalDateTime reviewedAt;
     private String reviewNote;
@@ -117,6 +125,38 @@ public class KnowledgeItem {
 
     public void setTags(String tags) {
         this.tags = tags;
+    }
+
+    public String getDedupKey() {
+        return dedupKey;
+    }
+
+    public void setDedupKey(String dedupKey) {
+        this.dedupKey = dedupKey;
+    }
+
+    public Long getDuplicateOfId() {
+        return duplicateOfId;
+    }
+
+    public void setDuplicateOfId(Long duplicateOfId) {
+        this.duplicateOfId = duplicateOfId;
+    }
+
+    public String getDedupStatus() {
+        return dedupStatus;
+    }
+
+    public void setDedupStatus(String dedupStatus) {
+        this.dedupStatus = dedupStatus;
+    }
+
+    public String getDedupMergeMeta() {
+        return dedupMergeMeta;
+    }
+
+    public void setDedupMergeMeta(String dedupMergeMeta) {
+        this.dedupMergeMeta = dedupMergeMeta;
     }
 
     public Long getReviewedBy() {

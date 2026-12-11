@@ -161,7 +161,12 @@ async function openReader(file: FileItem): Promise<void> {
   openingFileId.value = file.id
   try {
     const paper = await fetchPaperByFile(file.id)
-    await router.push({ name: 'literature-read', params: { paperId: paper.id } })
+    // 带上项目 id：阅读页据此返回项目文献，并支持把译文保存为项目知识
+    await router.push({
+      name: 'literature-read',
+      params: { paperId: paper.id },
+      query: { projectId: String(projectId.value) },
+    })
   } catch (error) {
     if (isApiError(error) && error.code === ResultCode.NOT_FOUND) {
       ElMessage.error('该文件尚未解析为文献，请稍后重试')
@@ -223,20 +228,20 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
     <header class="page-header">
       <div class="header-main">
         <span class="page-eyebrow">Library</span>
-        <h2 class="page-title">项目资料</h2>
-        <p class="page-desc">仅支持 PDF，单文件不超过 50MB；目录非空时无法删除。</p>
+        <h2 class="page-title">项目文献</h2>
+        <p class="page-desc">上传 PDF 即可入库阅读，单文件不超过 50MB；目录非空时无法删除。</p>
       </div>
       <div class="header-actions">
         <div class="header-stats">
           <span class="stat"><strong>{{ folders.length }}</strong> 个文件夹</span>
           <span class="stat-divider"></span>
-          <span class="stat"><strong>{{ total }}</strong> 个文件</span>
+          <span class="stat"><strong>{{ total }}</strong> 篇文献</span>
         </div>
         <el-button type="primary" @click="openUpload">
           <template #icon>
             <NavIcon name="plus" :size="14" />
           </template>
-          上传文件
+          上传文献
         </el-button>
       </div>
     </header>
@@ -273,7 +278,7 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
             <ErrorState :message="errorMessage" @retry="loadFiles" />
           </template>
           <template #empty>
-            <EmptyState title="当前目录暂无文件" description="点击右上角「上传文件」上传 PDF" />
+            <EmptyState title="当前目录暂无论文" description="点击右上角「上传文献」上传 PDF" />
           </template>
           <el-table :data="records" stripe>
             <el-table-column label="文件名" min-width="240">

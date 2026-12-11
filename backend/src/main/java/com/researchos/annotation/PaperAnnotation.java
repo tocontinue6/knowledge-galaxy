@@ -20,7 +20,7 @@ public class PaperAnnotation {
     private Integer pageNumber;
     private String quote;
     private String comment;
-    /** INK / GRAY 两种灰度，与前端保持同一取值 */
+    /** BLUE / GREEN / YELLOW / ORANGE / PINK / PURPLE / RED / INK / GRAY，与前端保持同一取值 */
     private String color;
     /** JSON 数组文本： [{"x":0.1,"y":0.2,"width":0.3,"height":0.02}] */
     private String rects;

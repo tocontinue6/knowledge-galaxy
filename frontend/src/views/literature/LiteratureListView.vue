@@ -142,8 +142,11 @@ function openCompare(): void {
   <section class="global-literature">
     <header class="page-header">
       <div>
-        <h2 class="page-title">全局文献</h2>
-        <p class="page-desc">汇总你名下项目关联的文献；元数据由所有关联项目共享。</p>
+        <h2 class="page-title">文献总览</h2>
+        <p class="page-desc">
+          汇总你名下项目关联的文献，元数据由所有关联项目共享。日常阅读与管理请从「项目 → 文献」进入；
+          本页用于跨项目检索与把同一篇文献关联到多个项目。
+        </p>
       </div>
     </header>
 
@@ -170,7 +173,7 @@ function openCompare(): void {
         <template #empty>
           <EmptyState
             title="暂无文献"
-            description="在项目资料中上传 PDF 并完成解析后，文献会自动出现在这里"
+            description="在项目文献页上传 PDF 并完成解析后，文献会自动出现在这里"
           />
         </template>
         <el-table

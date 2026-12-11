@@ -18,11 +18,6 @@ const EXPORT_SECTIONS = [
   '知识条目',
   '知识关系',
   '科研空白',
-  '科研想法',
-  '数据集',
-  '模型与算法',
-  '实验记录',
-  '科研成果',
 ]
 
 const projects = ref<Project[]>([])
@@ -126,7 +121,7 @@ onMounted(loadProjects)
           <ErrorState :message="projectsError" @retry="loadProjects" />
         </template>
         <template #empty>
-          <EmptyState title="暂无项目" description="请先创建项目，项目内的知识与科研资产才能被导出" />
+          <EmptyState title="暂无项目" description="请先创建项目，项目内的知识才能被导出" />
         </template>
 
         <el-form label-position="top" class="export-form">

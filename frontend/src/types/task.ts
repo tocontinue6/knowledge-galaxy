@@ -8,6 +8,8 @@ export interface TaskItem {
   taskType: string
   businessId: number | null
   status: TaskStatus
+  /** 图谱草稿等分阶段任务最后完成的阶段，其他任务为 null */
+  currentStage?: string | null
   progress: number
   retryCount: number
   maxRetry: number

@@ -92,7 +92,7 @@ onMounted(loadProfile)
       <p class="eyebrow">Account</p>
       <h2 class="page-title">个人科研档案</h2>
       <p class="page-desc">
-        维护研究领域、关注方向与个人简介；导师认证由平台授予，认证后可创建科研小组。
+        维护研究领域、关注方向与个人简介；导师认证由平台授予。
       </p>
       <RouterLink to="/settings/quota" class="quota-link">查看 AI 额度与用量 →</RouterLink>
     </header>

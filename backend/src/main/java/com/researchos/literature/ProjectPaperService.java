@@ -7,6 +7,7 @@ import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.PageResult;
 import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
+import com.researchos.graph.KnowledgeGraphDraftService;
 import com.researchos.literature.dto.GlobalPaperItem;
 import com.researchos.literature.dto.LinkPaperRequest;
 import com.researchos.literature.dto.PaperListRow;
@@ -35,12 +36,15 @@ public class ProjectPaperService {
     private final ProjectPaperMapper projectPaperMapper;
     private final PaperMapper paperMapper;
     private final ProjectAccessGuard accessGuard;
+    private final KnowledgeGraphDraftService knowledgeGraphDraftService;
 
     public ProjectPaperService(ProjectPaperMapper projectPaperMapper, PaperMapper paperMapper,
-                               ProjectAccessGuard accessGuard) {
+                               ProjectAccessGuard accessGuard,
+                               KnowledgeGraphDraftService knowledgeGraphDraftService) {
         this.projectPaperMapper = projectPaperMapper;
         this.paperMapper = paperMapper;
         this.accessGuard = accessGuard;
+        this.knowledgeGraphDraftService = knowledgeGraphDraftService;
     }
 
     public PageResult<ProjectPaperItem> listByProject(Long projectId, Long userId, String roleCode,
@@ -85,6 +89,11 @@ public class ProjectPaperService {
         link.setCreatedBy(userId);
         link.setUpdatedBy(userId);
         projectPaperMapper.insert(link);
+
+        // 已解析文献关联到项目后自动生成图谱草稿，失败只记日志、不影响关联
+        if ("COMPLETED".equals(paper.getParseStatus())) {
+            knowledgeGraphDraftService.triggerForProject(projectId, paper.getId(), userId);
+        }
 
         ProjectPaperRow row = toRow(link, paper);
         return toItem(row);

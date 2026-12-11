@@ -1,5 +1,5 @@
 /** 举报资源类型，与后端 ModerationReportService 一致 */
-export type ReportResourceType = 'KNOWLEDGE' | 'ACHIEVEMENT' | 'PAPER'
+export type ReportResourceType = 'KNOWLEDGE' | 'PAPER'
 
 export type ReportStatus = 'PENDING' | 'RESOLVED' | 'DISMISSED'
 
@@ -29,7 +29,6 @@ export const REPORT_STATUS_LABELS: Record<ReportStatus, string> = {
 
 export const REPORT_RESOURCE_LABELS: Record<ReportResourceType, string> = {
   KNOWLEDGE: '知识条目',
-  ACHIEVEMENT: '科研成果',
   PAPER: '文献',
 }
 

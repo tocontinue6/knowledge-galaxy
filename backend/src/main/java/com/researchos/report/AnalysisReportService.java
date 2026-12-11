@@ -27,7 +27,7 @@ import java.util.Set;
 @Service
 public class AnalysisReportService {
 
-    private static final Set<String> REPORT_TYPES = Set.of("PAPER_ANALYSIS", "PAPER_COMPARE", "LEARNING_PATH");
+    private static final Set<String> REPORT_TYPES = Set.of("PAPER_ANALYSIS", "PAPER_COMPARE");
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_TITLE_LENGTH = 255;
     private static final int MAX_CHANGE_NOTE_LENGTH = 500;

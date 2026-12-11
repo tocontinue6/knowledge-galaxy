@@ -2,6 +2,12 @@
 import { computed, ref } from 'vue'
 import type { GraphEdge, GraphNode } from '@/types/graph'
 import type { GraphPoint } from './useGraphLayout'
+import {
+  computeNodeLevels,
+  knowledgeTypeStyle,
+  nodeRadiusOf,
+  relationStyleOf,
+} from './graphVisuals'
 
 const props = defineProps<{
   nodes: GraphNode[]
@@ -11,6 +17,10 @@ const props = defineProps<{
   height: number
   selectedNodeId: number | null
   selectedEdgeId: number | null
+  /** 聚焦的节点集合（当前节点 + 直接关联节点，展开时包含二跳） */
+  focusNodeIds?: number[]
+  /** 聚焦的连线集合（两端都在聚焦集合内） */
+  focusEdgeIds?: number[]
 }>()
 
 const emit = defineEmits<{
@@ -62,17 +72,44 @@ const renderedEdges = computed(() =>
     .filter((item): item is NonNullable<typeof item> => item !== null),
 )
 
-const nodeRadius = (node: GraphNode): number => 11 + Math.min(node.degree * 2, 10)
+/** 节点层级：PART_OF 与 PREREQUISITE 决定知识的上层/下层关系 */
+const levels = computed(() => computeNodeLevels(props.nodes, props.edges))
+
+const focusNodeSet = computed(() => new Set(props.focusNodeIds ?? []))
+const focusEdgeSet = computed(() => new Set(props.focusEdgeIds ?? []))
+const hasFocus = computed(() => focusNodeSet.value.size > 0 || focusEdgeSet.value.size > 0)
+
+/** 半径 = 基础值 + 层级 + 连接度，层级越高、连接越多圈越大 */
+const nodeRadius = (node: GraphNode): number => nodeRadiusOf(node, levels.value.get(node.id) ?? 0)
+
+/** 节点配色按知识类型分组，通过 CSS 变量下发给描边与填充 */
+const nodeStyle = (node: GraphNode): Record<string, string> => {
+  const style = knowledgeTypeStyle(node.knowledgeType)
+  return { '--node-color': style.color, '--node-tint': style.tint }
+}
 
 const nodeClass = (node: GraphNode): Record<string, boolean> => ({
   'is-pending': node.reviewStatus !== 'APPROVED',
   'is-selected': props.selectedNodeId === node.id,
+  'is-neighbor': hasFocus.value && focusNodeSet.value.has(node.id)
+    && props.selectedNodeId !== node.id,
+  'is-dimmed': hasFocus.value && !focusNodeSet.value.has(node.id),
 })
+
+/** 边颜色按关系类型区分，对称关系（相关/冲突）用双箭头 */
+const edgeStyle = (edge: GraphEdge): Record<string, string> => ({
+  '--edge-color': relationStyleOf(edge.relationType).color,
+})
+
+const isBidirectional = (edge: GraphEdge): boolean =>
+  relationStyleOf(edge.relationType).bidirectional
 
 const edgeClass = (edge: GraphEdge): Record<string, boolean> => ({
   'is-pending': edge.reviewStatus !== 'APPROVED',
   'is-selected': props.selectedEdgeId === edge.id,
-  'is-strong': edge.relationType === 'CONTRASTS' || edge.relationType === 'PREREQUISITE',
+  'is-related': hasFocus.value && focusEdgeSet.value.has(edge.id) && props.selectedEdgeId !== edge.id,
+  'is-dimmed': hasFocus.value && !focusEdgeSet.value.has(edge.id),
+  'is-hierarchy': edge.relationType === 'PART_OF' || edge.relationType === 'PREREQUISITE',
 })
 
 function shortTitle(title: string): string {
@@ -229,6 +266,7 @@ defineExpose({ zoomBy, resetView, getSvgElement })
             :key="item.edge.id"
             class="edge"
             :class="edgeClass(item.edge)"
+            :style="edgeStyle(item.edge)"
             @click="handleEdgeClick($event, item.edge)"
           >
             <line
@@ -236,6 +274,7 @@ defineExpose({ zoomBy, resetView, getSvgElement })
               :y1="item.source.y"
               :x2="item.target.x"
               :y2="item.target.y"
+              :marker-start="isBidirectional(item.edge) ? 'url(#graph-arrow)' : undefined"
               marker-end="url(#graph-arrow)"
             />
             <text
@@ -254,6 +293,7 @@ defineExpose({ zoomBy, resetView, getSvgElement })
             :key="node.id"
             class="node"
             :class="nodeClass(node)"
+            :style="nodeStyle(node)"
             :transform="`translate(${positions[node.id]?.x ?? 0} ${positions[node.id]?.y ?? 0})`"
             @pointerdown="handleNodePointerDown($event, node)"
             @pointermove="handleNodePointerMove"
@@ -305,24 +345,47 @@ defineExpose({ zoomBy, resetView, getSvgElement })
 }
 
 .edge line {
-  stroke: var(--color-border-strong);
-  stroke-width: 1.2;
-  color: var(--color-border-strong);
+  stroke: var(--edge-color, var(--color-border-strong));
+  stroke-width: 1.3;
+  color: var(--edge-color, var(--color-border-strong));
   transition: stroke var(--duration-base) var(--ease-standard);
 }
 
-.edge.is-strong line {
-  stroke-dasharray: 5 4;
+.edge,
+.node {
+  transition: opacity var(--duration-base) var(--ease-standard);
+}
+
+/* 选中节点/关系后，无关节点与连线淡化，聚焦直接关联结构 */
+.edge.is-dimmed {
+  opacity: 0.08;
+}
+
+.node.is-dimmed {
+  opacity: 0.14;
+}
+
+.edge.is-related line {
+  stroke-width: 2.1;
+}
+
+.node.is-neighbor circle {
+  stroke-width: 2.4;
+}
+
+/* 层级关系（属于/前置）加粗，强调知识的上下层结构 */
+.edge.is-hierarchy line {
+  stroke-width: 2;
 }
 
 .edge.is-pending line {
   stroke-dasharray: 3 5;
-  opacity: 0.65;
+  opacity: 0.55;
 }
 
 .edge.is-selected line {
   stroke: var(--color-text-primary);
-  stroke-width: 2;
+  stroke-width: 2.4;
   color: var(--color-text-primary);
 }
 
@@ -340,27 +403,28 @@ defineExpose({ zoomBy, resetView, getSvgElement })
 }
 
 .node circle {
-  fill: var(--color-bg-surface);
-  stroke: var(--color-text-primary);
-  stroke-width: 1.4;
+  fill: var(--node-tint, var(--color-bg-surface));
+  stroke: var(--node-color, var(--color-text-primary));
+  stroke-width: 1.6;
   transition: fill var(--duration-base) var(--ease-standard),
     stroke var(--duration-base) var(--ease-standard);
 }
 
 .node.is-pending circle {
-  fill: var(--color-bg-subtle);
-  stroke: var(--color-border-strong);
   stroke-dasharray: 4 3;
+  opacity: 0.72;
 }
 
 .node.is-selected circle {
-  fill: var(--color-text-primary);
+  fill: var(--node-color, var(--color-text-primary));
+  stroke: var(--node-color, var(--color-text-primary));
+  stroke-width: 2;
 }
 
 .node-type {
   font-family: var(--font-family-mono);
   font-size: 10px;
-  fill: var(--color-text-secondary);
+  fill: var(--node-color, var(--color-text-secondary));
   text-anchor: middle;
   pointer-events: none;
 }

@@ -160,7 +160,7 @@ async function handleSubmit(): Promise<void> {
 <template>
   <el-dialog
     :model-value="visible"
-    title="上传文件"
+    title="上传文献"
     width="520px"    :close-on-click-modal="false"
     :close-on-press-escape="!uploading"
     :show-close="!uploading"

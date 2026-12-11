@@ -7,7 +7,7 @@ import { usePagination } from '@/composables/usePagination'
 import { usePolling } from '@/composables/usePolling'
 import type { TaskItem, TaskStatus } from '@/types/task'
 import { formatDateTime } from '@/utils/format'
-import { taskTypeLabel } from '@/utils/task'
+import { taskTypeLabel, taskStageLabel } from '@/utils/task'
 import StateWrapper from '@/components/common/StateWrapper.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -144,7 +144,7 @@ async function handleCancel(task: TaskItem): Promise<void> {
     <header class="page-header">
       <div>
         <h2 class="page-title">任务中心</h2>
-        <p class="page-desc">展示解析等后台任务的状态与进度，运行中任务每 3 秒自动刷新。</p>
+        <p class="page-desc">展示解析、摘要、知识抽取与图谱草稿等后台任务，运行中任务每 3 秒自动刷新。</p>
       </div>
       <el-select v-model="statusFilter" class="toolbar-status" placeholder="全部状态" clearable>
         <el-option label="等待中" value="PENDING" />
@@ -178,13 +178,16 @@ async function handleCancel(task: TaskItem): Promise<void> {
               <StatusTag :status="row.status" />
             </template>
           </el-table-column>
-          <el-table-column label="进度" min-width="180">
+          <el-table-column label="进度" min-width="200">
             <template #default="{ row }">
               <el-progress
                 :percentage="row.progress"
                 :status="progressStatus(row)"
                 :stroke-width="8"
               />
+              <p v-if="row.currentStage" class="stage-hint">
+                {{ taskStageLabel(row.currentStage) }}
+              </p>
             </template>
           </el-table-column>
           <el-table-column label="重试" width="100">
@@ -271,5 +274,11 @@ async function handleCancel(task: TaskItem): Promise<void> {
   display: flex;
   justify-content: flex-end;
   margin-top: var(--space-4);
+}
+
+.stage-hint {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
 }
 </style>

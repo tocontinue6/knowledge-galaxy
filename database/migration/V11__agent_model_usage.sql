@@ -35,13 +35,13 @@ CREATE TABLE biz_model_profile (
 -- ---------------------------------------------------------------------------
 CREATE TABLE biz_project_glossary (
     id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    project_id      BIGINT UNSIGNED NOT NULL,
+    project_id      BIGINT       NOT NULL,
     term            VARCHAR(128) NOT NULL,
     aliases         JSON         NULL COMMENT '别名/缩写数组',
     definition      TEXT         NULL,
     domain          VARCHAR(64)  NULL,
     status          VARCHAR(16)  NOT NULL DEFAULT 'CANDIDATE' COMMENT 'CANDIDATE/CONFIRMED/DEPRECATED',
-    source_paper_id BIGINT UNSIGNED NULL,
+    source_paper_id BIGINT       NULL,
     created_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     created_by      BIGINT UNSIGNED NULL,
@@ -58,7 +58,7 @@ CREATE TABLE biz_project_glossary (
 -- ---------------------------------------------------------------------------
 CREATE TABLE biz_document_translation (
     id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    paper_id         BIGINT UNSIGNED NOT NULL,
+    paper_id         BIGINT       NOT NULL,
     source_lang      VARCHAR(16)  NULL,
     target_lang      VARCHAR(16)  NOT NULL,
     model_profile_id BIGINT UNSIGNED NULL COMMENT '【业务键】0/NULL=平台默认，应用层校验',
@@ -98,7 +98,7 @@ CREATE TABLE biz_document_translation_segment (
 -- ---------------------------------------------------------------------------
 CREATE TABLE biz_document_link (
     id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    paper_id    BIGINT UNSIGNED NOT NULL,
+    paper_id    BIGINT       NOT NULL,
     link_type   VARCHAR(16)  NOT NULL COMMENT 'REFERENCE/DOI/URL',
     url         VARCHAR(1000) NULL,
     url_hash    CHAR(64)     NULL COMMENT '规范化 URL 的 SHA-256，用于去重',
@@ -118,9 +118,9 @@ CREATE TABLE biz_document_link (
 -- ---------------------------------------------------------------------------
 CREATE TABLE biz_run_usage (
     id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    run_id            BIGINT UNSIGNED NULL,
-    task_id           BIGINT UNSIGNED NULL,
-    user_id           BIGINT UNSIGNED NOT NULL,
+    run_id            BIGINT       NULL,
+    task_id           BIGINT       NULL,
+    user_id           BIGINT       NOT NULL,
     model_profile_id  BIGINT UNSIGNED NULL COMMENT '【业务键】NULL=平台默认',
     bill_source       VARCHAR(16)  NOT NULL COMMENT 'PLATFORM/BYOK',
     model_name        VARCHAR(128) NULL,

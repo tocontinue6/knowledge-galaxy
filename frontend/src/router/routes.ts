@@ -10,6 +10,8 @@ declare module 'vue-router' {
     requiresProject?: boolean
     /** 仅系统管理员可访问 */
     requiresAdmin?: boolean
+    /** 沉浸式页面：隐藏顶栏与内容留白，由页面自行铺满工作区 */
+    immersive?: boolean
   }
 }
 
@@ -61,13 +63,13 @@ export const routes: RouteRecordRaw[] = [
         path: 'literature',
         name: 'literature',
         component: () => import('@/views/literature/LiteratureListView.vue'),
-        meta: { title: '文献' },
+        meta: { title: '文献总览' },
       },
       {
         path: 'literature/:paperId/read',
         name: 'literature-read',
         component: () => import('@/views/literature/PaperReaderView.vue'),
-        meta: { title: '文献阅读' },
+        meta: { title: '文献阅读', immersive: true },
       },
       {
         path: 'literature/:paperId',
@@ -100,12 +102,6 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '科研空白' },
       },
       {
-        path: 'learning-path',
-        name: 'learning-path',
-        component: () => import('@/views/learning/LearningPathView.vue'),
-        meta: { title: '学习路径' },
-      },
-      {
         path: 'reports',
         name: 'reports',
         component: () => import('@/views/reports/ReportListView.vue'),
@@ -116,12 +112,6 @@ export const routes: RouteRecordRaw[] = [
         name: 'report-detail',
         component: () => import('@/views/reports/ReportDetailView.vue'),
         meta: { title: '报告详情' },
-      },
-      {
-        path: 'import',
-        name: 'import',
-        component: () => import('@/views/import/ImportCenterView.vue'),
-        meta: { title: '批量导入' },
       },
       {
         path: 'assistant',
@@ -136,52 +126,16 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '对话' },
       },
       {
-        path: 'research',
-        name: 'research',
-        component: () => import('@/views/research/ResearchWorkspaceView.vue'),
-        meta: { title: '科研资产' },
-      },
-      {
-        path: 'groups',
-        name: 'groups',
-        component: () => import('@/views/groups/GroupDiscoverView.vue'),
-        meta: { title: '科研小组' },
-      },
-      {
-        path: 'groups/:id',
-        name: 'group-detail',
-        component: () => import('@/views/groups/GroupDetailView.vue'),
-        meta: { title: '小组详情' },
-      },
-      {
         path: 'notifications',
         name: 'notifications',
         component: () => import('@/views/notifications/NotificationListView.vue'),
         meta: { title: '通知中心' },
       },
       {
-        path: 'explore',
-        name: 'explore',
-        component: () => import('@/views/explore/PublicResourcesView.vue'),
-        meta: { title: '公开资源' },
-      },
-      {
         path: 'export',
         name: 'export',
         component: () => import('@/views/export/ProjectExportView.vue'),
         meta: { title: '数据导出' },
-      },
-      {
-        path: 'shared',
-        name: 'shared',
-        component: () => import('@/views/shared/SharedWithMeView.vue'),
-        meta: { title: '与我分享' },
-      },
-      {
-        path: 'shared/:shareId/graph',
-        name: 'shared-graph',
-        component: () => import('@/views/shared/SharedGraphView.vue'),
-        meta: { title: '共享知识图谱' },
       },
       {
         path: 'u/:id',
@@ -212,12 +166,6 @@ export const routes: RouteRecordRaw[] = [
         name: 'admin-users',
         component: () => import('@/views/admin/UserAdminView.vue'),
         meta: { title: '用户管理', requiresAdmin: true },
-      },
-      {
-        path: 'admin/config',
-        name: 'admin-config',
-        component: () => import('@/views/admin/PlatformConfigView.vue'),
-        meta: { title: '平台配置', requiresAdmin: true },
       },
       {
         path: 'admin/reports',
@@ -279,15 +227,9 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '项目概览', requiresProject: true },
       },
       {
-        path: 'files',
-        name: 'project-files',
-        component: () => import('@/views/projects/detail/FilesView.vue'),
-        meta: { title: '项目资料', requiresProject: true },
-      },
-      {
         path: 'literature',
         name: 'project-literature',
-        component: () => import('@/views/projects/detail/LiteratureView.vue'),
+        component: () => import('@/views/projects/detail/FilesView.vue'),
         meta: { title: '项目文献', requiresProject: true },
       },
       {
@@ -309,22 +251,10 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '项目科研空白', requiresProject: true },
       },
       {
-        path: 'learning-path',
-        name: 'project-learning-path',
-        component: () => import('@/views/learning/LearningPathView.vue'),
-        meta: { title: '项目学习路径', requiresProject: true },
-      },
-      {
         path: 'import',
         name: 'project-import',
         component: () => import('@/views/import/ImportCenterView.vue'),
         meta: { title: '项目批量导入', requiresProject: true },
-      },
-      {
-        path: 'research',
-        name: 'project-research',
-        component: () => import('@/views/research/ResearchWorkspaceView.vue'),
-        meta: { title: '项目科研资产', requiresProject: true },
       },
       {
         path: 'assistant',

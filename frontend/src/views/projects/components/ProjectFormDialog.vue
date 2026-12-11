@@ -27,8 +27,6 @@ interface ProjectFormModel {
   name: string
   description: string
   researchField: string
-  startDate: string | null
-  endDate: string | null
 }
 
 const formRef = ref<FormInstance>()
@@ -39,8 +37,6 @@ const form = reactive<ProjectFormModel>({
   name: '',
   description: '',
   researchField: '',
-  startDate: null,
-  endDate: null,
 })
 
 const dialogVisible = computed({
@@ -73,8 +69,6 @@ function fillForm(project: Project | null): void {
   form.name = project?.name ?? ''
   form.description = project?.description ?? ''
   form.researchField = project?.researchField ?? ''
-  form.startDate = project?.startDate ?? null
-  form.endDate = project?.endDate ?? null
   errorMessage.value = ''
   formRef.value?.clearValidate()
 }
@@ -88,14 +82,14 @@ watch(
   },
 )
 
-/** 表单转请求体：空字符串统一转为 null，与后端可空字段一致 */
+/** 表单转请求体：空字符串统一转为 null；起止日期表单不再维护，编辑时保留原值避免被置空 */
 function buildPayload(): ProjectCreatePayload {
   return {
     name: form.name.trim(),
     description: form.description.trim() || null,
     researchField: form.researchField.trim() || null,
-    startDate: form.startDate || null,
-    endDate: form.endDate || null,
+    startDate: props.project?.startDate ?? null,
+    endDate: props.project?.endDate ?? null,
   }
 }
 
@@ -170,30 +164,6 @@ async function handleSubmit(): Promise<void> {
           placeholder="简要说明研究目标与范围"
         />
       </el-form-item>
-      <el-row :gutter="16">
-        <el-col :span="12">
-          <el-form-item label="开始日期" prop="startDate">
-            <el-date-picker
-              v-model="form.startDate"
-              type="date"
-              value-format="YYYY-MM-DD"
-              placeholder="选择开始日期"
-              class="date-picker"
-            />
-          </el-form-item>
-        </el-col>
-        <el-col :span="12">
-          <el-form-item label="结束日期" prop="endDate">
-            <el-date-picker
-              v-model="form.endDate"
-              type="date"
-              value-format="YYYY-MM-DD"
-              placeholder="选择结束日期"
-              class="date-picker"
-            />
-          </el-form-item>
-        </el-col>
-      </el-row>
     </el-form>
     <template #footer>
       <el-button @click="dialogVisible = false">取消</el-button>
@@ -207,9 +177,5 @@ async function handleSubmit(): Promise<void> {
 <style scoped>
 .form-alert {
   margin-bottom: var(--space-4);
-}
-
-.date-picker {
-  width: 100%;
 }
 </style>

@@ -26,7 +26,8 @@ import java.util.Set;
 @Service
 public class AnnotationService {
 
-    private static final Set<String> COLORS = Set.of("INK", "GRAY");
+    private static final Set<String> COLORS = Set.of(
+            "BLUE", "GREEN", "YELLOW", "ORANGE", "PINK", "PURPLE", "RED", "INK", "GRAY");
     private static final String DEFAULT_COLOR = "INK";
     private static final String AUDIT_TARGET = "PAPER_ANNOTATION";
 

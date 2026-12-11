@@ -1,4 +1,6 @@
 import { http } from '@/request/http'
+import type { BatchReviewAction, BatchReviewResult } from '@/types/knowledge'
+import type { TaskItem } from '@/types/task'
 import type {
   GraphImportPayload,
   GraphImportResult,
@@ -119,4 +121,49 @@ export function restoreGraphVersion(
   return http.post<GraphVersion>(
     `/v1/projects/${projectId}/knowledge/graph/versions/${versionId}/restore`,
   )
+}
+
+/** 发布指定版本快照（同项目仅保留一个已发布版本） */
+export function publishGraphVersion(
+  projectId: number,
+  versionId: number,
+): Promise<GraphVersion> {
+  return http.post<GraphVersion>(
+    `/v1/projects/${projectId}/knowledge/graph/versions/${versionId}/publish`,
+  )
+}
+
+/** 创建并发布当前图谱基线快照 */
+export function publishCurrentGraph(
+  projectId: number,
+  changeNote?: string | null,
+): Promise<GraphVersion> {
+  return http.post<GraphVersion>(`/v1/projects/${projectId}/knowledge/graph/versions/publish`, {
+    changeNote: changeNote ?? null,
+  })
+}
+
+/** 当前已发布版本（未发布时为 null） */
+export function fetchPublishedGraphVersion(projectId: number): Promise<GraphVersion | null> {
+  return http.get<GraphVersion | null>(
+    `/v1/projects/${projectId}/knowledge/graph/versions/published`,
+  )
+}
+
+/** 批量审核候选关系：只处理待审核关系，驳回必须填写原因 */
+export function batchReviewKnowledgeRelations(
+  projectId: number,
+  ids: number[],
+  action: BatchReviewAction,
+  note?: string | null,
+): Promise<BatchReviewResult> {
+  return http.post<BatchReviewResult>(
+    `/v1/projects/${projectId}/knowledge/relations/batch-review`,
+    { ids, action, note: note ?? null },
+  )
+}
+
+/** 手动发起知识图谱草稿生成（AI 抽取 + 去重 + 候选关系） */
+export function requestGraphDraft(projectId: number, paperId: number): Promise<TaskItem> {
+  return http.post<TaskItem>(`/v1/projects/${projectId}/knowledge/graph/draft`, { paperId })
 }

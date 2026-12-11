@@ -305,7 +305,8 @@ onMounted(() => {
 .docx-reader {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - var(--layout-header-height) - var(--space-6) * 2);
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);

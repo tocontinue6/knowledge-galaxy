@@ -94,10 +94,24 @@ public class KnowledgeExtractionService {
     }
 
     /**
+     * 抽取结果：本次可参与图谱草稿的节点 ID。复用时 createdCount 为 0。
+     */
+    public record ExtractionResult(List<Long> knowledgeIds, int createdCount) {
+    }
+
+    /**
      * 任务执行入口，返回写入的候选知识条数。
      */
     @Transactional(rollbackFor = Exception.class)
     public int extractForTask(Long projectId, Long paperId, Long userId) {
+        return extractForTaskResult(projectId, paperId, userId).createdCount();
+    }
+
+    /**
+     * 抽取候选知识并返回节点 ID，供图谱草稿链路继续去重与关系生成。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ExtractionResult extractForTaskResult(Long projectId, Long paperId, Long userId) {
         Paper paper = paperMapper.selectById(paperId);
         if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
             throw new BusinessException(ResultCode.NOT_FOUND, "文献不存在或已删除");
@@ -119,6 +133,7 @@ public class KnowledgeExtractionService {
         }
 
         int created = 0;
+        List<Long> createdIds = new ArrayList<>();
         Set<String> seenTitles = new HashSet<>();
         for (Map<String, Object> node : items) {
             String title = stringValue(node.get("title"));
@@ -139,6 +154,7 @@ public class KnowledgeExtractionService {
             item.setSourceType("AI_EXTRACTED");
             item.setReviewStatus("PENDING");
             item.setConfidence(confidence);
+            item.setDedupKey(KnowledgeDedup.key(title));
             List<String> keywords = stringList(node.get("keywords"));
             if (!keywords.isEmpty()) {
                 item.setTags(JsonUtils.toJson(keywords));
@@ -148,10 +164,36 @@ public class KnowledgeExtractionService {
             itemMapper.insert(item);
 
             insertSources(item.getId(), paperId, node.get("sources"));
+            createdIds.add(item.getId());
             created++;
         }
         log.info("候选知识抽取完成 paperId={} created={}", paperId, created);
-        return created;
+        return new ExtractionResult(createdIds, created);
+    }
+
+    /**
+     * 当前项目中已由该论文贡献的知识节点（排除已驳回与已删除），
+     * 用于同一论文重复发起图谱草稿时复用节点、避免重复调用模型。
+     */
+    public List<Long> existingKnowledgeIds(Long projectId, Long paperId) {
+        List<Long> knowledgeIds = sourceMapper.selectList(new LambdaQueryWrapper<KnowledgeSource>()
+                        .eq(KnowledgeSource::getPaperId, paperId)
+                        .eq(KnowledgeSource::getDeleted, 0L))
+                .stream()
+                .map(KnowledgeSource::getKnowledgeId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        if (knowledgeIds.isEmpty()) {
+            return List.of();
+        }
+        return itemMapper.selectList(new LambdaQueryWrapper<KnowledgeItem>()
+                        .eq(KnowledgeItem::getProjectId, projectId)
+                        .eq(KnowledgeItem::getDeleted, 0L)
+                        .ne(KnowledgeItem::getReviewStatus, "REJECTED")
+                        .in(KnowledgeItem::getId, knowledgeIds)
+                        .orderByAsc(KnowledgeItem::getId))
+                .stream().map(KnowledgeItem::getId).toList();
     }
 
     private void insertSources(Long knowledgeId, Long paperId, Object sourcesNode) {

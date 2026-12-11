@@ -5,8 +5,11 @@ import com.researchos.common.aspect.WebLog;
 import com.researchos.common.result.PageResult;
 import com.researchos.common.result.Result;
 import com.researchos.correction.dto.CorrectionHistoryResponse;
+import com.researchos.knowledge.dto.BatchReviewRequest;
+import com.researchos.knowledge.dto.BatchReviewResponse;
 import com.researchos.knowledge.dto.ExtractKnowledgeRequest;
 import com.researchos.knowledge.dto.KnowledgeCreateRequest;
+import com.researchos.knowledge.dto.KnowledgeDuplicateItem;
 import com.researchos.knowledge.dto.KnowledgeResponse;
 import com.researchos.knowledge.dto.KnowledgeSourceResponse;
 import com.researchos.knowledge.dto.KnowledgeUpdateRequest;
@@ -38,13 +41,16 @@ public class KnowledgeController {
 
     private final KnowledgeService knowledgeService;
     private final KnowledgeExtractionService extractionService;
+    private final KnowledgeDedupReviewService dedupReviewService;
     private final TaskService taskService;
 
     public KnowledgeController(KnowledgeService knowledgeService,
                                KnowledgeExtractionService extractionService,
+                               KnowledgeDedupReviewService dedupReviewService,
                                TaskService taskService) {
         this.knowledgeService = knowledgeService;
         this.extractionService = extractionService;
+        this.dedupReviewService = dedupReviewService;
         this.taskService = taskService;
     }
 
@@ -96,6 +102,53 @@ public class KnowledgeController {
                              @Valid @RequestBody ExtractKnowledgeRequest request) {
         return Result.success(taskService.toResponse(extractionService.requestExtraction(projectId,
                 request.paperId(), principal.userId(), principal.roleCode())));
+    }
+
+    @Operation(summary = "批量审核知识（仅处理待审核条目）")
+    @WebLog
+    @PostMapping("/projects/{projectId}/knowledge/batch-review")
+    public Result<BatchReviewResponse> batchReview(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable Long projectId,
+            @Valid @RequestBody BatchReviewRequest request) {
+        return Result.success(knowledgeService.batchReview(projectId, principal.userId(),
+                principal.roleCode(), request));
+    }
+
+    @Operation(summary = "重复知识候选列表（status=MERGED 时返回已合并节点）")
+    @WebLog
+    @GetMapping("/projects/{projectId}/knowledge/duplicates")
+    public Result<List<KnowledgeDuplicateItem>> duplicates(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable Long projectId,
+            @RequestParam(required = false) String status) {
+        return Result.success(dedupReviewService.listDuplicates(projectId, principal.userId(),
+                principal.roleCode(), status));
+    }
+
+    @Operation(summary = "确认重复知识合并到主节点（只追加来源证据，不迁移关系）")
+    @WebLog
+    @PostMapping("/knowledge/{id}/dedup/confirm")
+    public Result<KnowledgeResponse> confirmDuplicate(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable Long id) {
+        return Result.success(dedupReviewService.confirmMerge(id, principal.userId(),
+                principal.roleCode()));
+    }
+
+    @Operation(summary = "保留独立节点，清除重复指向")
+    @WebLog
+    @PostMapping("/knowledge/{id}/dedup/dismiss")
+    public Result<KnowledgeResponse> dismissDuplicate(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable Long id) {
+        return Result.success(dedupReviewService.dismiss(id, principal.userId(),
+                principal.roleCode()));
+    }
+
+    @Operation(summary = "撤销重复知识合并")
+    @WebLog
+    @PostMapping("/knowledge/{id}/dedup/undo")
+    public Result<KnowledgeResponse> undoDuplicateMerge(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable Long id) {
+        return Result.success(dedupReviewService.undoMerge(id, principal.userId(),
+                principal.roleCode()));
     }
 
     @Operation(summary = "知识详情（含来源）")

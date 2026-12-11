@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 
 /**
- * 阅读器工具栏：翻页、页码跳转、缩放。
+ * 阅读器顶部工具条：连续滚动模式下只保留页码定位与缩放。
  * 页码一律为 PDF 物理页序号（1 起），不做期刊页码换算。
  */
 interface Props {
@@ -14,8 +14,6 @@ interface Props {
 const props = defineProps<Props>()
 
 const emit = defineEmits<{
-  prev: []
-  next: []
   goto: [pageNumber: number]
   zoomIn: []
   zoomOut: []
@@ -49,28 +47,23 @@ function commitGoto(): void {
 
 <template>
   <div class="pdf-toolbar">
-    <div class="toolbar-group">
-      <el-button size="small" :disabled="pageNumber <= 1" @click="emit('prev')">上一页</el-button>
-      <div class="page-jump">
-        <el-input
-          v-model="pageInput"
-          class="page-input"
-          size="small"
-          @keyup.enter="commitGoto"
-          @blur="commitGoto"
-        />
-        <span class="page-total">/ {{ pageCount }} 页</span>
-      </div>
-      <el-button size="small" :disabled="pageNumber >= pageCount" @click="emit('next')">
-        下一页
-      </el-button>
+    <div class="page-jump">
+      <span class="page-caption">第</span>
+      <el-input
+        v-model="pageInput"
+        class="page-input"
+        size="small"
+        @keyup.enter="commitGoto"
+        @blur="commitGoto"
+      />
+      <span class="page-caption">/ {{ pageCount }} 页</span>
     </div>
 
-    <div class="toolbar-group">
-      <el-button size="small" @click="emit('zoomOut')">缩小</el-button>
+    <div class="zoom-group">
+      <button type="button" class="zoom-button" title="缩小" @click="emit('zoomOut')">−</button>
       <span class="zoom-value">{{ Math.round(zoom * 100) }}%</span>
-      <el-button size="small" @click="emit('zoomIn')">放大</el-button>
-      <el-button size="small" @click="emit('fitWidth')">适应宽度</el-button>
+      <button type="button" class="zoom-button" title="放大" @click="emit('zoomIn')">+</button>
+      <button type="button" class="fit-button" @click="emit('fitWidth')">适宽</button>
     </div>
   </div>
 </template>
@@ -79,44 +72,91 @@ function commitGoto(): void {
 .pdf-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
-  background-color: var(--color-bg-surface);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.toolbar-group {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-4);
 }
 
 .page-jump {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 4px;
 }
 
-.page-input {
-  width: 56px;
-}
-
-.page-input :deep(.el-input__inner) {
-  text-align: center;
-}
-
-.page-total {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
+.page-caption {
+  font-family: var(--font-family-mono, monospace);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: #8a8272;
   white-space: nowrap;
 }
 
-.zoom-value {
-  min-width: 44px;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
+.page-input {
+  width: 44px;
+}
+
+.page-input :deep(.el-input__wrapper) {
+  padding: 0 4px;
+  background-color: rgba(255, 255, 255, 0.7);
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px rgba(28, 32, 38, 0.12) inset;
+}
+
+.page-input :deep(.el-input__inner) {
+  height: 22px;
+  font-family: var(--font-family-mono, monospace);
+  font-size: 12px;
   text-align: center;
+  color: #2b2a26;
+}
+
+.zoom-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.zoom-button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1;
+  color: #5f584a;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid rgba(28, 32, 38, 0.12);
+  border-radius: 6px;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.zoom-button:hover {
+  color: var(--color-text-primary);
+  background-color: rgba(255, 255, 255, 0.8);
+}
+
+.zoom-value {
+  min-width: 42px;
+  font-family: var(--font-family-mono, monospace);
+  font-size: 11px;
+  color: #5f584a;
+  text-align: center;
+}
+
+.fit-button {
+  padding: 3px 8px;
+  margin-left: 4px;
+  font-family: inherit;
+  font-size: 11px;
+  color: #5f584a;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid rgba(28, 32, 38, 0.12);
+  border-radius: 6px;
+}
+
+.fit-button:hover {
+  color: var(--color-text-primary);
+  background-color: rgba(255, 255, 255, 0.8);
 }
 </style>

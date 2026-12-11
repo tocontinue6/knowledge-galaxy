@@ -14,16 +14,10 @@ type IconName =
   | 'graph'
   | 'insight'
   | 'assistant'
-  | 'groups'
   | 'tasks'
-  | 'explore'
   | 'notification'
   | 'settings'
-  | 'research'
-  | 'share'
   | 'report'
-  | 'import'
-  | 'path'
 
 interface NavItem {
   path: string
@@ -42,29 +36,17 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { path: '/dashboard', label: '仪表盘', icon: 'dashboard' },
       { path: '/projects', label: '项目', icon: 'projects' },
-      { path: '/literature', label: '文献', icon: 'literature' },
       { path: '/knowledge', label: '知识库', icon: 'knowledge' },
       { path: '/graph', label: '知识图谱', icon: 'graph' },
       { path: '/insights', label: '科研空白', icon: 'insight' },
-      { path: '/learning-path', label: '学习路径', icon: 'path' },
     ],
   },
   {
     label: '协作',
     items: [
       { path: '/assistant', label: '科研助手', icon: 'assistant' },
-      { path: '/groups', label: '科研小组', icon: 'groups' },
-      { path: '/shared', label: '与我分享', icon: 'share' },
-      { path: '/research', label: '科研资产', icon: 'research' },
       { path: '/reports', label: '分析报告', icon: 'report' },
-      { path: '/import', label: '批量导入', icon: 'import' },
       { path: '/tasks', label: '任务中心', icon: 'tasks' },
-    ],
-  },
-  {
-    label: '发现',
-    items: [
-      { path: '/explore', label: '公开资源', icon: 'explore' },
     ],
   },
 ]
@@ -106,14 +88,8 @@ const activePath = computed(() => {
   if (path.startsWith('/projects/') && path.includes('/knowledge')) {
     return '/knowledge'
   }
-  if (path.startsWith('/projects/') && path.includes('/literature')) {
-    return '/literature'
-  }
   if (path.startsWith('/projects/') && path.includes('/assistant')) {
     return '/assistant'
-  }
-  if (path.startsWith('/projects/') && path.includes('/research')) {
-    return '/research'
   }
   if (path.startsWith('/projects/') && path.includes('/graph')) {
     return '/graph'
@@ -121,24 +97,27 @@ const activePath = computed(() => {
   if (path.startsWith('/projects/') && path.includes('/insights')) {
     return '/insights'
   }
-  if (path.startsWith('/projects/') && path.includes('/learning-path')) {
-    return '/learning-path'
-  }
-  if (path.startsWith('/projects/') && path.includes('/import')) {
-    return '/import'
-  }
   if (path.startsWith('/projects/')) {
     return '/projects'
-  }
-  if (path.startsWith('/groups')) {
-    return '/groups'
   }
   return path
 })
 
 const pageTitle = computed(() => route.meta.title ?? '科研工作台')
-/** 项目工作台自带内边距与滚动容器，外层去掉留白避免左栏被裁切 */
-const isFlushContent = computed(() => /^\/projects\/\d+/.test(route.path))
+/** 沉浸式页面（如阅读器）隐藏顶栏并由页面自行铺满，项目工作台保留内边距为 0 */
+const isImmersive = computed(() => route.meta.immersive === true)
+const isFlushContent = computed(() => isImmersive.value || /^\/projects\/\d+/.test(route.path))
+
+/** 窄屏与沉浸式阅读都折叠侧栏为图标栏，把横向空间让给正文 */
+const compactViewport = ref(false)
+const viewportQuery = window.matchMedia('(max-width: 1080px)')
+function syncViewport(event: MediaQueryList | MediaQueryListEvent): void {
+  compactViewport.value = event.matches
+}
+syncViewport(viewportQuery)
+onMounted(() => viewportQuery.addEventListener('change', syncViewport))
+onBeforeUnmount(() => viewportQuery.removeEventListener('change', syncViewport))
+const sidebarCollapsed = computed(() => isImmersive.value || compactViewport.value)
 const userName = computed(() => session.user?.displayName || '未登录')
 const userInitial = computed(() => (userName.value ? userName.value.slice(0, 1) : '未'))
 const roleLabel = computed(() => {
@@ -175,10 +154,6 @@ async function handleUserCommand(command: string): Promise<void> {
     await router.push('/admin/users')
     return
   }
-  if (command === 'admin-config') {
-    await router.push('/admin/config')
-    return
-  }
   if (command === 'admin-reports') {
     await router.push('/admin/reports')
     return
@@ -201,7 +176,8 @@ async function handleUserCommand(command: string): Promise<void> {
 
 <template>
   <div class="main-layout">
-    <aside class="sidebar">
+    <!-- 沉浸式阅读模式完全隐藏全局侧栏，把整窗宽度让给阅读器 -->
+    <aside v-if="!isImmersive" class="sidebar" :class="{ 'is-collapsed': sidebarCollapsed }">
       <RouterLink class="brand" to="/dashboard">
         <span class="brand-mark">KG</span>
         <span class="brand-text">
@@ -270,9 +246,6 @@ async function handleUserCommand(command: string): Promise<void> {
               <el-dropdown-item v-if="session.role === 'ADMIN'" command="admin-users">
                 用户管理
               </el-dropdown-item>
-              <el-dropdown-item v-if="session.role === 'ADMIN'" command="admin-config">
-                平台配置
-              </el-dropdown-item>
               <el-dropdown-item v-if="session.role === 'ADMIN'" command="admin-reports">
                 举报处理
               </el-dropdown-item>
@@ -286,7 +259,7 @@ async function handleUserCommand(command: string): Promise<void> {
     </aside>
 
     <div class="workspace">
-      <header class="topbar">
+      <header v-if="!isImmersive" class="topbar">
         <div class="topbar-title">
           <span class="topbar-eyebrow">Workspace</span>
           <h1 class="topbar-heading">{{ pageTitle }}</h1>
@@ -662,48 +635,54 @@ async function handleUserCommand(command: string): Promise<void> {
   overflow: hidden;
 }
 
+/* 窄屏与沉浸式阅读：侧栏折叠为图标栏，只保留图标与选中态 */
+.sidebar.is-collapsed {
+  width: 72px;
+  padding: var(--space-4) var(--space-2);
+}
+
+.sidebar.is-collapsed .brand-text,
+.sidebar.is-collapsed .workspace-text,
+.sidebar.is-collapsed .workspace-badge,
+.sidebar.is-collapsed .nav-group-label,
+.sidebar.is-collapsed .nav-label,
+.sidebar.is-collapsed .user-meta,
+.sidebar.is-collapsed .user-more,
+.sidebar.is-collapsed .nav-dot {
+  display: none;
+}
+
+.sidebar.is-collapsed .brand {
+  justify-content: center;
+  padding: 0;
+}
+
+.sidebar.is-collapsed .workspace-chip {
+  justify-content: center;
+  padding: var(--space-2) 0;
+}
+
+.sidebar.is-collapsed .nav-item {
+  justify-content: center;
+  padding: var(--space-3) 0;
+}
+
+.sidebar.is-collapsed .nav-item.is-active::before {
+  left: -8px;
+}
+
+.sidebar.is-collapsed .user-card {
+  justify-content: center;
+}
+
 @media (max-width: 1080px) {
-  .sidebar {
-    width: 72px;
-    padding: var(--space-4) var(--space-2);
-  }
-
-  .brand-text,
-  .workspace-text,
-  .workspace-badge,
-  .nav-group-label,
-  .nav-label,
-  .user-meta,
-  .user-more,
-  .nav-dot {
-    display: none;
-  }
-
-  .brand {
-    justify-content: center;
-    padding: 0;
-  }
-
-  .workspace-chip {
-    justify-content: center;
-    padding: var(--space-2) 0;
-  }
-
-  .nav-item {
-    justify-content: center;
-    padding: var(--space-3) 0;
-  }
-
-  .nav-item.is-active::before {
-    left: -8px;
-  }
-
-  .user-card {
-    justify-content: center;
-  }
-
   .content {
     padding: var(--space-5);
+  }
+
+  /* 沉浸式阅读与项目工作台在窄屏下同样取消留白，保证阅读器铺满整宽 */
+  .content.content-flush {
+    padding: 0;
   }
 
   .topbar {

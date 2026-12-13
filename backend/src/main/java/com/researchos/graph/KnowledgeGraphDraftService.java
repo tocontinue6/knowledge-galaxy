@@ -8,6 +8,7 @@ import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
 import com.researchos.graph.mapper.KnowledgeRelationMapper;
 import com.researchos.knowledge.KnowledgeDedup;
+import com.researchos.knowledge.KnowledgeEvidenceTypes;
 import com.researchos.knowledge.KnowledgeExtractionService;
 import com.researchos.knowledge.KnowledgeItem;
 import com.researchos.knowledge.KnowledgeSource;
@@ -79,9 +80,6 @@ public class KnowledgeGraphDraftService {
     private static final double AUTO_CONFIRM_TITLE_CONTENT = 0.92;
     private static final double FALLBACK_CONTENT = 0.70;
 
-    private static final Set<String> AI_RELATION_TYPES = Set.of(
-            "PREREQUISITE", "EXTENDS", "SUPPORTS", "CONTRASTS", "CAUSES", "APPLIES_TO", "PART_OF");
-    private static final Set<String> JUDGMENT_TYPES = Set.of("EXPLICIT", "INFERRED");
 
     private final ProjectAccessGuard accessGuard;
     private final PaperService paperService;
@@ -90,6 +88,7 @@ public class KnowledgeGraphDraftService {
     private final KnowledgeItemMapper itemMapper;
     private final KnowledgeSourceMapper sourceMapper;
     private final KnowledgeRelationMapper relationMapper;
+    private final KnowledgeRelationEvidenceService evidenceService;
     private final KnowledgeExtractionService extractionService;
     private final ModelClient modelClient;
     private final PromptTemplates promptTemplates;
@@ -104,6 +103,7 @@ public class KnowledgeGraphDraftService {
                                       KnowledgeItemMapper itemMapper,
                                       KnowledgeSourceMapper sourceMapper,
                                       KnowledgeRelationMapper relationMapper,
+                                      KnowledgeRelationEvidenceService evidenceService,
                                       KnowledgeExtractionService extractionService,
                                       ModelClient modelClient, PromptTemplates promptTemplates,
                                       QuotaService quotaService, AuditService auditService,
@@ -116,6 +116,7 @@ public class KnowledgeGraphDraftService {
         this.itemMapper = itemMapper;
         this.sourceMapper = sourceMapper;
         this.relationMapper = relationMapper;
+        this.evidenceService = evidenceService;
         this.extractionService = extractionService;
         this.modelClient = modelClient;
         this.promptTemplates = promptTemplates;
@@ -576,7 +577,11 @@ public class KnowledgeGraphDraftService {
 
         transactionTemplate.execute(tx -> {
             quotaService.consume(userId, "KNOWLEDGE_GRAPH_DRAFT", 1, "AI 生成知识图谱草稿");
-            relations.forEach(relationMapper::insert);
+            for (KnowledgeRelation relation : relations) {
+                relationMapper.insert(relation);
+                // 草稿关系的证据已校验能在原文块中命中，证据独立进入待审核
+                evidenceService.append(relation, "PENDING");
+            }
             return null;
         });
         log.info("图谱草稿关系生成完成 projectId={} paperId={} candidates={} created={}",
@@ -758,19 +763,11 @@ public class KnowledgeGraphDraftService {
     }
 
     private String normalizeRelationType(String type) {
-        if (type == null) {
-            return null;
-        }
-        String upper = type.trim().toUpperCase(Locale.ROOT);
-        return AI_RELATION_TYPES.contains(upper) ? upper : null;
+        return KnowledgeRelationTypes.normalizeAiType(type);
     }
 
     private String normalizeJudgmentType(String type) {
-        if (type == null) {
-            return null;
-        }
-        String upper = type.trim().toUpperCase(Locale.ROOT);
-        return JUDGMENT_TYPES.contains(upper) ? upper : null;
+        return KnowledgeEvidenceTypes.normalizeJudgment(type);
     }
 
     private String normalizeEvidence(String text) {

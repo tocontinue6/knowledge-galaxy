@@ -1569,6 +1569,22 @@ onMounted(async () => {
   gap: var(--space-3);
 }
 
+/* 消息首次出现时轻微上移淡入，流式增量不会重复触发 */
+.message-list > * {
+  animation: message-in var(--duration-base) var(--ease-out) both;
+}
+
+@keyframes message-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .confirm-bar {
   display: flex;
   align-items: center;

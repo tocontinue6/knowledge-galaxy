@@ -10,19 +10,23 @@ import com.researchos.graph.dto.GraphEdgeResponse;
 import com.researchos.graph.dto.GraphImportRequest;
 import com.researchos.graph.dto.GraphImportResponse;
 import com.researchos.graph.dto.GraphNodeResponse;
+import com.researchos.graph.dto.GraphQuery;
 import com.researchos.graph.dto.GraphStatsResponse;
 import com.researchos.graph.dto.ImportEdge;
 import com.researchos.graph.dto.ImportNode;
 import com.researchos.graph.dto.KnowledgeGraphResponse;
 import com.researchos.graph.dto.KnowledgeRelationCreateRequest;
+import com.researchos.graph.dto.KnowledgeRelationDetailResponse;
 import com.researchos.graph.dto.KnowledgeRelationResponse;
 import com.researchos.graph.dto.KnowledgeRelationUpdateRequest;
 import com.researchos.graph.dto.RelationSuggestResponse;
 import com.researchos.graph.mapper.KnowledgeRelationMapper;
 import com.researchos.knowledge.KnowledgeItem;
 import com.researchos.knowledge.KnowledgeSource;
+import com.researchos.knowledge.KnowledgeTypes;
 import com.researchos.knowledge.dto.BatchReviewRequest;
 import com.researchos.knowledge.dto.BatchReviewResponse;
+import com.researchos.knowledge.dto.KnowledgeSourceResponse;
 import com.researchos.knowledge.mapper.KnowledgeItemMapper;
 import com.researchos.knowledge.mapper.KnowledgeSourceMapper;
 import com.researchos.literature.ProjectPaper;
@@ -44,9 +48,11 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 知识图谱用例：节点取知识条目，边取知识关系。
@@ -56,21 +62,21 @@ import java.util.Set;
 public class KnowledgeGraphService {
 
     private static final Logger log = LoggerFactory.getLogger(KnowledgeGraphService.class);
-    private static final Set<String> RELATION_TYPES = Set.of(
-            "RELATED_TO", "PREREQUISITE", "EXTENDS", "SUPPORTS",
-            "CONTRASTS", "CAUSES", "APPLIES_TO", "PART_OF");
-    /** 与 knowledge-relations.md 的 7 种科研关系一致；RELATED_TO 仅保留给人工/导入的历史数据 */
-    private static final Set<String> AI_RELATION_TYPES = Set.of(
-            "PREREQUISITE", "EXTENDS", "SUPPORTS", "CONTRASTS", "CAUSES", "APPLIES_TO", "PART_OF");
     private static final int SUGGEST_KNOWLEDGE_LIMIT = 40;
     private static final int SUGGEST_MAX_RELATIONS = 8;
     private static final int CONTENT_PREVIEW = 160;
+    /** 单次图谱查询默认返回节点上限，超出时通过 truncated 标记 */
+    private static final int DEFAULT_GRAPH_LIMIT = 500;
+    private static final int MAX_GRAPH_LIMIT = 2000;
+    private static final Set<String> REVIEW_STATUSES = Set.of("PENDING", "APPROVED", "REJECTED");
 
     private final KnowledgeItemMapper itemMapper;
     private final KnowledgeSourceMapper sourceMapper;
     private final KnowledgeRelationMapper relationMapper;
     private final ProjectPaperMapper projectPaperMapper;
     private final KnowledgeGraphVersionService versionService;
+    private final KnowledgeRelationEvidenceService evidenceService;
+    private final GraphViewStatsService statsService;
     private final ProjectAccessGuard accessGuard;
     private final ModelClient modelClient;
     private final PromptTemplates promptTemplates;
@@ -80,6 +86,8 @@ public class KnowledgeGraphService {
     public KnowledgeGraphService(KnowledgeItemMapper itemMapper, KnowledgeSourceMapper sourceMapper,
                                  KnowledgeRelationMapper relationMapper, ProjectPaperMapper projectPaperMapper,
                                  KnowledgeGraphVersionService versionService,
+                                 KnowledgeRelationEvidenceService evidenceService,
+                                 GraphViewStatsService statsService,
                                  ProjectAccessGuard accessGuard, ModelClient modelClient,
                                  PromptTemplates promptTemplates, AuditService auditService,
                                  QuotaService quotaService) {
@@ -88,6 +96,8 @@ public class KnowledgeGraphService {
         this.relationMapper = relationMapper;
         this.projectPaperMapper = projectPaperMapper;
         this.versionService = versionService;
+        this.evidenceService = evidenceService;
+        this.statsService = statsService;
         this.accessGuard = accessGuard;
         this.modelClient = modelClient;
         this.promptTemplates = promptTemplates;
@@ -96,12 +106,99 @@ public class KnowledgeGraphService {
     }
 
     /**
-     * 图谱数据：默认只返回 APPROVED 的边；includePendingRelations=true 时一并返回待审核边，供审核面板使用。
+     * 多图谱数据查询：按视图的类型注册表筛选节点与关系，支持关键词、论文、
+     * 实体类型、关系类型、审核状态筛选，以及指定节点的局部子图。
+     * 默认只返回 APPROVED 的边；includePendingRelations=true 时一并返回待审核边。
      */
-    public KnowledgeGraphResponse graph(Long projectId, Long userId, String roleCode,
-                                        boolean includePendingRelations) {
+    public KnowledgeGraphResponse graph(Long projectId, Long userId, String roleCode, GraphQuery query) {
         accessGuard.require(projectId, userId, roleCode);
-        List<KnowledgeItem> items = listProjectKnowledge(projectId);
+        GraphViewType view = resolveView(query.view());
+        String keyword = blankToNull(query.keyword());
+        String knowledgeTypeFilter = normalizeKnowledgeTypeFilter(query.knowledgeType());
+        String relationTypeFilter = normalizeRelationTypeFilter(query.relationType());
+        String reviewStatusFilter = normalizeReviewStatusFilter(query.reviewStatus());
+        int depth = query.depth() == null ? 1 : Math.min(Math.max(query.depth(), 1), 2);
+        int limit = query.limit() == null ? DEFAULT_GRAPH_LIMIT
+                : Math.min(Math.max(query.limit(), 1), MAX_GRAPH_LIMIT);
+
+        List<KnowledgeItem> allItems = listProjectKnowledge(projectId);
+        List<KnowledgeRelation> allRelations = relationMapper.selectList(
+                new LambdaQueryWrapper<KnowledgeRelation>()
+                        .eq(KnowledgeRelation::getProjectId, projectId)
+                        .eq(KnowledgeRelation::getDeleted, 0L)
+                        .orderByAsc(KnowledgeRelation::getId));
+
+        Set<String> viewTypes = GraphViewCatalog.knowledgeTypes(view);
+        Set<String> viewRelationTypes = GraphViewCatalog.relationTypes(view);
+        List<KnowledgeItem> items = allItems.stream()
+                .filter(item -> viewTypes.contains(item.getKnowledgeType()))
+                .filter(item -> knowledgeTypeFilter == null
+                        || knowledgeTypeFilter.equals(item.getKnowledgeType()))
+                .filter(item -> reviewStatusFilter == null
+                        || reviewStatusFilter.equals(item.getReviewStatus()))
+                .filter(item -> matchesKeyword(item, keyword))
+                .toList();
+        if (query.paperId() != null) {
+            Set<Long> paperKnowledgeIds = knowledgeIdsOfPaper(query.paperId());
+            items = items.stream().filter(item -> paperKnowledgeIds.contains(item.getId())).toList();
+        }
+
+        Set<Long> visibleNodeIds = idsOf(items);
+        List<KnowledgeRelation> relations = allRelations.stream()
+                .filter(relation -> query.includePendingRelations()
+                        // 审核视图只额外包含待审核边，已驳回边不得再出现在图谱中
+                        ? !"REJECTED".equals(relation.getReviewStatus())
+                        : "APPROVED".equals(relation.getReviewStatus()))
+                .filter(relation -> viewRelationTypes.contains(relation.getRelationType()))
+                .filter(relation -> relationTypeFilter == null
+                        || relationTypeFilter.equals(relation.getRelationType()))
+                .filter(relation -> visibleNodeIds.contains(relation.getSourceKnowledgeId())
+                        && visibleNodeIds.contains(relation.getTargetKnowledgeId()))
+                .toList();
+        if (query.paperId() != null) {
+            Set<Long> paperRelationIds = relationIdsOfPaper(query.paperId());
+            relations = relations.stream()
+                    .filter(relation -> query.paperId().equals(relation.getPaperId())
+                            || paperRelationIds.contains(relation.getId()))
+                    .toList();
+        }
+
+        // 指定关系类型时只保留该类型关系的两端节点，避免返回大量无关孤立节点
+        if (relationTypeFilter != null) {
+            Set<Long> relationNodeIds = new HashSet<>();
+            for (KnowledgeRelation relation : relations) {
+                relationNodeIds.add(relation.getSourceKnowledgeId());
+                relationNodeIds.add(relation.getTargetKnowledgeId());
+            }
+            items = items.stream().filter(item -> relationNodeIds.contains(item.getId())).toList();
+        }
+        Set<Long> currentNodeIds = idsOf(items);
+
+        // 指定节点时只返回其 1-2 跳局部子图，避免大图谱全量加载
+        if (query.nodeId() != null) {
+            if (!currentNodeIds.contains(query.nodeId())) {
+                items = List.of();
+                relations = List.of();
+            } else {
+                Set<Long> reachable = reachableNodeIds(query.nodeId(), depth, relations);
+                items = items.stream().filter(item -> reachable.contains(item.getId())).toList();
+                Set<Long> reachableIds = idsOf(items);
+                relations = relations.stream()
+                        .filter(relation -> reachableIds.contains(relation.getSourceKnowledgeId())
+                                && reachableIds.contains(relation.getTargetKnowledgeId()))
+                        .toList();
+            }
+        }
+
+        boolean truncated = items.size() > limit;
+        if (truncated) {
+            items = items.subList(0, limit);
+        }
+        Set<Long> finalNodeIds = idsOf(items);
+        relations = relations.stream()
+                .filter(relation -> finalNodeIds.contains(relation.getSourceKnowledgeId())
+                        && finalNodeIds.contains(relation.getTargetKnowledgeId()))
+                .toList();
         Map<Long, KnowledgeItem> itemMap = new LinkedHashMap<>();
         items.forEach(item -> itemMap.put(item.getId(), item));
 
@@ -111,21 +208,8 @@ public class KnowledgeGraphService {
         Set<Long> publishedNodeIds = published == null ? Set.of() : published.nodeIds();
         Set<String> publishedEdgeKeys = published == null ? Set.of() : published.edgeKeys();
 
-        LambdaQueryWrapper<KnowledgeRelation> relationQuery = new LambdaQueryWrapper<KnowledgeRelation>()
-                .eq(KnowledgeRelation::getProjectId, projectId)
-                .eq(KnowledgeRelation::getDeleted, 0L)
-                .orderByAsc(KnowledgeRelation::getId);
-        if (includePendingRelations) {
-            // 审核视图只额外包含待审核边，已驳回边不得再出现在图谱中
-            relationQuery.in(KnowledgeRelation::getReviewStatus, "APPROVED", "PENDING");
-        } else {
-            relationQuery.eq(KnowledgeRelation::getReviewStatus, "APPROVED");
-        }
-        List<KnowledgeRelation> relations = relationMapper.selectList(relationQuery);
-
         List<GraphEdgeResponse> edges = new ArrayList<>();
         Map<Long, Integer> degrees = new HashMap<>();
-        int approvedEdges = 0;
         for (KnowledgeRelation relation : relations) {
             if (!itemMap.containsKey(relation.getSourceKnowledgeId())
                     || !itemMap.containsKey(relation.getTargetKnowledgeId())) {
@@ -139,9 +223,6 @@ public class KnowledgeGraphService {
                     publishedEdgeKeys.contains(KnowledgeGraphVersionService.edgeKey(
                             relation.getSourceKnowledgeId(), relation.getTargetKnowledgeId(),
                             relation.getRelationType()))));
-            if ("APPROVED".equals(relation.getReviewStatus())) {
-                approvedEdges++;
-            }
             degrees.merge(relation.getSourceKnowledgeId(), 1, Integer::sum);
             degrees.merge(relation.getTargetKnowledgeId(), 1, Integer::sum);
         }
@@ -153,14 +234,53 @@ public class KnowledgeGraphService {
                         publishedNodeIds.contains(item.getId())))
                 .toList();
 
-        long approvedNodes = items.stream().filter(item -> "APPROVED".equals(item.getReviewStatus())).count();
-        Long pendingEdges = relationMapper.selectCount(new LambdaQueryWrapper<KnowledgeRelation>()
-                .eq(KnowledgeRelation::getProjectId, projectId)
-                .eq(KnowledgeRelation::getDeleted, 0L)
-                .eq(KnowledgeRelation::getReviewStatus, "PENDING"));
-        GraphStatsResponse stats = new GraphStatsResponse(nodes.size(), (int) approvedNodes,
-                nodes.size() - (int) approvedNodes, approvedEdges, pendingEdges == null ? 0 : pendingEdges.intValue());
-        return new KnowledgeGraphResponse(nodes, edges, stats);
+        long approvedNodes = allItems.stream()
+                .filter(item -> "APPROVED".equals(item.getReviewStatus())).count();
+        Set<Long> allItemIds = idsOf(allItems);
+        long approvedEdges = allRelations.stream()
+                .filter(relation -> "APPROVED".equals(relation.getReviewStatus()))
+                .filter(relation -> allItemIds.contains(relation.getSourceKnowledgeId())
+                        && allItemIds.contains(relation.getTargetKnowledgeId()))
+                .count();
+        long pendingEdges = allRelations.stream()
+                .filter(relation -> "PENDING".equals(relation.getReviewStatus()))
+                .filter(relation -> allItemIds.contains(relation.getSourceKnowledgeId())
+                        && allItemIds.contains(relation.getTargetKnowledgeId()))
+                .count();
+        GraphStatsResponse stats = new GraphStatsResponse(allItems.size(), (int) approvedNodes,
+                allItems.size() - (int) approvedNodes, (int) approvedEdges, (int) pendingEdges);
+        Map<String, Long> viewStats = statsService.stats(view, allItems, allRelations);
+        return new KnowledgeGraphResponse(nodes, edges, stats,
+                view.name().toLowerCase(Locale.ROOT), viewStats, truncated);
+    }
+
+    /**
+     * 指定实体在哪些图谱视图中出现：综合探索始终包含，专业视图按实体类型映射。
+     * 返回稳定的视图标识，供跨图谱跳转复用同一实体 ID。
+     */
+    public List<String> graphViews(Long knowledgeId, Long userId, String roleCode) {
+        KnowledgeItem item = requireKnowledge(knowledgeId);
+        accessGuard.require(item.getProjectId(), userId, roleCode);
+        List<String> views = new ArrayList<>();
+        views.add(GraphViewType.OVERVIEW.name().toLowerCase(Locale.ROOT));
+        GraphViewCatalog.professionalViewsOfKnowledge(item.getKnowledgeType()).forEach(view ->
+                views.add(view.name().toLowerCase(Locale.ROOT)));
+        return views;
+    }
+
+    /** 关系详情：关系本身 + 可追溯的多条原文证据 */
+    public KnowledgeRelationDetailResponse relationDetail(Long relationId, Long userId, String roleCode) {
+        KnowledgeRelation relation = requireRelation(relationId, userId, roleCode);
+        List<KnowledgeSourceResponse> evidence = sourceMapper.selectList(
+                        new LambdaQueryWrapper<KnowledgeSource>()
+                                .eq(KnowledgeSource::getRelationId, relationId)
+                                .eq(KnowledgeSource::getDeleted, 0L)
+                                .orderByAsc(KnowledgeSource::getId))
+                .stream()
+                .map(KnowledgeSourceResponse::from)
+                .toList();
+        return new KnowledgeRelationDetailResponse(
+                toResponse(relation, titlesOf(relation.getProjectId())), evidence);
     }
 
     /**
@@ -223,6 +343,8 @@ public class KnowledgeGraphService {
         relation.setCreatedBy(userId);
         relation.setUpdatedBy(userId);
         relationMapper.insert(relation);
+        // 人工关系直接生效，随关系提交的证据视为用户已确认
+        evidenceService.append(relation, "APPROVED");
         auditService.record(userId, "KNOWLEDGE_RELATION_CREATE", "KNOWLEDGE_RELATION", relation.getId(),
                 Map.of("projectId", projectId, "source", source.getId(), "target", target.getId(),
                         "type", relationType));
@@ -253,6 +375,7 @@ public class KnowledgeGraphService {
         patch.setDeleted(relationId);
         patch.setUpdatedBy(userId);
         relationMapper.updateById(patch);
+        evidenceService.deleteByRelation(relationId);
         auditService.record(userId, "KNOWLEDGE_RELATION_DELETE", "KNOWLEDGE_RELATION", relationId,
                 Map.of("projectId", relation.getProjectId()));
     }
@@ -388,9 +511,14 @@ public class KnowledgeGraphService {
                 relation.setPaperId(sourcePaperId);
             }
             relation.setEvidenceText(truncate(stringValue(node.get("evidenceText")), 2000));
+            relation.setEvidencePage(toInteger(node.get("evidencePage")));
+            relation.setJudgmentType(KnowledgeRelationTypes.normalizeJudgmentType(
+                    stringValue(node.get("evidenceType"))));
             relation.setCreatedBy(userId);
             relation.setUpdatedBy(userId);
             relationMapper.insert(relation);
+            // AI 生成的证据独立审核，不随关系确认自动通过
+            evidenceService.append(relation, "PENDING");
             created.add(toResponse(relation, Map.of(sourceId, approvedMap.get(sourceId).getTitle(),
                     targetId, approvedMap.get(targetId).getTitle())));
             if (created.size() >= SUGGEST_MAX_RELATIONS) {
@@ -428,7 +556,7 @@ public class KnowledgeGraphService {
                     reusedNodes++;
                     continue;
                 }
-                KnowledgeItem created = createImportedNode(projectId, userId, title,
+                KnowledgeItem created = createImportedNode(projectId, userId, title, node.alias(),
                         node.content() == null || node.content().isBlank() ? title : node.content(),
                         node.knowledgeType(), node.reviewStatus());
                 byId.put(created.getId(), created);
@@ -509,17 +637,19 @@ public class KnowledgeGraphService {
         if (item != null) {
             return item;
         }
-        KnowledgeItem created = createImportedNode(projectId, userId, safeTitle, safeTitle, "CONCEPT", "PENDING");
+        KnowledgeItem created = createImportedNode(projectId, userId, safeTitle, null, safeTitle,
+                "CONCEPT", "PENDING");
         byId.put(created.getId(), created);
         byTitle.put(safeTitle, created);
         return created;
     }
 
-    private KnowledgeItem createImportedNode(Long projectId, Long userId, String title, String content,
-                                             String knowledgeType, String reviewStatus) {
+    private KnowledgeItem createImportedNode(Long projectId, Long userId, String title, String alias,
+                                             String content, String knowledgeType, String reviewStatus) {
         KnowledgeItem item = new KnowledgeItem();
         item.setProjectId(projectId);
         item.setTitle(truncate(title, 255));
+        item.setAlias(truncate(blankToNull(alias), 255));
         item.setContent(content);
         item.setKnowledgeType(importKnowledgeType(knowledgeType));
         item.setSourceType("IMPORTED");
@@ -531,16 +661,7 @@ public class KnowledgeGraphService {
     }
 
     private String importKnowledgeType(String type) {
-        if (type == null || type.isBlank()) {
-            return "CONCEPT";
-        }
-        String upper = type.trim().toUpperCase();
-        return switch (upper) {
-            case "RESEARCH_PROBLEM", "BACKGROUND", "CONCEPT", "METHOD", "DATASET",
-                 "DATA_PROCESSING", "EXPERIMENT", "METRIC", "FINDING", "CONTRIBUTION",
-                 "LIMITATION", "DATA" -> upper;
-            default -> "CONCEPT";
-        };
+        return KnowledgeTypes.normalize(type, "CONCEPT");
     }
 
     private String importReviewStatus(String status) {
@@ -555,11 +676,7 @@ public class KnowledgeGraphService {
     }
 
     private String importRelationType(String type) {
-        if (type == null || type.isBlank()) {
-            return "RELATED_TO";
-        }
-        String upper = type.trim().toUpperCase();
-        return RELATION_TYPES.contains(upper) ? upper : "RELATED_TO";
+        return KnowledgeRelationTypes.normalize(type, KnowledgeRelationTypes.DEFAULT);
     }
 
     private BigDecimal toConfidence(Double value) {
@@ -757,27 +874,161 @@ public class KnowledgeGraphService {
                 relation.getCreatedAt(), relation.getUpdatedAt());
     }
 
+    private GraphViewType resolveView(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return GraphViewType.OVERVIEW;
+        }
+        GraphViewType view = GraphViewType.parse(raw);
+        if (view == null) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的图谱视图：" + raw);
+        }
+        return view;
+    }
+
+    private String normalizeKnowledgeTypeFilter(String type) {
+        String value = blankToNull(type);
+        if (value == null) {
+            return null;
+        }
+        String upper = value.toUpperCase(Locale.ROOT);
+        if (!KnowledgeTypes.isValid(upper)) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的知识类型：" + type);
+        }
+        return upper;
+    }
+
+    private String normalizeRelationTypeFilter(String type) {
+        String value = blankToNull(type);
+        if (value == null) {
+            return null;
+        }
+        String upper = value.toUpperCase(Locale.ROOT);
+        if (!KnowledgeRelationTypes.isValid(upper)) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的关系类型：" + type);
+        }
+        return upper;
+    }
+
+    private String normalizeReviewStatusFilter(String status) {
+        String value = blankToNull(status);
+        if (value == null) {
+            return null;
+        }
+        String upper = value.toUpperCase(Locale.ROOT);
+        if (!REVIEW_STATUSES.contains(upper)) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的审核状态：" + status);
+        }
+        return upper;
+    }
+
+    private boolean matchesKeyword(KnowledgeItem item, String keyword) {
+        if (keyword == null) {
+            return true;
+        }
+        String lower = keyword.toLowerCase(Locale.ROOT);
+        return containsIgnoreCase(item.getTitle(), lower)
+                || containsIgnoreCase(item.getAlias(), lower)
+                || containsIgnoreCase(item.getContent(), lower);
+    }
+
+    private boolean containsIgnoreCase(String text, String lowerKeyword) {
+        return text != null && text.toLowerCase(Locale.ROOT).contains(lowerKeyword);
+    }
+
+    /** 指定论文提及的知识实体 ID */
+    private Set<Long> knowledgeIdsOfPaper(Long paperId) {
+        return sourceMapper.selectList(new LambdaQueryWrapper<KnowledgeSource>()
+                        .eq(KnowledgeSource::getPaperId, paperId)
+                        .isNotNull(KnowledgeSource::getKnowledgeId)
+                        .eq(KnowledgeSource::getDeleted, 0L))
+                .stream()
+                .map(KnowledgeSource::getKnowledgeId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+    }
+
+    /** 指定论文支撑的知识关系 ID */
+    private Set<Long> relationIdsOfPaper(Long paperId) {
+        return sourceMapper.selectList(new LambdaQueryWrapper<KnowledgeSource>()
+                        .eq(KnowledgeSource::getPaperId, paperId)
+                        .isNotNull(KnowledgeSource::getRelationId)
+                        .eq(KnowledgeSource::getDeleted, 0L))
+                .stream()
+                .map(KnowledgeSource::getRelationId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+    }
+
+    private Set<Long> idsOf(List<KnowledgeItem> items) {
+        Set<Long> ids = new HashSet<>();
+        for (KnowledgeItem item : items) {
+            if (item.getId() != null) {
+                ids.add(item.getId());
+            }
+        }
+        return ids;
+    }
+
+    /** 以指定节点为中心做无向 BFS，返回 1-2 跳可达节点，保证上下游步骤都可查看 */
+    private Set<Long> reachableNodeIds(Long centerId, int depth, List<KnowledgeRelation> relations) {
+        Map<Long, Set<Long>> adjacency = new HashMap<>();
+        for (KnowledgeRelation relation : relations) {
+            Long source = relation.getSourceKnowledgeId();
+            Long target = relation.getTargetKnowledgeId();
+            if (source == null || target == null) {
+                continue;
+            }
+            adjacency.computeIfAbsent(source, key -> new HashSet<>()).add(target);
+            adjacency.computeIfAbsent(target, key -> new HashSet<>()).add(source);
+        }
+        Set<Long> visited = new HashSet<>();
+        visited.add(centerId);
+        List<Long> frontier = List.of(centerId);
+        for (int step = 0; step < depth && !frontier.isEmpty(); step++) {
+            List<Long> next = new ArrayList<>();
+            for (Long id : frontier) {
+                for (Long neighbor : adjacency.getOrDefault(id, Set.of())) {
+                    if (visited.add(neighbor)) {
+                        next.add(neighbor);
+                    }
+                }
+            }
+            frontier = next;
+        }
+        return visited;
+    }
+
     private String normalizeType(String type) {
         if (type == null || type.isBlank()) {
-            return "RELATED_TO";
+            return KnowledgeRelationTypes.DEFAULT;
         }
         String upper = type.trim().toUpperCase();
-        if (!RELATION_TYPES.contains(upper)) {
+        if (!KnowledgeRelationTypes.isValid(upper)) {
             throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的关系类型：" + type);
         }
         return upper;
     }
 
     private String normalizeAiRelationType(String type) {
-        if (type == null || type.isBlank()) {
-            return null;
-        }
-        String upper = type.trim().toUpperCase();
-        return AI_RELATION_TYPES.contains(upper) ? upper : null;
+        return KnowledgeRelationTypes.normalizeAiType(type);
     }
 
     private String key(Long sourceId, Long targetId, String relationType) {
         return sourceId + ":" + targetId + ":" + relationType;
+    }
+
+    private Integer toInteger(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value instanceof String text && !text.isBlank()) {
+            try {
+                return Integer.parseInt(text.trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     private Long toLong(Object value) {

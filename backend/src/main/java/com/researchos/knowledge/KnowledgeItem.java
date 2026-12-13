@@ -18,6 +18,8 @@ public class KnowledgeItem {
     private Long id;
     private Long projectId;
     private String title;
+    /** 别名或标准名称：同一实体在不同论文中的规范化写法 */
+    private String alias;
     private String content;
     private String knowledgeType;
     private String researchField;
@@ -69,6 +71,14 @@ public class KnowledgeItem {
 
     public void setTitle(String title) {
         this.title = title;
+    }
+
+    public String getAlias() {
+        return alias;
+    }
+
+    public void setAlias(String alias) {
+        this.alias = alias;
     }
 
     public String getContent() {

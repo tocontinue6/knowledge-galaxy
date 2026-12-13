@@ -6,12 +6,16 @@ import com.researchos.common.result.Result;
 import com.researchos.graph.dto.GraphDraftRequest;
 import com.researchos.graph.dto.GraphImportRequest;
 import com.researchos.graph.dto.GraphImportResponse;
+import com.researchos.graph.dto.GraphPathExploreResponse;
+import com.researchos.graph.dto.GraphQuery;
+import com.researchos.graph.dto.CrossPaperExploreResponse;
 import com.researchos.graph.dto.GraphVersionCompareResponse;
 import com.researchos.graph.dto.GraphVersionCreateRequest;
 import com.researchos.graph.dto.GraphVersionDetailResponse;
 import com.researchos.graph.dto.GraphVersionResponse;
 import com.researchos.graph.dto.KnowledgeGraphResponse;
 import com.researchos.graph.dto.KnowledgeRelationCreateRequest;
+import com.researchos.graph.dto.KnowledgeRelationDetailResponse;
 import com.researchos.graph.dto.KnowledgeRelationResponse;
 import com.researchos.graph.dto.KnowledgeRelationUpdateRequest;
 import com.researchos.graph.dto.RelationSuggestResponse;
@@ -47,15 +51,18 @@ public class KnowledgeGraphController {
     private final KnowledgeGraphService graphService;
     private final KnowledgeGraphVersionService versionService;
     private final KnowledgeGraphDraftService draftService;
+    private final GraphExplorationService explorationService;
     private final TaskService taskService;
 
     public KnowledgeGraphController(KnowledgeGraphService graphService,
                                     KnowledgeGraphVersionService versionService,
                                     KnowledgeGraphDraftService draftService,
+                                    GraphExplorationService explorationService,
                                     TaskService taskService) {
         this.graphService = graphService;
         this.versionService = versionService;
         this.draftService = draftService;
+        this.explorationService = explorationService;
         this.taskService = taskService;
     }
 
@@ -69,15 +76,51 @@ public class KnowledgeGraphController {
                 request.paperId(), principal.userId(), principal.roleCode())));
     }
 
-    @Operation(summary = "项目知识图谱（节点 + 边 + 统计）")
+    @Operation(summary = "项目知识图谱（按视图查询节点、边与统计）")
     @WebLog
     @GetMapping("/projects/{projectId}/knowledge/graph")
     public Result<KnowledgeGraphResponse> graph(
             @AuthenticationPrincipal AuthPrincipal principal,
             @PathVariable Long projectId,
+            @RequestParam(required = false) String view,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Long paperId,
+            @RequestParam(required = false) String knowledgeType,
+            @RequestParam(required = false) String relationType,
+            @RequestParam(required = false) String reviewStatus,
+            @RequestParam(required = false) Long nodeId,
+            @RequestParam(required = false) Integer depth,
+            @RequestParam(required = false) Integer limit,
             @RequestParam(defaultValue = "false") boolean includePendingRelations) {
-        return Result.success(graphService.graph(projectId, principal.userId(), principal.roleCode(),
-                includePendingRelations));
+        GraphQuery query = new GraphQuery(view, keyword, paperId, knowledgeType, relationType,
+                reviewStatus, nodeId, depth, limit, includePendingRelations);
+        return Result.success(graphService.graph(projectId, principal.userId(),
+                principal.roleCode(), query));
+    }
+
+    @Operation(summary = "关系路径探索（只遍历已审核关系，限制深度与路径数）")
+    @WebLog
+    @GetMapping("/projects/{projectId}/knowledge/graph/paths")
+    public Result<GraphPathExploreResponse> paths(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long projectId,
+            @RequestParam Long sourceId,
+            @RequestParam Long targetId,
+            @RequestParam(required = false) Integer maxDepth,
+            @RequestParam(required = false) Integer maxPaths) {
+        return Result.success(explorationService.paths(projectId, sourceId, targetId,
+                maxDepth, maxPaths, principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "跨论文探索（按明确关系与来源证据分组，不做语义相似推断）")
+    @WebLog
+    @GetMapping("/projects/{projectId}/knowledge/cross-paper")
+    public Result<CrossPaperExploreResponse> crossPaper(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long projectId,
+            @RequestParam Long knowledgeId) {
+        return Result.success(explorationService.crossPaper(projectId, knowledgeId,
+                principal.userId(), principal.roleCode()));
     }
 
     @Operation(summary = "创建知识图谱版本快照")
@@ -208,6 +251,25 @@ public class KnowledgeGraphController {
             @AuthenticationPrincipal AuthPrincipal principal,
             @PathVariable Long id) {
         return Result.success(graphService.related(id, principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "指定实体出现的图谱视图（跨图谱跳转使用同一实体 ID）")
+    @WebLog
+    @GetMapping("/knowledge/{id}/graph-views")
+    public Result<List<String>> graphViews(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long id) {
+        return Result.success(graphService.graphViews(id, principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "知识关系详情（含来源论文与多条原文证据）")
+    @WebLog
+    @GetMapping("/knowledge/relations/{relationId}")
+    public Result<KnowledgeRelationDetailResponse> relationDetail(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long relationId) {
+        return Result.success(graphService.relationDetail(relationId, principal.userId(),
+                principal.roleCode()));
     }
 
     @Operation(summary = "编辑知识关系")

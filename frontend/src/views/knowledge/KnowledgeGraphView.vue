@@ -51,8 +51,23 @@ import {
 } from '@/types/graph'
 import type { Project } from '@/types/project'
 import GraphCanvas from './graph/GraphCanvas.vue'
+import GraphExploreDrawer from './graph/GraphExploreDrawer.vue'
 import GraphImportDialog from './graph/GraphImportDialog.vue'
-import { KNOWLEDGE_TYPE_GROUPS, relationStyleOf } from './graph/graphVisuals'
+import GraphViewGuide from './graph/GraphViewGuide.vue'
+import GraphViewPlaceholder from './graph/GraphViewPlaceholder.vue'
+import GraphViewsSection from './graph/GraphViewsSection.vue'
+import GraphViewTabs from './graph/GraphViewTabs.vue'
+import LiteratureGraphView from './graph/LiteratureGraphView.vue'
+import ExperimentGraphView from './graph/ExperimentGraphView.vue'
+import MethodGraphView from './graph/MethodGraphView.vue'
+import ConclusionGraphView from './graph/ConclusionGraphView.vue'
+import {
+  DEFAULT_GRAPH_VIEW,
+  GRAPH_VIEWS,
+  graphViewOf,
+  normalizeGraphViewKey,
+  type GraphViewKey,
+} from './graph/graphViews'
 import { useGraphLayout, type LayoutMode } from './graph/useGraphLayout'
 import NavIcon from '@/components/layout/NavIcon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -65,6 +80,7 @@ const router = useRouter()
 const PROJECT_PAGE_SIZE = 100
 const LAYOUT_OPTIONS: Array<{ value: LayoutMode; label: string }> = [
   { value: 'force', label: '力导向' },
+  { value: 'semantic', label: '语义分组' },
   { value: 'tree', label: '树状' },
   { value: 'radial', label: '放射' },
 ]
@@ -75,6 +91,7 @@ const graph = ref<KnowledgeGraph | null>(null)
 const loading = ref(true)
 const errorMessage = ref('')
 const layout = ref<LayoutMode>('force')
+const activeViewKey = ref<GraphViewKey>(normalizeGraphViewKey(route.query.view))
 const selectedNodeId = ref<number | null>(null)
 const selectedEdgeId = ref<number | null>(null)
 const pendingRelations = ref<KnowledgeRelation[]>([])
@@ -91,6 +108,11 @@ const duplicatesLoading = ref(false)
 const duplicateActionId = ref<number | null>(null)
 const relationDialogVisible = ref(false)
 const importDialogVisible = ref(false)
+const exploreVisible = ref(false)
+const exploreTab = ref<'path' | 'cross-paper'>('path')
+const exploreNodeId = ref<number | null>(null)
+/** 从探索抽屉回显到综合探索画布的关系路径 */
+const exploredPath = ref<{ nodeIds: number[]; edgeIds: number[] } | null>(null)
 const relationSubmitting = ref(false)
 const suggesting = ref(false)
 const canvasWrapper = ref<HTMLElement | null>(null)
@@ -142,14 +164,53 @@ const edges = computed<GraphEdge[]>(() => {
     ? visible
     : visible.filter((edge) => edge.reviewStatus === 'APPROVED')
 })
-const stats = computed(() => graph.value?.stats ?? null)
+const activeView = computed(() => graphViewOf(activeViewKey.value))
+const isOverviewView = computed(() => activeViewKey.value === DEFAULT_GRAPH_VIEW)
 
-const { positions, startDrag, dragTo, endDrag } = useGraphLayout(
-  nodes,
-  edges,
-  layout,
-  canvasSize,
+/** 专业视图的数据与统计；图谱可视化将在后续步骤接入 */
+const viewGraph = ref<KnowledgeGraph | null>(null)
+const viewGraphLoading = ref(false)
+let viewGraphRequest = 0
+
+/** 综合探索优先使用后端视图统计，旧响应回落到基础统计 */
+const overviewViewStats = computed<Record<string, number> | null>(() => {
+  const current = graph.value
+  if (!current) {
+    return null
+  }
+  if (current.viewStats) {
+    return current.viewStats
+  }
+  return {
+    nodeCount: current.stats.nodeCount,
+    edgeCount: current.stats.edgeCount,
+    pendingNodeCount: current.stats.pendingNodeCount,
+    pendingEdgeCount: current.stats.pendingEdgeCount,
+  }
+})
+
+const activeViewStats = computed<Record<string, number> | null>(() =>
+  isOverviewView.value ? overviewViewStats.value : viewGraph.value?.viewStats ?? null,
 )
+
+/** 统计项：数值全部来自后端，未加载完成时显示为空而不是写死数字 */
+const statItems = computed<Array<{ key: string; label: string; value: number | null }>>(() => {
+  if (!projectId.value) {
+    return []
+  }
+  if (isOverviewView.value && !graph.value) {
+    return []
+  }
+  const values = activeViewStats.value
+  return activeView.value.stats.map((slot) => ({
+    key: slot.key,
+    label: slot.label,
+    value: values ? (values[slot.key] ?? 0) : null,
+  }))
+})
+
+const { positions, hiddenLabelIds, layoutRevision, relayout, startDrag, dragTo, endDrag } =
+  useGraphLayout(nodes, edges, layout, canvasSize)
 
 const selectedNode = computed<GraphNode | null>(
   () => nodes.value.find((node) => node.id === selectedNodeId.value) ?? null,
@@ -229,6 +290,40 @@ const isEmpty = computed(
   () => !loading.value && !errorMessage.value && nodes.value.length === 0,
 )
 
+function openExplore(tab: 'path' | 'cross-paper'): void {
+  const routeNodeId = Number(route.query.node ?? 0)
+  exploreNodeId.value = selectedNodeId.value ?? (routeNodeId > 0 ? routeNodeId : null)
+  exploreTab.value = tab
+  exploreVisible.value = true
+}
+
+/** 探索结果定位：专业视图下先回到综合探索，再由路由节点参数选中实体 */
+function handleExploreSelectNode(id: number): void {
+  exploreVisible.value = false
+  if (isOverviewView.value) {
+    selectNode(id)
+    return
+  }
+  activeViewKey.value = DEFAULT_GRAPH_VIEW
+  clearSelection()
+  void router.replace({ query: { node: String(id) } })
+}
+
+/** 路径高亮统一回显在综合探索，专业视图下自动切换过去 */
+function handleExploreHighlightPath(payload: { nodeIds: number[]; edgeIds: number[] }): void {
+  exploreVisible.value = false
+  exploredPath.value = payload
+  if (!isOverviewView.value) {
+    activeViewKey.value = DEFAULT_GRAPH_VIEW
+    clearSelection()
+    void router.replace({ query: {} })
+  }
+}
+
+function clearExploredPath(): void {
+  exploredPath.value = null
+}
+
 function resolveErrorMessage(error: unknown, fallback: string): string {
   return isApiError(error) && error.message ? error.message : fallback
 }
@@ -260,7 +355,7 @@ async function loadGraph(preserveSelection = false): Promise<void> {
   }
   try {
     // 审核视图同时拉取待审核边，画布用虚线展示；已驳回边由后端排除
-    graph.value = await fetchKnowledgeGraph(projectId.value, true)
+    graph.value = await fetchKnowledgeGraph(projectId.value, { includePendingRelations: true })
     if (preserveSelection) {
       const nodeExists = keepNodeId !== null && nodes.value.some((node) => node.id === keepNodeId)
       const edgeExists = keepEdgeId !== null && edges.value.some((edge) => edge.id === keepEdgeId)
@@ -295,6 +390,57 @@ async function loadPendingRelations(): Promise<void> {
   }
 }
 
+/** 专业视图只加载统计与待接入的可视化数据，不替换综合探索画布 */
+async function loadViewGraph(): Promise<void> {
+  const request = ++viewGraphRequest
+  if (!projectId.value || isOverviewView.value) {
+    viewGraph.value = null
+    viewGraphLoading.value = false
+    return
+  }
+  // 文献/实验/方法/结论视图由组件自行加载数据；保留同一视图已回传的统计，避免父级初始化时清空
+  if (
+    activeViewKey.value === 'literature' ||
+    activeViewKey.value === 'experiment' ||
+    activeViewKey.value === 'method' ||
+    activeViewKey.value === 'conclusion'
+  ) {
+    if (viewGraph.value?.view !== activeViewKey.value) {
+      viewGraph.value = null
+    }
+    viewGraphLoading.value = false
+    return
+  }
+  viewGraphLoading.value = true
+  try {
+    const data = await fetchKnowledgeGraph(projectId.value, { view: activeViewKey.value })
+    if (request === viewGraphRequest && !isOverviewView.value) {
+      viewGraph.value = data
+    }
+  } catch {
+    if (request === viewGraphRequest) {
+      viewGraph.value = null
+    }
+  } finally {
+    if (request === viewGraphRequest) {
+      viewGraphLoading.value = false
+    }
+  }
+}
+
+/** 专业视图组件自行加载数据后回传统计，供页头统计项展示 */
+function handleViewGraphLoaded(data: KnowledgeGraph): void {
+  if (!isOverviewView.value) {
+    viewGraph.value = data
+  }
+}
+
+function handleViewGraphLoading(value: boolean): void {
+  if (!isOverviewView.value) {
+    viewGraphLoading.value = value
+  }
+}
+
 function selectNode(id: number): void {
   selectedNodeId.value = id
   selectedEdgeId.value = null
@@ -308,6 +454,21 @@ function selectEdge(id: number): void {
 function clearSelection(): void {
   selectedNodeId.value = null
   selectedEdgeId.value = null
+}
+
+/** 切换图谱视图只更新当前视图与路由 query，不重新加载应用或整页数据 */
+function switchView(key: GraphViewKey): void {
+  if (activeViewKey.value === key) {
+    return
+  }
+  activeViewKey.value = key
+  clearSelection()
+  const restQuery = { ...route.query }
+  delete restQuery.node
+  delete restQuery.source
+  void router.replace({
+    query: { ...restQuery, view: key === DEFAULT_GRAPH_VIEW ? undefined : key },
+  })
 }
 
 async function ensurePaperTitle(paperId: number): Promise<void> {
@@ -371,6 +532,59 @@ watch(showPendingEdges, () => {
     selectedEdgeId.value = null
   }
 })
+
+/** 路由 query 是视图状态的唯一来源，外部跳转时同步切换并清理选中项 */
+watch(
+  () => route.query.view,
+  (value) => {
+    const key = normalizeGraphViewKey(value)
+    if (key === activeViewKey.value) {
+      return
+    }
+    activeViewKey.value = key
+    clearSelection()
+  },
+)
+
+/** 跨图谱跳转回到综合探索时，定位路由中指定的同一实体；同一 query 只应用一次 */
+let appliedRouteNodeId = ''
+watch(
+  [() => route.query.view, () => route.query.node, nodes],
+  ([, raw]) => {
+    const nodeParam = Number(raw ?? 0)
+    if (!isOverviewView.value || nodeParam <= 0) {
+      appliedRouteNodeId = ''
+      return
+    }
+    if (appliedRouteNodeId === String(nodeParam)) {
+      return
+    }
+    if (!nodes.value.some((node) => node.id === nodeParam)) {
+      return
+    }
+    appliedRouteNodeId = String(nodeParam)
+    selectNode(nodeParam)
+  },
+  { immediate: true },
+)
+
+/** 画布在专业视图中卸载，回到综合探索后重新测量并观察尺寸 */
+watch(activeViewKey, async () => {
+  void loadViewGraph()
+  if (!isOverviewView.value) {
+    return
+  }
+  await nextTick()
+  bindCanvasObserver()
+})
+
+/** 无法定位页码时回退到来源论文详情 */
+function openPaper(paperId: number | null | undefined): void {
+  if (!paperId) {
+    return
+  }
+  void router.push({ name: 'literature-detail', params: { paperId } })
+}
 
 /** 来源证据跳转阅读器，pageNumber 为 PDF 物理页序号 */
 function openSourcePage(source: KnowledgeSource): void {
@@ -882,16 +1096,16 @@ function exportSvg(): void {
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
   const style = document.createElementNS('http://www.w3.org/2000/svg', 'style')
   style.textContent = `
-    .edge line { stroke: #c9c9c1; stroke-width: 1.2; }
-    .edge.is-selected line { stroke: #141412; stroke-width: 2; }
-    .node circle { fill: #ffffff; stroke: #141412; stroke-width: 1.4; }
+    .edge line { stroke: #c9c9c1; stroke-width: 1.5; }
+    .edge.is-selected line { stroke: #141412; stroke-width: 2.6; }
+    .node circle { fill: #ffffff; stroke: #141412; stroke-width: 1.6; }
     .node.is-pending circle { fill: #f1f1ec; stroke: #c9c9c1; stroke-dasharray: 4 3; }
     .node.is-selected circle { fill: #141412; }
-    .node-type { font-size: 10px; fill: #5b5b55; text-anchor: middle; }
+    .node-type { font-size: 12px; fill: #5b5b55; text-anchor: middle; }
     .node.is-selected .node-type { fill: #ffffff; }
-    .node-label { font-size: 11px; fill: #5b5b55; text-anchor: middle; }
+    .node-label { font-size: 13px; fill: #5b5b55; text-anchor: middle; }
     .node.is-selected .node-label { fill: #141412; font-weight: 600; }
-    .edge-label { font-size: 11px; fill: #5b5b55; text-anchor: middle; }
+    .edge-label { font-size: 12px; fill: #5b5b55; text-anchor: middle; }
   `
   clone.insertBefore(style, clone.firstChild)
   const text = new XMLSerializer().serializeToString(clone)
@@ -907,13 +1121,13 @@ async function exportPng(): Promise<void> {
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
   const style = document.createElementNS('http://www.w3.org/2000/svg', 'style')
   style.textContent = `
-    .edge line { stroke: #c9c9c1; stroke-width: 1.2; }
-    .node circle { fill: #ffffff; stroke: #141412; stroke-width: 1.4; }
+    .edge line { stroke: #c9c9c1; stroke-width: 1.5; }
+    .node circle { fill: #ffffff; stroke: #141412; stroke-width: 1.6; }
     .node.is-pending circle { fill: #f1f1ec; stroke: #c9c9c1; stroke-dasharray: 4 3; }
     .node.is-selected circle { fill: #141412; }
-    .node-type { font-size: 10px; fill: #5b5b55; text-anchor: middle; }
+    .node-type { font-size: 12px; fill: #5b5b55; text-anchor: middle; }
     .node.is-selected .node-type { fill: #ffffff; }
-    .node-label { font-size: 11px; fill: #5b5b55; text-anchor: middle; }
+    .node-label { font-size: 13px; fill: #5b5b55; text-anchor: middle; }
     .node.is-selected .node-label { fill: #141412; }
   `
   clone.insertBefore(style, clone.firstChild)
@@ -964,16 +1178,28 @@ function measureCanvas(): void {
   }
   const rect = wrapper.getBoundingClientRect()
   canvasSize.value = {
-    width: Math.max(Math.round(rect.width), 320),
-    height: Math.max(Math.round(rect.height), 360),
+    width: Math.max(Math.round(rect.width), 200),
+    height: Math.max(Math.round(rect.height), 240),
+  }
+}
+
+/** 画布随视图切换挂载/卸载，重新绑定尺寸观察，避免布局使用旧尺寸 */
+function bindCanvasObserver(): void {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  measureCanvas()
+  if (canvasWrapper.value) {
+    resizeObserver = new ResizeObserver(measureCanvas)
+    resizeObserver.observe(canvasWrapper.value)
   }
 }
 
 watch(projectId, async () => {
+  exploredPath.value = null
   if (!isProjectContext.value) {
     remember(selectedProjectId.value)
   }
-  await Promise.all([loadGraph(), loadPendingRelations(), loadPublishedVersion()])
+  await Promise.all([loadGraph(), loadPendingRelations(), loadPublishedVersion(), loadViewGraph()])
 })
 
 watch(reviewDrawerVisible, (visible) => {
@@ -1135,6 +1361,7 @@ onMounted(async () => {
   await loadGraph()
   await loadPendingRelations()
   await loadPublishedVersion()
+  await loadViewGraph()
   const nodeParam = Number(route.query.node ?? 0)
   if (nodeParam > 0 && nodes.value.some((node) => node.id === nodeParam)) {
     selectNode(nodeParam)
@@ -1144,11 +1371,7 @@ onMounted(async () => {
     openCreateDialog(sourceParam)
   }
   await nextTick()
-  measureCanvas()
-  if (canvasWrapper.value) {
-    resizeObserver = new ResizeObserver(measureCanvas)
-    resizeObserver.observe(canvasWrapper.value)
-  }
+  bindCanvasObserver()
 })
 
 onUnmounted(() => {
@@ -1164,7 +1387,7 @@ onUnmounted(() => {
         <p class="eyebrow">Knowledge Graph</p>
         <h2 class="page-title">知识图谱</h2>
         <p class="page-desc">
-          以已审核知识为节点、以关系为边；AI 推荐关系需审核后进入正式图谱，点击节点查看定义与关联。
+          {{ activeView.description }}
         </p>
       </div>
       <div class="header-actions">
@@ -1177,6 +1400,14 @@ onUnmounted(() => {
         >
           <el-option v-for="project in projects" :key="project.id" :value="project.id" :label="project.name" />
         </el-select>
+        <el-button :disabled="!projectId" @click="openExplore('path')">
+          <NavIcon name="path" :size="15" />
+          <span class="button-text">路径探索</span>
+        </el-button>
+        <el-button :disabled="!projectId" @click="openExplore('cross-paper')">
+          <NavIcon name="explore" :size="15" />
+          <span class="button-text">跨论文探索</span>
+        </el-button>
         <el-button :loading="suggesting" @click="handleSuggest">
           <NavIcon name="spark" :size="15" />
           <span class="button-text">AI 推荐关系</span>
@@ -1221,24 +1452,18 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <div v-if="stats" class="stat-strip">
-      <div class="stat-item">
-        <span class="stat-value">{{ stats.nodeCount }}</span>
-        <span class="stat-label">知识节点</span>
+    <GraphViewTabs
+      :model-value="activeViewKey"
+      :views="GRAPH_VIEWS"
+      @update:model-value="switchView"
+    />
+
+    <div v-if="statItems.length" class="stat-strip">
+      <div v-for="item in statItems" :key="item.key" class="stat-item">
+        <span class="stat-value">{{ item.value ?? '—' }}</span>
+        <span class="stat-label">{{ item.label }}</span>
       </div>
-      <div class="stat-item">
-        <span class="stat-value">{{ stats.edgeCount }}</span>
-        <span class="stat-label">已确认关系</span>
-      </div>
-      <div class="stat-item">
-        <span class="stat-value">{{ stats.pendingNodeCount }}</span>
-        <span class="stat-label">待审核知识</span>
-      </div>
-      <div class="stat-item">
-        <span class="stat-value">{{ stats.pendingEdgeCount }}</span>
-        <span class="stat-label">待审核关系</span>
-      </div>
-      <div class="stat-item stat-note">
+      <div v-if="isOverviewView" class="stat-item stat-note">
         <span class="stat-label">布局</span>
         <div class="layout-switch">
           <button
@@ -1252,10 +1477,52 @@ onUnmounted(() => {
           </button>
         </div>
       </div>
+      <div v-else-if="viewGraphLoading" class="stat-item stat-note">
+        <span class="stat-label">统计加载中</span>
+      </div>
     </div>
 
     <div v-if="!isProjectContext && projects.length === 0" class="state-card">
       <EmptyState title="暂无项目" description="创建项目并审核知识后，即可生成知识图谱" />
+    </div>
+    <LiteratureGraphView
+      v-else-if="activeViewKey === 'literature'"
+      :project-id="projectId"
+      @loaded="handleViewGraphLoaded"
+      @loading="handleViewGraphLoading"
+    />
+    <ExperimentGraphView
+      v-else-if="activeViewKey === 'experiment'"
+      :project-id="projectId"
+      @loaded="handleViewGraphLoaded"
+      @loading="handleViewGraphLoading"
+    />
+    <MethodGraphView
+      v-else-if="activeViewKey === 'method'"
+      :project-id="projectId"
+      @loaded="handleViewGraphLoaded"
+      @loading="handleViewGraphLoading"
+    />
+    <ConclusionGraphView
+      v-else-if="activeViewKey === 'conclusion'"
+      :project-id="projectId"
+      @loaded="handleViewGraphLoaded"
+      @loading="handleViewGraphLoading"
+    />
+    <div v-else-if="!isOverviewView" class="graph-body">
+      <GraphViewPlaceholder
+        class="canvas-wrapper"
+        :view="activeView"
+        :data-ready="viewGraph !== null"
+        :node-count="viewGraph?.nodes.length ?? 0"
+        :edge-count="viewGraph?.edges.length ?? 0"
+        :truncated="viewGraph?.truncated ?? false"
+        :loading="viewGraphLoading"
+        @switch-overview="switchView(DEFAULT_GRAPH_VIEW)"
+      />
+      <aside class="detail-panel">
+        <GraphViewGuide :view="activeView" />
+      </aside>
     </div>
     <div v-else-if="loading" class="state-card">
       <LoadingSkeleton :rows="6" />
@@ -1282,12 +1549,17 @@ onUnmounted(() => {
           :selected-edge-id="selectedEdgeId"
           :focus-node-ids="focusNodeIds"
           :focus-edge-ids="focusEdgeIds"
+          :path-node-ids="exploredPath?.nodeIds ?? []"
+          :path-edge-ids="exploredPath?.edgeIds ?? []"
+          :hidden-label-ids="hiddenLabelIds"
+          :layout-revision="layoutRevision"
           @select-node="selectNode"
           @select-edge="selectEdge"
           @background-click="clearSelection"
           @drag-node="handleNodeDrag"
           @drag-start="handleDragStart"
           @drag-end="endDrag"
+          @relayout="relayout"
         />
         <div class="canvas-tools">
           <el-select
@@ -1305,9 +1577,18 @@ onUnmounted(() => {
               :label="option.label"
             />
           </el-select>
-          <el-checkbox v-model="showPendingEdges" size="small" class="pending-toggle">
+          <el-checkbox v-model="showPendingEdges" class="pending-toggle">
             显示待审核关系
           </el-checkbox>
+          <el-tag
+            v-if="exploredPath"
+            closable
+            type="success"
+            size="small"
+            @close="clearExploredPath"
+          >
+            已高亮路径 · {{ exploredPath.nodeIds.length }} 个节点
+          </el-tag>
         </div>
         <div class="legend">
           <span class="legend-item"><span class="legend-dot is-approved"></span>已审核知识</span>
@@ -1368,6 +1649,7 @@ onUnmounted(() => {
                 新建关系
               </el-button>
             </div>
+            <GraphViewsSection :knowledge-id="selectedNode.id" current-view="overview" />
             <div class="panel-section">
               <p class="panel-section-title">来源论文与原文证据</p>
               <p v-if="!nodeDetail?.sources?.length" class="panel-empty">暂无来源证据</p>
@@ -1383,6 +1665,15 @@ onUnmounted(() => {
                     @click="openSourcePage(source)"
                   >
                     跳转原文
+                  </el-button>
+                  <el-button
+                    v-else-if="source.paperId"
+                    link
+                    type="primary"
+                    size="small"
+                    @click="openPaper(source.paperId)"
+                  >
+                    打开论文
                   </el-button>
                 </div>
                 <p v-if="source.evidenceText" class="source-evidence">{{ source.evidenceText }}</p>
@@ -1463,6 +1754,15 @@ onUnmounted(() => {
                   >
                     跳转原文
                   </el-button>
+                  <el-button
+                    v-else
+                    link
+                    type="primary"
+                    size="small"
+                    @click="openPaper(selectedEdge.paperId)"
+                  >
+                    打开论文
+                  </el-button>
                 </div>
                 <p v-if="selectedEdge.evidenceText" class="source-evidence">
                   {{ selectedEdge.evidenceText }}
@@ -1498,40 +1798,7 @@ onUnmounted(() => {
           </div>
         </template>
 
-        <template v-else>
-          <div class="panel-head">
-            <span class="panel-eyebrow">阅读指南</span>
-            <h3 class="panel-title">关系网络</h3>
-          </div>
-          <p class="panel-desc">
-            节点越大表示层级越高、连接越多；颜色按知识类型分组；箭头方向表示关系方向，「相关」「冲突」为双向箭头。
-            点击节点查看知识详情与直接关联；拖动节点调整位置；滚轮缩放，拖动画布平移。
-            虚线节点为待审核知识，虚线边为待审核关系。
-          </p>
-          <div class="panel-section">
-            <p class="panel-section-title">知识类型（颜色）</p>
-            <div class="legend-list">
-              <span v-for="group in KNOWLEDGE_TYPE_GROUPS" :key="group.group" class="legend-item">
-                <span class="legend-dot" :style="{ backgroundColor: group.color }"></span>
-                <span class="legend-label">{{ group.group }}</span>
-              </span>
-            </div>
-          </div>
-          <div class="panel-section">
-            <p class="panel-section-title">关系类型（箭头=方向）</p>
-            <div class="type-list">
-              <span v-for="(label, key) in RELATION_TYPE_LABELS" :key="key" class="type-item">
-                <span class="type-key">
-                  <span class="edge-dot" :style="{ backgroundColor: relationStyleOf(key).color }"></span>
-                  {{ key }}
-                </span>
-                <span class="type-label">
-                  {{ label }}<template v-if="relationStyleOf(key).bidirectional"> ⇄</template>
-                </span>
-              </span>
-            </div>
-          </div>
-        </template>
+        <GraphViewGuide v-else :view="activeView" />
       </aside>
     </div>
 
@@ -1771,6 +2038,15 @@ onUnmounted(() => {
       v-model:visible="importDialogVisible"
       :project-id="projectId"
       @imported="loadGraph()"
+    />
+
+    <GraphExploreDrawer
+      v-model="exploreVisible"
+      :project-id="projectId"
+      :initial-knowledge-id="exploreNodeId"
+      :initial-tab="exploreTab"
+      @select-node="handleExploreSelectNode"
+      @highlight-path="handleExploreHighlightPath"
     />
 
     <el-drawer v-model="versionDrawerVisible" title="知识图谱版本" size="540px">
@@ -2077,7 +2353,12 @@ onUnmounted(() => {
   position: absolute;
   top: var(--space-3);
   left: var(--space-3);
-  width: 220px;
+  width: 260px;
+  padding: var(--space-2);
+  background-color: color-mix(in srgb, var(--color-bg-surface) 88%, transparent);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
 }
 
 .pending-toggle {
@@ -2097,9 +2378,11 @@ onUnmounted(() => {
   left: var(--space-3);
   bottom: var(--space-3);
   display: flex;
-  gap: var(--space-4);
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--font-size-xs);
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  max-width: calc(100% - var(--space-6));
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--font-size-sm);
   color: var(--color-text-tertiary);
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
@@ -2110,14 +2393,18 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  color: var(--color-text-secondary);
 }
 
 .legend-dot {
-  width: 9px;
-  height: 9px;
+  display: inline-block;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
-  border: 1px solid var(--color-text-primary);
-  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-primary);
+  background-color: var(--color-primary-soft);
 }
 
 .legend-dot.is-pending {
@@ -2127,9 +2414,9 @@ onUnmounted(() => {
 }
 
 .legend-line {
-  width: 16px;
-  height: 1px;
-  background-color: var(--color-border-strong);
+  width: 20px;
+  height: 1.5px;
+  background-color: var(--color-primary-light-3);
 }
 
 .legend-line.is-pending {
@@ -2139,9 +2426,9 @@ onUnmounted(() => {
 }
 
 .detail-panel {
-  width: 360px;
+  width: 380px;
   flex-shrink: 0;
-  padding: var(--space-5);
+  padding: var(--space-6);
   overflow-y: auto;
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
@@ -2149,7 +2436,7 @@ onUnmounted(() => {
 }
 .panel-eyebrow {
   font-family: var(--font-family-mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--color-text-tertiary);
@@ -2158,7 +2445,7 @@ onUnmounted(() => {
 .panel-title {
   margin: var(--space-1) 0 var(--space-3);
   font-family: var(--font-family-display);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-xl);
   font-weight: var(--font-weight-bold);
   line-height: var(--line-height-tight);
   color: var(--color-text-primary);
@@ -2171,8 +2458,8 @@ onUnmounted(() => {
 }
 
 .tag {
-  padding: 1px var(--space-2);
-  font-size: var(--font-size-xs);
+  padding: 2px var(--space-2);
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
   background-color: var(--color-bg-subtle);
   border: 1px solid var(--color-border);
@@ -2286,7 +2573,7 @@ onUnmounted(() => {
 
 .panel-section-title {
   margin: 0 0 var(--space-2);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -2296,7 +2583,7 @@ onUnmounted(() => {
 .panel-empty,
 .panel-desc {
   margin: 0;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-base);
   line-height: var(--line-height-base);
   color: var(--color-text-secondary);
 }
@@ -2359,58 +2646,6 @@ onUnmounted(() => {
 .flow-arrow {
   font-family: var(--font-family-mono);
   color: var(--color-text-tertiary);
-}
-
-.type-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.type-item {
-  display: flex;
-  justify-content: space-between;
-  font-size: var(--font-size-xs);
-}
-
-.type-key {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--font-family-mono);
-  color: var(--color-text-tertiary);
-}
-
-.type-label {
-  color: var(--color-text-secondary);
-}
-
-.legend-list {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
-}
-
-.legend-dot {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-}
-
-.edge-dot {
-  display: inline-block;
-  width: 12px;
-  height: 2px;
-  border-radius: 1px;
 }
 
 .drawer-desc {

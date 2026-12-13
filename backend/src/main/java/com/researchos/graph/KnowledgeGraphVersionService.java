@@ -283,6 +283,7 @@ public class KnowledgeGraphVersionService {
                 KnowledgeItem created = new KnowledgeItem();
                 created.setProjectId(projectId);
                 created.setTitle(truncate(stringValue(node.get("title")), 255));
+                created.setAlias(truncate(stringValue(node.get("alias")), 255));
                 created.setContent(stringValue(node.get("content")));
                 created.setKnowledgeType(stringValue(node.get("knowledgeType")));
                 created.setResearchField(stringValue(node.get("researchField")));
@@ -345,6 +346,7 @@ public class KnowledgeGraphVersionService {
         KnowledgeItem patch = new KnowledgeItem();
         patch.setId(nodeId);
         patch.setTitle(truncate(stringValue(node.get("title")), 255));
+        patch.setAlias(truncate(stringValue(node.get("alias")), 255));
         patch.setContent(stringValue(node.get("content")));
         patch.setKnowledgeType(stringValue(node.get("knowledgeType")));
         patch.setResearchField(stringValue(node.get("researchField")));
@@ -392,6 +394,7 @@ public class KnowledgeGraphVersionService {
             Map<String, Object> node = new LinkedHashMap<>();
             node.put("id", item.getId());
             node.put("title", item.getTitle());
+            node.put("alias", item.getAlias());
             node.put("content", item.getContent());
             node.put("knowledgeType", item.getKnowledgeType());
             node.put("researchField", item.getResearchField());

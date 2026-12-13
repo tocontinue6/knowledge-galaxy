@@ -17,4 +17,9 @@ withDefaults(defineProps<{ rows?: number }>(), {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
 }
+
+.loading-skeleton :deep(.el-skeleton) {
+  --el-skeleton-color: var(--color-bg-subtle);
+  --el-skeleton-to-color: var(--color-bg-hover);
+}
 </style>

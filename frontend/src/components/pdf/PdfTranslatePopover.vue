@@ -86,13 +86,23 @@ async function copyTranslation(): Promise<void> {
   flex-direction: column;
   width: 340px;
   max-width: calc(100% - 24px);
-  background-color: #fffdfa;
-  border: 1px solid rgba(28, 32, 38, 0.1);
-  border-radius: 12px;
-  box-shadow:
-    0 2px 8px rgba(28, 32, 38, 0.08),
-    0 18px 42px -18px rgba(28, 32, 38, 0.5);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
   transform: translateX(-50%);
+  animation: popover-in var(--duration-base) var(--ease-out) both;
+}
+
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
 }
 
 .popover-head {
@@ -101,37 +111,37 @@ async function copyTranslation(): Promise<void> {
   gap: 8px;
   flex: none;
   padding: 8px 10px 6px 12px;
-  border-bottom: 1px solid rgba(28, 32, 38, 0.07);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .popover-title {
   font-family: var(--font-family-mono, monospace);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: var(--font-weight-medium);
   letter-spacing: 0.12em;
-  color: #8a8272;
+  color: var(--color-text-tertiary);
   text-transform: uppercase;
 }
 
 .popover-lang {
   flex: 1;
   font-family: var(--font-family-mono, monospace);
-  font-size: 10px;
-  color: #b3ac9d;
+  font-size: 11px;
+  color: var(--color-text-tertiary);
 }
 
 .popover-close {
   padding: 0 2px;
   font-size: 16px;
   line-height: 1;
-  color: #99917f;
+  color: var(--color-text-tertiary);
   cursor: pointer;
   background: transparent;
   border: none;
 }
 
 .popover-close:hover {
-  color: #2b2a26;
+  color: var(--color-primary);
 }
 
 .popover-body {
@@ -144,9 +154,9 @@ async function copyTranslation(): Promise<void> {
 
 .popover-translation {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.75;
-  color: #2b2a26;
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-base);
+  color: var(--color-text-primary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -166,7 +176,7 @@ async function copyTranslation(): Promise<void> {
 .dot {
   width: 5px;
   height: 5px;
-  background-color: #b3ac9d;
+  background-color: var(--color-primary-light-5);
   border-radius: 50%;
   animation: translate-dot 1s ease-in-out infinite;
 }
@@ -180,8 +190,8 @@ async function copyTranslation(): Promise<void> {
 }
 
 .loading-text {
-  font-size: 12px;
-  color: #99917f;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-tertiary);
 }
 
 @keyframes translate-dot {
@@ -206,25 +216,26 @@ async function copyTranslation(): Promise<void> {
 
 .error-text {
   margin: 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #c0392b;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
+  color: var(--color-danger);
 }
 
 .retry-button {
   flex: none;
   padding: 3px 9px;
   font-family: inherit;
-  font-size: 12px;
-  color: #2b2a26;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
   cursor: pointer;
-  background-color: #f3efe6;
-  border: 1px solid rgba(28, 32, 38, 0.12);
-  border-radius: 6px;
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
 }
 
 .retry-button:hover {
-  background-color: #ebe5d8;
+  color: var(--color-primary);
+  border-color: var(--color-primary-light-5);
 }
 
 .popover-foot {
@@ -233,30 +244,31 @@ async function copyTranslation(): Promise<void> {
   gap: 4px;
   flex: none;
   padding: 6px 10px 8px;
-  border-top: 1px solid rgba(28, 32, 38, 0.07);
+  border-top: 1px solid var(--color-border);
 }
 
 .foot-action {
   padding: 3px 8px;
   font-family: inherit;
-  font-size: 12px;
-  color: #5f584a;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
   cursor: pointer;
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
 }
 
 .foot-action:hover:not(:disabled) {
-  color: #2b2a26;
-  background-color: rgba(28, 32, 38, 0.06);
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
 }
 
 .foot-action:disabled {
-  color: #c9c2b3;
+  color: var(--color-text-tertiary);
   cursor: not-allowed;
+  opacity: 0.6;
 }
 </style>

@@ -8,6 +8,7 @@ import com.researchos.literature.ProjectPaper;
 import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.mapper.PaperPageMapper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
+import com.researchos.model.ModelCatalogService;
 import com.researchos.model.ModelProfile;
 import com.researchos.model.ModelProperties;
 import com.researchos.model.mapper.ModelProfileMapper;
@@ -19,6 +20,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -43,6 +45,8 @@ class UsageEstimatorTest {
     private ProjectMapper projectMapper;
     @Mock
     private ModelProfileMapper modelProfileMapper;
+    @Mock
+    private ModelCatalogService modelCatalogService;
 
     private ModelProperties modelProperties;
     private UsageEstimator estimator;
@@ -56,12 +60,14 @@ class UsageEstimatorTest {
         AgentUsageProperties usageProperties = new AgentUsageProperties();
         usageProperties.setUsageThresholdTokens(8000);
         estimator = new UsageEstimator(paperMapper, paperPageMapper, projectPaperMapper,
-                projectMapper, modelProfileMapper, modelProperties, usageProperties);
+                projectMapper, modelProfileMapper, modelProperties, usageProperties,
+                modelCatalogService);
     }
 
     @Test
     void summarizeOverThresholdShouldRequireConfirm() {
         mockPaperAccess();
+        when(modelCatalogService.platformPricing(any())).thenReturn(Optional.empty());
         when(paperPageMapper.sumCharCountByPaper(12L)).thenReturn(16000L);
 
         UsageEstimateResponse response = estimator.estimate(USER_ID,
@@ -77,6 +83,7 @@ class UsageEstimatorTest {
     @Test
     void selectionAskShouldUseSelectionLength() {
         mockPaperAccess();
+        when(modelCatalogService.platformPricing(any())).thenReturn(Optional.empty());
 
         UsageEstimateResponse response = estimator.estimate(USER_ID,
                 new UsageEstimateRequest("SELECTION_ASK", 12L, null,

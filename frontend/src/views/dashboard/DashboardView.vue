@@ -220,8 +220,14 @@ onMounted(loadSummary)
   padding: var(--space-2) var(--space-4);
   font-size: var(--font-size-sm);
   color: var(--color-text-inverse);
-  background-color: var(--color-text-primary);
+  background-color: var(--color-primary);
   border-radius: var(--radius-md);
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.primary-link:hover {
+  color: var(--color-text-inverse);
+  background-color: var(--color-primary-hover);
 }
 
 .hero {
@@ -241,7 +247,7 @@ onMounted(loadSummary)
 .eyebrow {
   margin: 0 0 var(--space-2);
   font-family: var(--font-family-mono);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--color-text-tertiary);
@@ -278,14 +284,14 @@ onMounted(loadSummary)
   padding: var(--space-2) var(--space-4);
   font-size: var(--font-size-sm);
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-text-primary);
+  border: 1px solid var(--color-primary);
   transition: background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
 }
 
 .action-primary {
   color: var(--color-text-inverse);
-  background-color: var(--color-text-primary);
+  background-color: var(--color-primary);
 }
 
 .action-primary:hover {
@@ -294,12 +300,12 @@ onMounted(loadSummary)
 }
 
 .action-ghost {
-  color: var(--color-text-primary);
+  color: var(--color-primary);
   background-color: transparent;
 }
 
 .action-ghost:hover {
-  background-color: var(--color-bg-surface);
+  background-color: var(--color-primary-soft);
 }
 
 .metric-grid {
@@ -318,6 +324,11 @@ onMounted(loadSummary)
   gap: 2px;
   padding: var(--space-5);
   border-right: 1px solid var(--color-border);
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.metric-card:hover {
+  background-color: var(--color-bg-subtle);
 }
 
 .metric-card:last-child {
@@ -329,12 +340,15 @@ onMounted(loadSummary)
   font-size: var(--font-size-2xl);
   font-weight: var(--font-weight-bold);
   line-height: var(--line-height-tight);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
   color: var(--color-text-primary);
 }
 
 .metric-label {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
 }
 
 .metric-hint {
@@ -364,7 +378,7 @@ onMounted(loadSummary)
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
-  padding-bottom: var(--space-3);
+  padding-bottom: var(--space-2);
   margin-bottom: var(--space-2);
   border-bottom: 1px solid var(--color-border);
 }
@@ -372,7 +386,7 @@ onMounted(loadSummary)
 .panel-eyebrow {
   margin: 0 0 2px;
   font-family: var(--font-family-mono);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--color-text-tertiary);
@@ -381,7 +395,7 @@ onMounted(loadSummary)
 .panel-title {
   margin: 0;
   font-family: var(--font-family-display);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-3xl);
   font-weight: var(--font-weight-bold);
   color: var(--color-text-primary);
 }
@@ -411,6 +425,7 @@ onMounted(loadSummary)
   background: transparent;
   border: none;
   border-bottom: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background-color var(--duration-fast) var(--ease-standard);
 }
@@ -447,6 +462,12 @@ onMounted(loadSummary)
 
 .project-arrow {
   color: var(--color-text-tertiary);
+  transition: transform var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-standard);
+}
+
+.project-row:hover .project-arrow {
+  color: var(--color-primary);
+  transform: translateX(2px);
 }
 
 .task-row {
@@ -473,7 +494,7 @@ onMounted(loadSummary)
 
 .task-status {
   font-family: var(--font-family-mono);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
   letter-spacing: 0.04em;
   color: var(--color-text-secondary);
   padding: 1px var(--space-2);
@@ -505,12 +526,14 @@ onMounted(loadSummary)
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   transition: border-color var(--duration-fast) var(--ease-standard),
-    background-color var(--duration-fast) var(--ease-standard);
+    background-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 .quick-row:hover {
-  border-color: var(--color-border-strong);
-  background-color: var(--color-bg-hover);
+  border-color: var(--color-primary-light-5);
+  background-color: var(--color-bg-surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .quick-icon {
@@ -519,8 +542,8 @@ onMounted(loadSummary)
   justify-content: center;
   width: 32px;
   height: 32px;
-  color: var(--color-text-primary);
-  background-color: var(--color-bg-subtle);
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
   border-radius: var(--radius-md);
 }
 

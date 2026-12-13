@@ -2,25 +2,75 @@ import { http } from '@/request/http'
 import type { BatchReviewAction, BatchReviewResult } from '@/types/knowledge'
 import type { TaskItem } from '@/types/task'
 import type {
+  CrossPaperExploreResult,
   GraphImportPayload,
   GraphImportResult,
+  GraphPathExploreResult,
+  GraphQueryOptions,
   GraphVersion,
   GraphVersionCompare,
   KnowledgeGraph,
   KnowledgeRelation,
   KnowledgeRelationCreatePayload,
+  KnowledgeRelationDetail,
   KnowledgeRelationUpdatePayload,
   RelationSuggestResult,
 } from '@/types/graph'
 
-/** 项目知识图谱：默认只含已确认关系，includePendingRelations 用于审核视图 */
+/** 项目知识图谱：按视图与筛选条件查询节点、关系与统计 */
 export function fetchKnowledgeGraph(
   projectId: number,
-  includePendingRelations = false,
+  options: GraphQueryOptions = {},
 ): Promise<KnowledgeGraph> {
   return http.get<KnowledgeGraph>(`/v1/projects/${projectId}/knowledge/graph`, {
-    includePendingRelations,
+    includePendingRelations: options.includePendingRelations ?? false,
+    view: options.view,
+    keyword: options.keyword || undefined,
+    paperId: options.paperId ?? undefined,
+    knowledgeType: options.knowledgeType || undefined,
+    relationType: options.relationType || undefined,
+    reviewStatus: options.reviewStatus || undefined,
+    nodeId: options.nodeId ?? undefined,
+    depth: options.depth,
+    limit: options.limit,
   })
+}
+
+/** 指定实体出现的图谱视图（跨图谱跳转复用同一实体 ID） */
+export function fetchKnowledgeGraphViews(knowledgeId: number): Promise<string[]> {
+  return http.get<string[]>(`/v1/knowledge/${knowledgeId}/graph-views`)
+}
+
+/** 两个实体之间的已审核关系路径，后端限制深度与路径数量 */
+export function fetchGraphPaths(
+  projectId: number,
+  sourceId: number,
+  targetId: number,
+  maxDepth = 4,
+  maxPaths = 5,
+): Promise<GraphPathExploreResult> {
+  return http.get<GraphPathExploreResult>(
+    `/v1/projects/${projectId}/knowledge/graph/paths`,
+    { sourceId, targetId, maxDepth, maxPaths },
+  )
+}
+
+/** 跨论文探索：按明确关系分组，不做语义相似推断 */
+export function fetchCrossPaperExplore(
+  projectId: number,
+  knowledgeId: number,
+): Promise<CrossPaperExploreResult> {
+  return http.get<CrossPaperExploreResult>(
+    `/v1/projects/${projectId}/knowledge/cross-paper`,
+    { knowledgeId },
+  )
+}
+
+/** 关系详情：来源论文与多条原文证据 */
+export function fetchKnowledgeRelationDetail(
+  relationId: number,
+): Promise<KnowledgeRelationDetail> {
+  return http.get<KnowledgeRelationDetail>(`/v1/knowledge/relations/${relationId}`)
 }
 
 /** 项目知识关系列表，可按审核状态过滤 */

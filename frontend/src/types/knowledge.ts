@@ -1,28 +1,60 @@
-/** 知识类型，与后端 biz_knowledge_item.knowledge_type 取值一致 */
+/** 知识实体类型，与后端 KnowledgeTypes 注册表取值一致 */
 export type KnowledgeType =
+  | 'PAPER'
+  | 'RESEARCH_FIELD'
+  | 'RESEARCH_TOPIC'
   | 'RESEARCH_PROBLEM'
+  | 'QUESTION'
   | 'BACKGROUND'
+  | 'HYPOTHESIS'
+  | 'RESEARCH_GOAL'
+  | 'CONTRIBUTION'
   | 'CONCEPT'
+  | 'THEORY'
+  | 'FORMULA'
   | 'METHOD'
+  | 'ALGORITHM'
+  | 'MODEL'
+  | 'NETWORK_STRUCTURE'
+  | 'TECH_MODULE'
+  | 'OPTIMIZATION_STRATEGY'
+  | 'LOSS_FUNCTION'
+  | 'TRAINING_METHOD'
+  | 'FEATURE_EXTRACTION'
   | 'DATASET'
+  | 'DATA'
+  | 'DATA_SOURCE'
+  | 'DATA_COLLECTION'
   | 'DATA_PROCESSING'
+  | 'DATA_SPLIT'
   | 'EXPERIMENT'
+  | 'EXPERIMENT_CONFIG'
+  | 'EXPERIMENT_MODEL'
+  | 'EXPERIMENT_RESULT'
   | 'METRIC'
   | 'FINDING'
-  | 'CONTRIBUTION'
+  | 'RESEARCH_CONCLUSION'
   | 'LIMITATION'
-  | 'DATA'
+  | 'FUTURE_DIRECTION'
+  | 'NOTE'
 
 /** 审核状态：待审核不参与 AI 检索，通过后进入检索范围 */
 export type KnowledgeReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 
-/** 知识来源证据，pageNumber 为 PDF 物理页序号（1 起），用于跳转原文 */
+/** 论文提及 / 原文证据：relationId 非空表示该证据支撑一条知识关系 */
 export interface KnowledgeSource {
   id: number
+  knowledgeId?: number | null
+  relationId?: number | null
   paperId: number
   chunkId: number | null
   pageNumber: number | null
+  section?: string | null
+  mentionType?: string | null
+  evidenceType?: string | null
   evidenceText: string | null
+  confidence?: number | null
+  reviewStatus?: string | null
 }
 
 /** 去重状态：UNIQUE 独立，POSSIBLE_DUP 疑似重复，CONFIRMED_DUP 确认重复，MERGED 已人工合并 */
@@ -33,6 +65,8 @@ export interface KnowledgeItem {
   id: number
   projectId: number
   title: string
+  /** 别名或标准名称 */
+  alias?: string | null
   content: string
   knowledgeType: KnowledgeType
   researchField: string | null
@@ -54,10 +88,13 @@ export interface KnowledgeItem {
   sources: KnowledgeSource[]
 }
 
-/** 手工录入的来源证据，chunkId 可为空，只标文献与页码 */export interface KnowledgeSourceInput {
+/** 手工录入的来源证据，chunkId 可为空，只标文献与页码 */
+export interface KnowledgeSourceInput {
   paperId: number
   chunkId?: number | null
   pageNumber?: number | null
+  section?: string | null
+  mentionType?: string | null
   evidenceText?: string | null
 }
 
@@ -74,6 +111,7 @@ export interface KnowledgeListQuery {
 /** 创建知识请求体，sourceType 固定 MANUAL、reviewStatus 固定 PENDING */
 export interface KnowledgeCreatePayload {
   title: string
+  alias?: string | null
   content: string
   knowledgeType: KnowledgeType
   researchField?: string | null
@@ -84,6 +122,7 @@ export interface KnowledgeCreatePayload {
 /** 编辑知识请求体，审核状态不在这里修改，必须走 approve/reject */
 export interface KnowledgeUpdatePayload {
   title: string
+  alias?: string | null
   content: string
   knowledgeType: KnowledgeType
   researchField?: string | null

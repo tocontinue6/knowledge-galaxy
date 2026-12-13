@@ -23,50 +23,84 @@ interface KnowledgeTypeGroup extends KnowledgeTypeStyle {
   types: string[]
 }
 
-/** 七组知识类型配色：同组语义接近的知识共用颜色 */
+/** 七组知识类型配色：同组语义接近的知识共用颜色；低饱和，避免压过正文 */
 export const KNOWLEDGE_TYPE_GROUPS: KnowledgeTypeGroup[] = [
   {
+    group: '论文与主题',
+    types: ['PAPER', 'RESEARCH_TOPIC', 'RESEARCH_FIELD'],
+    color: '#6f8fa8',
+    tint: 'rgba(111, 143, 168, 0.16)',
+  },
+  {
     group: '问题与假设',
-    types: ['RESEARCH_PROBLEM', 'QUESTION', 'HYPOTHESIS'],
-    color: '#3B6EA5',
-    tint: 'rgba(59, 110, 165, 0.16)',
+    types: ['RESEARCH_PROBLEM', 'QUESTION', 'HYPOTHESIS', 'RESEARCH_GOAL'],
+    color: '#7d97b3',
+    tint: 'rgba(125, 151, 179, 0.18)',
   },
   {
     group: '背景与理论',
     types: ['BACKGROUND', 'THEORY', 'CONCEPT', 'FORMULA'],
-    color: '#6C5CE7',
-    tint: 'rgba(108, 92, 231, 0.14)',
+    color: '#918dbb',
+    tint: 'rgba(145, 141, 187, 0.16)',
   },
   {
     group: '方法与技术',
-    types: ['METHOD'],
-    color: '#2F8F5B',
-    tint: 'rgba(47, 143, 91, 0.15)',
+    types: [
+      'METHOD',
+      'ALGORITHM',
+      'MODEL',
+      'NETWORK_STRUCTURE',
+      'TECH_MODULE',
+      'OPTIMIZATION_STRATEGY',
+      'LOSS_FUNCTION',
+      'TRAINING_METHOD',
+      'FEATURE_EXTRACTION',
+    ],
+    color: '#7fa894',
+    tint: 'rgba(127, 168, 148, 0.18)',
   },
   {
     group: '数据与实验',
-    types: ['DATASET', 'DATA', 'DATA_PROCESSING', 'EXPERIMENT'],
-    color: '#C7761E',
-    tint: 'rgba(199, 118, 30, 0.16)',
+    types: [
+      'DATASET',
+      'DATA',
+      'DATA_SOURCE',
+      'DATA_COLLECTION',
+      'DATA_PROCESSING',
+      'DATA_SPLIT',
+      'EXPERIMENT',
+      'EXPERIMENT_CONFIG',
+      'EXPERIMENT_MODEL',
+      'EXPERIMENT_RESULT',
+    ],
+    color: '#c2a37c',
+    tint: 'rgba(194, 163, 124, 0.18)',
   },
   {
     group: '指标与结论',
-    types: ['METRIC', 'FINDING', 'CONTRIBUTION', 'LIMITATION'],
-    color: '#B4436C',
-    tint: 'rgba(180, 67, 108, 0.14)',
+    types: [
+      'METRIC',
+      'FINDING',
+      'RESEARCH_CONCLUSION',
+      'CONTRIBUTION',
+      'LIMITATION',
+      'FUTURE_DIRECTION',
+    ],
+    color: '#b98a9b',
+    tint: 'rgba(185, 138, 155, 0.16)',
   },
   {
     group: '笔记与其他',
     types: ['NOTE'],
-    color: '#6B7280',
-    tint: 'rgba(107, 114, 128, 0.14)',
+    color: '#9aa3a0',
+    tint: 'rgba(154, 163, 160, 0.16)',
   },
 ]
 
 const DEFAULT_TYPE_STYLE: KnowledgeTypeStyle = {
   group: '其他',
-  color: '#6B7280',
-  tint: 'rgba(107, 114, 128, 0.14)',
+  color: '#9aa3a0',
+  tint: 'rgba(154, 163, 160, 0.16)',
 }
 
 const TYPE_STYLE_MAP = new Map<string, KnowledgeTypeStyle>(
@@ -89,34 +123,57 @@ export interface RelationStyle {
   color: string
   /** 对称语义（相关/冲突）用双箭头，其余按 source → target 单向 */
   bidirectional: boolean
+  /** 线型：用于区分语义，如反驳/冲突用虚线、限制用点线 */
+  dash?: string
 }
 
-/** 八种关系的颜色与方向语义 */
+/** 关系类型的颜色与方向语义（低饱和）：对称语义用双箭头，其余按 source → target */
 export const RELATION_STYLES: Record<KnowledgeRelationType, RelationStyle> = {
-  RELATED_TO: { color: '#5B6B7F', bidirectional: true },
-  CONTRASTS: { color: '#C0392B', bidirectional: true },
-  PREREQUISITE: { color: '#B7791F', bidirectional: false },
-  EXTENDS: { color: '#2F8F5B', bidirectional: false },
-  SUPPORTS: { color: '#0E7C86', bidirectional: false },
-  CAUSES: { color: '#D9480F', bidirectional: false },
-  APPLIES_TO: { color: '#6741D9', bidirectional: false },
-  PART_OF: { color: '#3B6EA5', bidirectional: false },
+  RELATED_TO: { color: '#8a99ab', bidirectional: true },
+  CONTRASTS: { color: '#b98a86', bidirectional: true, dash: '6 4' },
+  PREREQUISITE: { color: '#b99a6b', bidirectional: false },
+  EXTENDS: { color: '#7fa894', bidirectional: false },
+  SUPPORTS: { color: '#7aa39b', bidirectional: false },
+  CAUSES: { color: '#bf9377', bidirectional: false },
+  APPLIES_TO: { color: '#9a8fb5', bidirectional: false },
+  PART_OF: { color: '#8aa0b8', bidirectional: false },
+  RESEARCHES: { color: '#7d97b3', bidirectional: false },
+  CITES: { color: '#8a99ab', bidirectional: false },
+  SOLVES: { color: '#7aa39b', bidirectional: false },
+  BASED_ON: { color: '#918dbb', bidirectional: false },
+  IMPROVES: { color: '#7fa894', bidirectional: false },
+  COMBINES: { color: '#8aa0b8', bidirectional: false },
+  REPLACES: { color: '#bf9377', bidirectional: false },
+  USES: { color: '#c2a37c', bidirectional: false },
+  INPUT_TO: { color: '#b99a6b', bidirectional: false },
+  OUTPUTS: { color: '#b99a6b', bidirectional: false },
+  PROCESSED_BY: { color: '#c2a37c', bidirectional: false },
+  EVALUATES: { color: '#b98a9b', bidirectional: false },
+  YIELDS: { color: '#b98a9b', bidirectional: false },
+  REFUTES: { color: '#b98a86', bidirectional: false, dash: '6 4' },
+  VERIFIES: { color: '#7aa39b', bidirectional: false },
+  LIMITS: { color: '#9aa3a0', bidirectional: false, dash: '2 3' },
+  DERIVED_FROM: { color: '#8aa0b8', bidirectional: false },
+  DERIVES: { color: '#918dbb', bidirectional: false },
+  COMPARES: { color: '#8a99ab', bidirectional: true },
+  CONTAINS: { color: '#8aa0b8', bidirectional: false },
 }
 
 /** 关系样式，未知类型用中性灰单向 */
 export function relationStyleOf(relationType: string | null | undefined): RelationStyle {
   return (
     (relationType ? RELATION_STYLES[relationType as KnowledgeRelationType] : undefined) ?? {
-      color: '#5B6B7F',
+      color: '#9aa3a0',
       bidirectional: false,
     }
   )
 }
 
-/** 层级关系：source 属于 target（target 是上层），或 source 是 target 的前置基础 */
+/** 层级关系：source 属于 target（target 是上层），source 是 target 的前置基础，或 source 包含 target */
 const HIERARCHY_PARENT: Partial<Record<KnowledgeRelationType, 'source' | 'target'>> = {
   PART_OF: 'target',
   PREREQUISITE: 'source',
+  CONTAINS: 'source',
 }
 
 /**
@@ -203,8 +260,60 @@ export function computeNodeLevels(nodes: GraphNode[], edges: GraphEdge[]): Map<n
 
 /** 节点半径：层级越高、连接越多、来源越多的知识圈越大 */
 export function nodeRadiusOf(node: GraphNode, level: number): number {
-  const degreePart = Math.min(node.degree * 1.6, 9)
-  const levelPart = Math.min(level, 3) * 1.6
-  const sourcePart = Math.min(node.sourceCount, 5) * 0.8
-  return Math.round(12 + degreePart + levelPart + sourcePart)
+  const degreePart = Math.min(node.degree * 1.8, 10.8)
+  const levelPart = Math.min(level, 3) * 1.8
+  const sourcePart = Math.min(node.sourceCount, 5) * 0.9
+  return Math.round(16 + degreePart + levelPart + sourcePart)
+}
+
+/** 节点标签排版参数：布局的碰撞检测与画布渲染共用同一套宽度估算 */
+export const NODE_LABEL_FONT_SIZE = 13
+export const NODE_LABEL_MAX_WIDTH = 108
+export const NODE_LABEL_LINE_HEIGHT = 18
+
+/** 估算单行标签宽度：中日韩字符按一个字号计，西文与数字按约半个字号计 */
+export function estimateTextWidth(
+  text: string,
+  fontSize = NODE_LABEL_FONT_SIZE,
+): number {
+  let width = 0
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0
+    if (code >= 0x2e80 || char === '…' || char === '—') {
+      width += fontSize
+    } else if (/[A-Z0-9]/.test(char)) {
+      width += fontSize * 0.62
+    } else if (/[a-z]/.test(char)) {
+      width += fontSize * 0.54
+    } else {
+      width += fontSize * 0.4
+    }
+  }
+  return width
+}
+
+/**
+ * 标签截断：以实际估算宽度为准，超过上限时保留前缀并追加省略号。
+ * 完整标题由画布中的 <title> 悬浮提示展示，不丢失信息。
+ */
+export function truncateNodeLabel(
+  title: string,
+  maxWidth = NODE_LABEL_MAX_WIDTH,
+): string {
+  if (estimateTextWidth(title) <= maxWidth) {
+    return title
+  }
+  const ellipsis = '…'
+  const budget = maxWidth - estimateTextWidth(ellipsis)
+  let result = ''
+  let width = 0
+  for (const char of title) {
+    const charWidth = estimateTextWidth(char)
+    if (width + charWidth > budget) {
+      break
+    }
+    result += char
+    width += charWidth
+  }
+  return result ? `${result}${ellipsis}` : ellipsis
 }

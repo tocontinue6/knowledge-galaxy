@@ -267,7 +267,7 @@ public class ChatService {
     private List<KnowledgeSourceInput> sourcesOf(Long messageId) {
         return citationService.listByMessage(messageId).stream()
                 .map(citation -> new KnowledgeSourceInput(citation.paperId(), citation.chunkId(),
-                        citation.pageNumber(), citation.evidenceText()))
+                        citation.pageNumber(), null, null, citation.evidenceText()))
                 .toList();
     }
 

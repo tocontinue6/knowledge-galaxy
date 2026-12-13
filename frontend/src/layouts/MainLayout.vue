@@ -289,7 +289,11 @@ async function handleUserCommand(command: string): Promise<void> {
         </div>
       </header>
       <main class="content" :class="{ 'content-flush': isFlushContent }">
-        <RouterView />
+        <RouterView v-slot="{ Component }">
+          <Transition name="page" mode="out-in">
+            <component :is="Component" :key="route.path" />
+          </Transition>
+        </RouterView>
       </main>
     </div>
   </div>
@@ -300,6 +304,8 @@ async function handleUserCommand(command: string): Promise<void> {
   display: flex;
   height: 100%;
   background-color: var(--color-bg-page);
+  background-image: radial-gradient(1200px 420px at 50% -160px, rgba(95, 141, 134, 0.09), transparent 70%);
+  background-repeat: no-repeat;
 }
 
 .sidebar {
@@ -333,7 +339,7 @@ async function handleUserCommand(command: string): Promise<void> {
   font-weight: var(--font-weight-bold);
   letter-spacing: 0.04em;
   color: var(--color-text-inverse);
-  background-color: var(--color-bg-ink);
+  background-color: var(--color-primary);
   border-radius: var(--radius-md);
 }
 
@@ -373,7 +379,7 @@ async function handleUserCommand(command: string): Promise<void> {
 .workspace-dot {
   width: 6px;
   height: 6px;
-  background-color: var(--color-text-primary);
+  background-color: var(--color-primary);
   border-radius: 50%;
 }
 
@@ -424,8 +430,8 @@ async function handleUserCommand(command: string): Promise<void> {
 }
 
 .nav-item.is-active {
-  color: var(--color-text-primary);
-  background-color: var(--color-bg-subtle);
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
   font-weight: var(--font-weight-medium);
 }
 
@@ -434,9 +440,9 @@ async function handleUserCommand(command: string): Promise<void> {
   position: absolute;
   left: 0;
   top: 50%;
-  width: 2px;
+  width: 3px;
   height: 16px;
-  background-color: var(--color-text-primary);
+  background-color: var(--color-primary);
   border-radius: var(--radius-pill);
   transform: translateY(-50%);
 }
@@ -448,7 +454,7 @@ async function handleUserCommand(command: string): Promise<void> {
 .nav-dot {
   width: 5px;
   height: 5px;
-  background-color: var(--color-text-primary);
+  background-color: var(--color-primary);
   border-radius: 50%;
 }
 
@@ -462,7 +468,7 @@ async function handleUserCommand(command: string): Promise<void> {
   font-family: var(--font-family-mono);
   font-size: 10px;
   color: var(--color-text-inverse);
-  background-color: var(--color-text-primary);
+  background-color: var(--color-primary);
   border-radius: var(--radius-pill);
 }
 
@@ -554,7 +560,7 @@ async function handleUserCommand(command: string): Promise<void> {
 
 .topbar-eyebrow {
   font-family: var(--font-family-mono);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--color-text-tertiary);
@@ -592,9 +598,9 @@ async function handleUserCommand(command: string): Promise<void> {
 }
 
 .icon-button:hover {
-  color: var(--color-text-primary);
-  background-color: var(--color-bg-surface);
-  border-color: var(--color-border);
+  color: var(--color-primary);
+  background-color: var(--color-bg-hover);
+  border-color: var(--color-primary-light-5);
 }
 
 .icon-dot {
@@ -603,7 +609,7 @@ async function handleUserCommand(command: string): Promise<void> {
   right: 6px;
   width: 5px;
   height: 5px;
-  background-color: var(--color-text-primary);
+  background-color: var(--color-primary);
   border-radius: 50%;
 }
 
@@ -618,9 +624,9 @@ async function handleUserCommand(command: string): Promise<void> {
   height: 16px;
   padding: 0 4px;
   font-family: var(--font-family-mono);
-  font-size: 9px;
+  font-size: 10px;
   color: var(--color-text-inverse);
-  background-color: var(--color-text-primary);
+  background-color: var(--color-primary);
   border-radius: var(--radius-pill);
 }
 
@@ -702,5 +708,22 @@ async function handleUserCommand(command: string): Promise<void> {
   .topbar {
     padding: 0 var(--space-5);
   }
+}
+
+/* 页面切换：淡入 + 4px 上移，克制且不打断阅读 */
+.page-enter-active,
+.page-leave-active {
+  transition:
+    opacity var(--duration-base) var(--ease-out),
+    transform var(--duration-base) var(--ease-out);
+}
+
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.page-leave-to {
+  opacity: 0;
 }
 </style>

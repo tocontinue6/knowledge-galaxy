@@ -26,7 +26,6 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -41,10 +40,6 @@ public class KnowledgeExtractionService {
     private static final int CONTEXT_CHARS = 12000;
     private static final int MAX_ITEMS = 20;
     private static final BigDecimal MIN_CONFIDENCE = BigDecimal.valueOf(0.6);
-    /** 与 knowledge-extract.md 的 11 个 knowledgeType 保持一致 */
-    private static final Set<String> KNOWLEDGE_TYPES = Set.of(
-            "RESEARCH_PROBLEM", "BACKGROUND", "CONCEPT", "METHOD", "DATASET",
-            "DATA_PROCESSING", "EXPERIMENT", "METRIC", "FINDING", "CONTRIBUTION", "LIMITATION");
 
     private final ProjectAccessGuard accessGuard;
     private final PaperService paperService;
@@ -160,7 +155,7 @@ public class KnowledgeExtractionService {
             item.setProjectId(projectId);
             item.setTitle(truncate(title, 255));
             item.setContent(content);
-            item.setKnowledgeType(normalizeType(stringValue(node.get("knowledgeType"))));
+            item.setKnowledgeType(KnowledgeTypes.normalizeExtraction(stringValue(node.get("knowledgeType"))));
             item.setSourceType("AI_EXTRACTED");
             item.setReviewStatus("PENDING");
             item.setConfidence(confidence);
@@ -173,7 +168,8 @@ public class KnowledgeExtractionService {
             item.setUpdatedBy(userId);
             itemMapper.insert(item);
 
-            insertSources(item.getId(), paperId, node.get("sources"));
+            insertSources(item.getId(), paperId, node.get("sources"),
+                    stringValue(node.get("evidenceType")), confidence);
             createdIds.add(item.getId());
             created++;
         }
@@ -206,10 +202,12 @@ public class KnowledgeExtractionService {
                 .stream().map(KnowledgeItem::getId).toList();
     }
 
-    private void insertSources(Long knowledgeId, Long paperId, Object sourcesNode) {
+    private void insertSources(Long knowledgeId, Long paperId, Object sourcesNode,
+                               String evidenceType, BigDecimal confidence) {
         if (!(sourcesNode instanceof List<?> list)) {
             return;
         }
+        String normalizedEvidenceType = KnowledgeEvidenceTypes.normalizeEvidence(evidenceType);
         for (Object element : list) {
             if (!(element instanceof Map<?, ?> source)) {
                 continue;
@@ -218,7 +216,12 @@ public class KnowledgeExtractionService {
             entity.setKnowledgeId(knowledgeId);
             entity.setPaperId(paperId);
             entity.setPageNumber(toInteger(source.get("pageNumber")));
+            entity.setSection(truncate(stringValue(source.get("section")), 255));
+            entity.setEvidenceType(normalizedEvidenceType);
             entity.setEvidenceText(truncate(stringValue(source.get("evidenceText")), 2000));
+            entity.setConfidence(confidence);
+            // AI 抽取的证据默认待审核；节点审核通过不代表证据自动通过
+            entity.setReviewStatus("PENDING");
             sourceMapper.insert(entity);
         }
     }
@@ -245,18 +248,6 @@ public class KnowledgeExtractionService {
                 })
                 .limit(MAX_ITEMS)
                 .toList();
-    }
-
-    private String normalizeType(String type) {
-        if (type == null) {
-            return "CONCEPT";
-        }
-        String upper = type.trim().toUpperCase(Locale.ROOT);
-        // 兼容旧提示词输出的 DATA 类型，统一归入 DATASET
-        if ("DATA".equals(upper)) {
-            return "DATASET";
-        }
-        return KNOWLEDGE_TYPES.contains(upper) ? upper : "CONCEPT";
     }
 
     private List<String> stringList(Object value) {

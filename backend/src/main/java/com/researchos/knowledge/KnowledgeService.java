@@ -31,6 +31,7 @@ import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -43,10 +44,6 @@ import java.util.Set;
 public class KnowledgeService {
 
     private static final int MAX_PAGE_SIZE = 100;
-    private static final Set<String> TYPES = Set.of(
-            "RESEARCH_PROBLEM", "BACKGROUND", "CONCEPT", "METHOD", "DATASET",
-            "DATA_PROCESSING", "EXPERIMENT", "METRIC", "FINDING", "CONTRIBUTION",
-            "LIMITATION", "DATA");
     private static final Set<String> REVIEW_STATUS = Set.of("PENDING", "APPROVED", "REJECTED");
 
     private final KnowledgeItemMapper itemMapper;
@@ -115,6 +112,7 @@ public class KnowledgeService {
         KnowledgeItem item = new KnowledgeItem();
         item.setProjectId(projectId);
         item.setTitle(request.title().trim());
+        item.setAlias(trimToNull(request.alias()));
         item.setContent(request.content().trim());
         item.setKnowledgeType(type);
         item.setResearchField(request.researchField());
@@ -125,7 +123,8 @@ public class KnowledgeService {
         item.setUpdatedBy(userId);
         itemMapper.insert(item);
 
-        insertSources(item.getId(), projectId, request.sources(), userId);
+        // 人工提供的来源证据视为用户已确认，直接 APPROVED；AI 生成的证据必须单独审核
+        insertSources(item.getId(), projectId, request.sources(), userId, "APPROVED");
         return toResponse(itemMapper.selectById(item.getId()), listSources(item.getId()));
     }
 
@@ -150,7 +149,7 @@ public class KnowledgeService {
         item.setCreatedBy(userId);
         item.setUpdatedBy(userId);
         itemMapper.insert(item);
-        insertSources(item.getId(), projectId, sources, userId);
+        insertSources(item.getId(), projectId, sources, userId, "PENDING");
         return toResponse(itemMapper.selectById(item.getId()), listSources(item.getId()));
     }
 
@@ -159,6 +158,7 @@ public class KnowledgeService {
         KnowledgeItem patch = new KnowledgeItem();
         patch.setId(knowledgeId);
         patch.setTitle(request.title().trim());
+        patch.setAlias(trimToNull(request.alias()));
         patch.setContent(request.content().trim());
         patch.setKnowledgeType(normalizeType(request.knowledgeType()));
         patch.setResearchField(request.researchField());
@@ -298,7 +298,8 @@ public class KnowledgeService {
         return new PageResult<>(records, page.getTotal(), safePageNum, safePageSize);
     }
 
-    private void insertSources(Long knowledgeId, Long projectId, List<KnowledgeSourceInput> inputs, Long userId) {
+    private void insertSources(Long knowledgeId, Long projectId, List<KnowledgeSourceInput> inputs,
+                               Long userId, String reviewStatus) {
         if (inputs == null || inputs.isEmpty()) {
             return;
         }
@@ -312,7 +313,10 @@ public class KnowledgeService {
             source.setPaperId(input.paperId());
             source.setChunkId(input.chunkId());
             source.setPageNumber(input.pageNumber());
+            source.setSection(trimToNull(input.section()));
+            source.setMentionType(trimToNull(input.mentionType()));
             source.setEvidenceText(input.evidenceText());
+            source.setReviewStatus(reviewStatus);
             sourceMapper.insert(source);
         }
     }
@@ -342,24 +346,24 @@ public class KnowledgeService {
                         .eq(KnowledgeSource::getDeleted, 0L)
                         .orderByAsc(KnowledgeSource::getId))
                 .stream()
-                .map(s -> new KnowledgeSourceResponse(s.getId(), s.getPaperId(), s.getChunkId(),
-                        s.getPageNumber(), s.getEvidenceText()))
+                .map(KnowledgeSourceResponse::from)
                 .toList();
     }
 
     private String normalizeType(String type) {
         if (type == null || type.isBlank()) {
-            return "FINDING";
+            return KnowledgeTypes.DEFAULT_NODE;
         }
-        String upper = type.trim().toUpperCase();
-        if (!TYPES.contains(upper)) {
+        String upper = type.trim().toUpperCase(Locale.ROOT);
+        if (!KnowledgeTypes.isValid(upper)) {
             throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的知识类型：" + type);
         }
         return upper;
     }
 
     private KnowledgeResponse toResponse(KnowledgeItem item, List<KnowledgeSourceResponse> sources) {
-        return new KnowledgeResponse(item.getId(), item.getProjectId(), item.getTitle(), item.getContent(),
+        return new KnowledgeResponse(item.getId(), item.getProjectId(), item.getTitle(), item.getAlias(),
+                item.getContent(),
                 item.getKnowledgeType(), item.getResearchField(), item.getSourceType(), item.getReviewStatus(),
                 item.getConfidence(), toList(item.getTags()), item.getDedupStatus(), item.getDuplicateOfId(),
                 item.getReviewedBy(), item.getReviewedAt(),
@@ -372,6 +376,7 @@ public class KnowledgeService {
     private Map<String, Object> snapshot(KnowledgeItem item) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("title", item.getTitle());
+        snapshot.put("alias", item.getAlias());
         snapshot.put("content", item.getContent());
         snapshot.put("knowledgeType", item.getKnowledgeType());
         snapshot.put("researchField", item.getResearchField());

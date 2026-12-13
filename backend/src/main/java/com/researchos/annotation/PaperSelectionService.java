@@ -122,7 +122,7 @@ public class PaperSelectionService {
                 : request.title().trim();
 
         List<KnowledgeSourceInput> sources = List.of(new KnowledgeSourceInput(paperId, null,
-                request.pageNumber(), truncate(selectedText, MAX_EVIDENCE_TEXT)));
+                request.pageNumber(), null, null, truncate(selectedText, MAX_EVIDENCE_TEXT)));
         KnowledgeResponse response = knowledgeService.createDraft(projectId, userId, roleCode, title, content,
                 "CONCEPT", "READER_NOTE", sources);
 

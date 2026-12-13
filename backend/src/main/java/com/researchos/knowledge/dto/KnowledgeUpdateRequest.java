@@ -13,6 +13,9 @@ public record KnowledgeUpdateRequest(
         @Size(max = 255, message = "标题不能超过 255 字")
         String title,
 
+        @Size(max = 255, message = "别名不能超过 255 字")
+        String alias,
+
         @NotBlank(message = "内容不能为空")
         @Size(max = 20000, message = "内容不能超过 20000 字")
         String content,

@@ -11,6 +11,7 @@ public record KnowledgeResponse(
         Long id,
         Long projectId,
         String title,
+        String alias,
         String content,
         String knowledgeType,
         String researchField,

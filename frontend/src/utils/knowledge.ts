@@ -6,20 +6,45 @@ export interface KnowledgeOption<T> {
   value: T
 }
 
-/** 知识类型中文名，与后端 knowledgeType 枚举一一对应 */
+/** 知识类型中文名，与后端 KnowledgeTypes 注册表一一对应 */
 export const KNOWLEDGE_TYPE_LABELS: Record<KnowledgeType, string> = {
+  PAPER: '论文',
+  RESEARCH_FIELD: '研究领域',
+  RESEARCH_TOPIC: '研究主题',
   RESEARCH_PROBLEM: '研究问题',
+  QUESTION: '问题',
   BACKGROUND: '研究背景',
+  HYPOTHESIS: '研究假设',
+  RESEARCH_GOAL: '研究目标',
+  CONTRIBUTION: '创新贡献',
   CONCEPT: '概念理论',
+  THEORY: '理论',
+  FORMULA: '公式',
   METHOD: '研究方法',
+  ALGORITHM: '算法',
+  MODEL: '模型',
+  NETWORK_STRUCTURE: '网络结构',
+  TECH_MODULE: '技术模块',
+  OPTIMIZATION_STRATEGY: '优化策略',
+  LOSS_FUNCTION: '损失函数',
+  TRAINING_METHOD: '训练方法',
+  FEATURE_EXTRACTION: '特征提取',
   DATASET: '数据集',
+  DATA: '数据（历史）',
+  DATA_SOURCE: '数据来源',
+  DATA_COLLECTION: '数据采集',
   DATA_PROCESSING: '数据处理',
+  DATA_SPLIT: '数据划分',
   EXPERIMENT: '实验设计',
+  EXPERIMENT_CONFIG: '实验配置',
+  EXPERIMENT_MODEL: '实验模型',
+  EXPERIMENT_RESULT: '实验结果',
   METRIC: '评价指标',
   FINDING: '研究发现',
-  CONTRIBUTION: '创新贡献',
+  RESEARCH_CONCLUSION: '研究结论',
   LIMITATION: '研究局限',
-  DATA: '数据（历史）',
+  FUTURE_DIRECTION: '未来研究方向',
+  NOTE: '笔记',
 }
 
 export const KNOWLEDGE_TYPE_OPTIONS: KnowledgeOption<KnowledgeType>[] = [

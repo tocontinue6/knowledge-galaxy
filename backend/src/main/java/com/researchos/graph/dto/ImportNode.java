@@ -11,6 +11,8 @@ public record ImportNode(
         @NotBlank(message = "节点标题不能为空")
         @Size(max = 255, message = "节点标题不能超过 255 字")
         String title,
+        @Size(max = 255, message = "节点别名不能超过 255 字")
+        String alias,
         String content,
         String knowledgeType,
         String reviewStatus

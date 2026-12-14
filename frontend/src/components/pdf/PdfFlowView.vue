@@ -54,6 +54,9 @@ const currentPage = ref(1)
 let resizeObserver: ResizeObserver | null = null
 let scrollFrame = 0
 let pageRefTimer = 0
+/** 初始定位目标页：页面渲染与宽度变化会改变页偏移，需多次校正直到对齐 */
+let locateTarget = 0
+let locateTimers: number[] = []
 
 const pageCount = computed(() => props.doc.numPages)
 const pages = computed(() => Array.from({ length: pageCount.value }, (_, index) => index + 1))
@@ -61,6 +64,11 @@ const pageWidth = computed(() => {
   const base = Math.max(containerWidth.value - HORIZONTAL_PADDING * 2, MIN_PAGE_WIDTH)
   return Math.round(base * props.zoom)
 })
+
+/** 相对滚动容器计算页顶位置，避免 offsetParent 不在容器内时偏移 */
+function pageOffsetTop(el: HTMLElement, container: HTMLElement): number {
+  return el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop
+}
 
 /** 滚动时按"页面顶部越过容器 1/3 高度"判定当前页 */
 function resolveCurrentPage(): number {
@@ -71,7 +79,7 @@ function resolveCurrentPage(): number {
   const anchor = container.scrollTop + container.clientHeight * 0.33
   let current = 1
   for (const [page, el] of pageEls) {
-    if (el.offsetTop <= anchor) {
+    if (pageOffsetTop(el, container) <= anchor) {
       current = page
     } else {
       break
@@ -89,8 +97,51 @@ function handleScroll(): void {
     const next = resolveCurrentPage()
     if (next !== currentPage.value) {
       currentPage.value = next
-      emit('pageChange', next)
+      // 初始定位未完成时不上报，避免把父级目标页码改回第 1 页
+      if (locateTarget <= 0) {
+        emit('pageChange', next)
+      }
     }
+  })
+}
+
+function clearLocateTimers(): void {
+  locateTimers.forEach((timer) => window.clearTimeout(timer))
+  locateTimers = []
+}
+
+/** 定位到目标页；对齐后结束校正，未对齐则等待下一次校正机会 */
+function applyInitialLocate(): void {
+  if (locateTarget <= 0) {
+    return
+  }
+  const container = scrollRef.value
+  const target = pageEls.get(locateTarget)
+  if (!container || !target) {
+    return
+  }
+  container.scrollTo({
+    top: Math.max(pageOffsetTop(target, container) - 28, 0),
+    behavior: 'auto',
+  })
+  currentPage.value = locateTarget
+  emit('pageChange', locateTarget)
+  if (resolveCurrentPage() === locateTarget) {
+    locateTarget = 0
+    clearLocateTimers()
+  }
+}
+
+/** 初始定位：布局稳定前页高会变化，按多个时间点重试直到真正停在目标页 */
+function scheduleInitialLocate(page: number): void {
+  locateTarget = Math.max(Math.trunc(page), 1)
+  clearLocateTimers()
+  ;[0, 120, 400, 900, 1600].forEach((delay) => {
+    locateTimers.push(
+      window.setTimeout(() => {
+        applyInitialLocate()
+      }, delay),
+    )
   })
 }
 
@@ -102,7 +153,7 @@ function scrollToPage(pageNumber: number, smooth = true): void {
     return
   }
   container.scrollTo({
-    top: Math.max(target.offsetTop - 28, 0),
+    top: Math.max(pageOffsetTop(target, container) - 28, 0),
     behavior: smooth ? 'smooth' : 'auto',
   })
   currentPage.value = pageNumber
@@ -122,6 +173,8 @@ function handlePageRendered(page: number, height: number): void {
   if (page === 1 && pageWidth.value > 0) {
     aspect.value = height / pageWidth.value
   }
+  // 首屏页面渲染会修正页高，按真实高度重新校正初始定位
+  applyInitialLocate()
 }
 
 function forwardSelection(payload: PdfTextSelection): void {
@@ -144,6 +197,10 @@ function measure(): void {
   const width = scrollRef.value?.clientWidth ?? 0
   if (width !== containerWidth.value) {
     containerWidth.value = width
+    // 页宽变化会整体重排，重新对齐初始目标页
+    if (locateTarget > 0) {
+      void nextTick(() => applyInitialLocate())
+    }
   }
 }
 
@@ -164,7 +221,7 @@ watch(
     currentPage.value = 1
     measure()
     await nextTick()
-    pageRefTimer = window.setTimeout(() => scrollToPage(props.initialPage, false), 60)
+    scheduleInitialLocate(props.initialPage)
   },
 )
 
@@ -175,12 +232,13 @@ onMounted(async () => {
     resizeObserver.observe(scrollRef.value)
   }
   await nextTick()
-  window.setTimeout(() => scrollToPage(props.initialPage, false), 80)
+  scheduleInitialLocate(props.initialPage)
 })
 
 onBeforeUnmount(() => {
   window.clearTimeout(pageRefTimer)
   window.cancelAnimationFrame(scrollFrame)
+  clearLocateTimers()
   resizeObserver?.disconnect()
   resizeObserver = null
   pageEls.clear()

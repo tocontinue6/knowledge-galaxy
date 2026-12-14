@@ -10,12 +10,19 @@ interface Props {
   /** 相对页面容器的锚点坐标（已由父级夹紧边界） */
   left: number
   top: number
+  /** 面板展开方向：贴近阅读区底部时改为向上展开 */
+  placement?: 'below' | 'above'
+  /** 正文最大高度，由父级按可视区剩余空间给出 */
+  bodyMaxHeight?: number
   state: 'loading' | 'success' | 'error'
   translation: string
   error: string
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  placement: 'below',
+  bodyMaxHeight: 220,
+})
 
 const emit = defineEmits<{
   close: []
@@ -40,6 +47,7 @@ async function copyTranslation(): Promise<void> {
   <div
     v-if="visible"
     class="translate-popover"
+    :class="{ 'is-above': placement === 'above' }"
     :style="{ left: `${left}px`, top: `${top}px` }"
     @mousedown.prevent
   >
@@ -51,7 +59,7 @@ async function copyTranslation(): Promise<void> {
       </button>
     </header>
 
-    <div class="popover-body">
+    <div class="popover-body" :style="{ maxHeight: `${bodyMaxHeight}px` }">
       <div v-if="state === 'loading'" class="popover-loading">
         <span class="loading-dots">
           <span class="dot"></span>
@@ -102,6 +110,23 @@ async function copyTranslation(): Promise<void> {
   to {
     opacity: 1;
     transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+/* 翻到选区上方时以底边为锚点向上展开，动画终态必须与定位 transform 一致 */
+.translate-popover.is-above {
+  transform: translate(-50%, -100%);
+  animation-name: popover-in-above;
+}
+
+@keyframes popover-in-above {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -100%) translateY(-4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -100%) translateY(0) scale(1);
   }
 }
 

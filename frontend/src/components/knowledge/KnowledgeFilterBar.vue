@@ -3,22 +3,33 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { KnowledgeReviewStatus, KnowledgeType } from '@/types/knowledge'
 import { KNOWLEDGE_TYPE_OPTIONS, REVIEW_STATUS_OPTIONS } from '@/utils/knowledge'
 
+interface ProjectOption {
+  id: number
+  name: string
+}
+
 interface Props {
   keyword: string
   knowledgeType: KnowledgeType | ''
   reviewStatus: KnowledgeReviewStatus | ''
   /** 搜索框占位文案，项目页与全局页可区分 */
   keywordPlaceholder?: string
+  /** 项目筛选：0 表示全部项目，未提供项目列表时不展示下拉 */
+  projectId?: number
+  projects?: ProjectOption[]
 }
 
 const props = withDefaults(defineProps<Props>(), {
   keywordPlaceholder: '搜索知识标题或内容',
+  projectId: 0,
+  projects: () => [],
 })
 
 const emit = defineEmits<{
   'update:keyword': [value: string]
   'update:knowledgeType': [value: KnowledgeType | '']
   'update:reviewStatus': [value: KnowledgeReviewStatus | '']
+  'update:projectId': [value: number]
 }>()
 
 /** 关键字防抖 300ms，避免每次输入都触发列表请求 */
@@ -57,6 +68,12 @@ const reviewStatusModel = computed<KnowledgeReviewStatus | ''>({
   set: (value) => emit('update:reviewStatus', value || ''),
 })
 
+/** 项目筛选：0 在界面上显示为空值，清空后回落到 0 表示不限项目 */
+const projectModel = computed<number | ''>({
+  get: () => props.projectId || '',
+  set: (value) => emit('update:projectId', Number(value) || 0),
+})
+
 /** 「待审核」快捷筛选与状态下拉共用同一状态，避免两处条件冲突 */
 const pendingOnly = computed<boolean>({
   get: () => props.reviewStatus === 'PENDING',
@@ -72,6 +89,20 @@ const pendingOnly = computed<boolean>({
       :placeholder="keywordPlaceholder"
       clearable
     />
+    <el-select
+      v-if="projects.length > 0"
+      v-model="projectModel"
+      class="toolbar-project"
+      placeholder="全部项目"
+      clearable
+    >
+      <el-option
+        v-for="project in projects"
+        :key="project.id"
+        :label="project.name"
+        :value="project.id"
+      />
+    </el-select>
     <el-select v-model="typeModel" class="toolbar-type" placeholder="全部类型" clearable>
       <el-option
         v-for="option in KNOWLEDGE_TYPE_OPTIONS"
@@ -103,6 +134,10 @@ const pendingOnly = computed<boolean>({
 
 .toolbar-search {
   width: 280px;
+}
+
+.toolbar-project {
+  width: 180px;
 }
 
 .toolbar-type {

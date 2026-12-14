@@ -85,7 +85,7 @@ async function loadSummary(): Promise<void> {
 }
 
 function openProject(id: number): void {
-  void router.push({ name: 'project-overview', params: { id } })
+  void router.push({ name: 'project-literature', params: { id } })
 }
 
 onMounted(loadSummary)

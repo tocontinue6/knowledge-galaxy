@@ -70,6 +70,17 @@ const TOOLBAR_HALF_WIDTH = 170
 const TOOLBAR_HEIGHT = 44
 const VIEWPORT_PADDING = 8
 
+/** 翻译面板尺寸估值：下方放不下时翻到选区上方，并按剩余空间压缩正文高度 */
+const TRANSLATE_HALF_WIDTH = 170
+const TRANSLATE_ESTIMATED_HEIGHT = 300
+/** 面板头部 + 底部按钮区的估算高度，用于换算正文可用高度 */
+const TRANSLATE_CHROME_HEIGHT = 92
+const TRANSLATE_BODY_MAX = 220
+const TRANSLATE_BODY_MIN = 80
+const TRANSLATE_GAP = 10
+/** 工具条在选区上方时，翻译面板需要额外避让的距离 */
+const TOOLBAR_CLEARANCE = 52
+
 const placeholderHeight = computed(() => Math.round(props.width * props.aspect))
 
 /** 划词翻译：停止拖动 300ms 后自动请求；请求序号用于丢弃过期结果 */
@@ -81,12 +92,20 @@ const translationCache = new Map<string, string>()
 const translateVisible = ref(false)
 const translateLeft = ref(0)
 const translateTop = ref(0)
+const translatePlacement = ref<'below' | 'above'>('below')
+const translateBodyMaxHeight = ref(TRANSLATE_BODY_MAX)
 const translateState = ref<'loading' | 'success' | 'error'>('loading')
 const translation = ref('')
 const translateError = ref('')
 let translateTimer = 0
 let translateSeq = 0
 let translateText = ''
+/** 锚定选区的 Range 副本：滚动后据此重算位置，不依赖会被浏览器改动的实时选区 */
+let translateRange: Range | null = null
+/** 滚动重排的帧句柄，避免每个滚动事件都强制同步布局 */
+let scrollFrame = 0
+/** 阅读区滚动容器，用于判定面板的可视边界 */
+let viewportEl: HTMLElement | null = null
 
 /** 选中内容是否为值得翻译的英文（过滤空文本、纯数字与纯中文） */
 function isTranslatable(text: string): boolean {
@@ -104,35 +123,112 @@ function isSelectionInPage(selection: Selection): boolean {
   return anchorIn || focusIn
 }
 
-/** 翻译面板锚点：固定在选区下方，左右夹紧避免超出页面 */
-function resolveTranslateAnchor(selection: Selection): { left: number; top: number } | null {
+interface TranslateAnchor {
+  left: number
+  top: number
+  placement: 'below' | 'above'
+  bodyMaxHeight: number
+}
+
+/**
+ * 翻译面板锚点：默认贴在选区下方，纵向空间不足时整体翻到上方，
+ * 并按阅读区可视范围内的剩余空间压缩正文高度，避免面板被底边裁掉。
+ */
+function resolveTranslateAnchor(range: Range): TranslateAnchor | null {
   const root = rootRef.value
-  if (!root || selection.rangeCount === 0) {
+  if (!root) {
     return null
   }
-  const rect = selection.getRangeAt(0).getBoundingClientRect()
+  const rect = range.getBoundingClientRect()
+  // 文本层重渲染后 Range 失效会返回全零矩形，此时不给出锚点
+  if (rect.width === 0 && rect.height === 0) {
+    return null
+  }
   const rootRect = root.getBoundingClientRect()
   const pageWidth = root.clientWidth || props.width
-  const half = 170
+  const half = TRANSLATE_HALF_WIDTH
   const anchorX = rect.left - rootRect.left + rect.width / 2
   const maxLeft = Math.max(pageWidth - half - VIEWPORT_PADDING, half)
   const left = Math.min(Math.max(anchorX, half + VIEWPORT_PADDING), maxLeft)
-  // 工具条也在选区下方时顺延一段距离，两块浮层不重叠
-  const top = rect.bottom - rootRect.top + (selectionBelow.value ? 56 : 10)
-  return { left, top }
+
+  const viewportRect = (viewportEl ?? root).getBoundingClientRect()
+  // 工具条在选区上方时占用了一段高度，翻到上方需要与它错开
+  const aboveReserve = selectionBelow.value ? 0 : TOOLBAR_CLEARANCE
+  const spaceBelow = viewportRect.bottom - rect.bottom - TRANSLATE_GAP
+  const spaceAbove = rect.top - viewportRect.top - TRANSLATE_GAP - aboveReserve
+  const placement: 'below' | 'above' =
+    spaceBelow >= TRANSLATE_ESTIMATED_HEIGHT || spaceBelow >= spaceAbove ? 'below' : 'above'
+  const available = Math.max(
+    placement === 'below' ? spaceBelow : spaceAbove,
+    TRANSLATE_BODY_MIN + TRANSLATE_CHROME_HEIGHT,
+  )
+  const bodyMaxHeight = Math.min(
+    TRANSLATE_BODY_MAX,
+    Math.max(TRANSLATE_BODY_MIN, available - TRANSLATE_CHROME_HEIGHT),
+  )
+  const top =
+    placement === 'below'
+      ? rect.bottom - rootRect.top + TRANSLATE_GAP + (selectionBelow.value ? TOOLBAR_HEIGHT + 12 : 0)
+      : rect.top - rootRect.top - TRANSLATE_GAP - aboveReserve
+  return { left, top, placement, bodyMaxHeight }
+}
+
+/** 向上查找可滚动的阅读区容器，作为翻译面板的可见边界 */
+function resolveViewportEl(): HTMLElement | null {
+  let el = rootRef.value?.parentElement ?? null
+  while (el) {
+    const overflowY = window.getComputedStyle(el).overflowY
+    if (overflowY === 'auto' || overflowY === 'scroll') {
+      return el
+    }
+    el = el.parentElement
+  }
+  return null
+}
+
+/** 依据锚定 Range 重算面板位置：返回 false 表示选区已失效 */
+function refreshTranslateAnchor(): boolean {
+  if (!translateRange) {
+    return false
+  }
+  const anchor = resolveTranslateAnchor(translateRange)
+  if (!anchor) {
+    return false
+  }
+  translateLeft.value = anchor.left
+  translateTop.value = anchor.top
+  translatePlacement.value = anchor.placement
+  translateBodyMaxHeight.value = anchor.bodyMaxHeight
+  return true
+}
+
+/** 锚定选区是否仍有可见部分：完全滚出可视区才收起面板 */
+function isRangeVisible(): boolean {
+  const anchorEl = viewportEl ?? rootRef.value
+  if (!translateRange || !anchorEl) {
+    return false
+  }
+  const rect = translateRange.getBoundingClientRect()
+  const viewportRect = anchorEl.getBoundingClientRect()
+  return rect.bottom > viewportRect.top && rect.top < viewportRect.bottom
 }
 
 function closeTranslate(): void {
   translateSeq += 1
   translateVisible.value = false
   translateState.value = 'loading'
+  translateRange = null
+  translatePlacement.value = 'below'
+  translateBodyMaxHeight.value = TRANSLATE_BODY_MAX
 }
 
 /** 请求翻译：序号机制保证新选区结果不会被旧响应覆盖 */
-function requestTranslation(text: string, left: number, top: number): void {
+function requestTranslation(text: string, range: Range | null): void {
   translateText = text
-  translateLeft.value = left
-  translateTop.value = top
+  translateRange = range
+  if (range) {
+    refreshTranslateAnchor()
+  }
   translateVisible.value = true
   const key = text.replace(/\s+/g, ' ').trim()
   const cached = translationCache.get(key)
@@ -184,9 +280,9 @@ function scheduleAutoTranslate(selection: Selection): void {
     if (current.toString().trim() !== text) {
       return
     }
-    const anchor = resolveTranslateAnchor(current)
-    if (anchor) {
-      requestTranslation(text, anchor.left, anchor.top)
+    const range = current.getRangeAt(0).cloneRange()
+    if (resolveTranslateAnchor(range)) {
+      requestTranslation(text, range)
     }
   }, AUTO_TRANSLATE_DELAY)
 }
@@ -207,10 +303,10 @@ function handleSelectionChange(): void {
 }
 
 function retryTranslation(): void {
-  if (!translateText) {
+  if (!translateText || !translateRange) {
     return
   }
-  requestTranslation(translateText, translateLeft.value, translateTop.value)
+  requestTranslation(translateText, translateRange)
 }
 
 /** 保存译文为项目知识草稿：需从项目文献进入，复用现有保存接口 */
@@ -453,11 +549,26 @@ function handleMouseUp(): void {
   emit('selection', pendingSelection.value)
 }
 
+/** 判断鼠标是否落在阅读区滚动条上：点滚动条拖动不算点击空白处 */
+function isScrollbarHit(element: HTMLElement, event: MouseEvent): boolean {
+  const rect = element.getBoundingClientRect()
+  const scrollbarX = element.offsetWidth - element.clientWidth
+  if (scrollbarX > 0 && event.clientX >= rect.right - scrollbarX) {
+    return true
+  }
+  const scrollbarY = element.offsetHeight - element.clientHeight
+  return scrollbarY > 0 && event.clientY >= rect.bottom - scrollbarY
+}
+
 /** 点击工具条与翻译面板以外的区域都收起浮层；浮层内部由 mousedown.prevent 保留选区 */
 function handleDocumentMouseDown(event: MouseEvent): void {
   const target = event.target
   // 事件目标可能不是 Element（如文本节点、SVG 内部对象），先做类型收窄再判断
   if (target instanceof Element && (target.closest('.selection-toolbar') || target.closest('.translate-popover'))) {
+    return
+  }
+  // 拖动阅读区滚动条会先触发 mousedown，这里保留浮层，交给滚动逻辑跟随重定位
+  if (viewportEl && isScrollbarHit(viewportEl, event)) {
     return
   }
   if (selectionVisible.value) {
@@ -468,14 +579,23 @@ function handleDocumentMouseDown(event: MouseEvent): void {
   }
 }
 
-/** 滚动（阅读区内部滚动也会冒泡到捕获阶段）时收起浮层，避免其悬空 */
+/** 阅读区滚动时收起工具条；翻译面板跟随选区重定位，选区完全滚出可视区才收起 */
 function handleScrollHide(): void {
   if (selectionVisible.value) {
     hideSelection()
   }
-  if (translateVisible.value) {
-    closeTranslate()
+  if (!translateVisible.value || scrollFrame) {
+    return
   }
+  scrollFrame = window.requestAnimationFrame(() => {
+    scrollFrame = 0
+    if (!translateVisible.value) {
+      return
+    }
+    if (!refreshTranslateAnchor() || !isRangeVisible()) {
+      closeTranslate()
+    }
+  })
 }
 
 function handleToolbarAction(action: SelectionToolbarAction): void {
@@ -508,6 +628,7 @@ watch(
 )
 
 onMounted(() => {
+  viewportEl = resolveViewportEl()
   document.addEventListener('mousedown', handleDocumentMouseDown)
   document.addEventListener('scroll', handleScrollHide, true)
   document.addEventListener('selectionchange', handleSelectionChange)
@@ -530,6 +651,11 @@ onBeforeUnmount(() => {
   renderToken += 1
   cancelRenderTask()
   window.clearTimeout(translateTimer)
+  if (scrollFrame) {
+    window.cancelAnimationFrame(scrollFrame)
+    scrollFrame = 0
+  }
+  viewportEl = null
   document.removeEventListener('mousedown', handleDocumentMouseDown)
   document.removeEventListener('scroll', handleScrollHide, true)
   document.removeEventListener('selectionchange', handleSelectionChange)
@@ -583,6 +709,8 @@ onBeforeUnmount(() => {
       :visible="translateVisible"
       :left="translateLeft"
       :top="translateTop"
+      :placement="translatePlacement"
+      :body-max-height="translateBodyMaxHeight"
       :state="translateState"
       :translation="translation"
       :error="translateError"

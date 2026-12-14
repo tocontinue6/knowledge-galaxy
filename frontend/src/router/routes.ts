@@ -122,7 +122,7 @@ export const routes: RouteRecordRaw[] = [
       {
         path: 'assistant/:conversationId',
         name: 'assistant-conversation',
-        component: () => import('@/views/assistant/ConversationView.vue'),
+        component: () => import('@/views/assistant/AssistantView.vue'),
         meta: { title: '对话' },
       },
       {
@@ -217,6 +217,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: 'AI 设置' },
       },
       {
+        path: 'settings/shortcuts',
+        name: 'settings-shortcuts',
+        component: () => import('@/views/settings/ShortcutSettingsView.vue'),
+        meta: { title: '快捷键设置' },
+      },
+      {
         path: 'settings/data',
         name: 'settings-data',
         component: () => import('@/views/settings/DataSettingsView.vue'),
@@ -230,7 +236,7 @@ export const routes: RouteRecordRaw[] = [
     children: [
       {
         path: '',
-        redirect: (to) => ({ name: 'project-overview', params: { id: to.params.id } }),
+        redirect: (to) => ({ name: 'project-literature', params: { id: to.params.id } }),
       },
       {
         path: 'overview',

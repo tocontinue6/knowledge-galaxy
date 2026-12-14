@@ -227,6 +227,10 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
   <section class="files-page">
     <header class="page-header">
       <div class="header-main">
+        <button type="button" class="back-link" @click="router.push('/projects')">
+          <NavIcon name="arrow" :size="14" class="back-icon" />
+          <span>返回项目</span>
+        </button>
         <span class="page-eyebrow">Library</span>
         <h2 class="page-title">项目文献</h2>
         <p class="page-desc">上传 PDF 即可入库阅读，单文件不超过 50MB；目录非空时无法删除。</p>
@@ -411,6 +415,28 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+}
+
+.back-link {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  background: none;
+  border: none;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.back-link:hover {
+  color: var(--color-text-primary);
+}
+
+.back-icon {
+  transform: rotate(180deg);
 }
 
 .page-eyebrow {

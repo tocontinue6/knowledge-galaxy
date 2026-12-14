@@ -6,12 +6,10 @@ import { fetchProjects, removeProject, updateProject } from '@/api/project'
 import { isApiError, ResultCode } from '@/request/error'
 import { usePagination } from '@/composables/usePagination'
 import type { Project, ProjectStatus } from '@/types/project'
-import { formatDateTime } from '@/utils/format'
 import StateWrapper from '@/components/common/StateWrapper.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
-import ProjectStatusTag from '@/components/project/ProjectStatusTag.vue'
 import ProjectFormDialog from './components/ProjectFormDialog.vue'
 
 const router = useRouter()
@@ -96,8 +94,19 @@ function openEdit(project: Project): void {
   dialogVisible.value = true
 }
 
-function openOverview(project: Project): void {
-  void router.push(`/projects/${project.id}/overview`)
+/** 整行点击进入项目文献页，操作列的更多菜单会阻止冒泡 */
+function openProject(project: Project): void {
+  void router.push(`/projects/${project.id}/literature`)
+}
+
+function handleRowCommand(command: unknown, project: Project): void {
+  if (command === 'edit') {
+    openEdit(project)
+  } else if (command === 'archive') {
+    void handleArchive(project)
+  } else if (command === 'delete') {
+    void handleDelete(project)
+  }
 }
 
 /** 版本冲突：提示数据已过期并重载列表，避免用旧数据覆盖 */
@@ -186,27 +195,31 @@ async function handleDelete(project: Project): Promise<void> {
         <template #empty>
           <EmptyState title="暂无项目" description="点击右上角「新建项目」开始你的研究" />
         </template>
-        <el-table :data="records" stripe>
-          <el-table-column prop="name" label="项目名称" min-width="200" show-overflow-tooltip />
-          <el-table-column label="研究领域" min-width="140" show-overflow-tooltip>
+        <el-table :data="records" stripe class="project-table" @row-click="openProject">
+          <el-table-column prop="name" label="项目名称" min-width="240" show-overflow-tooltip />
+          <el-table-column label="研究领域" min-width="160" show-overflow-tooltip>
             <template #default="{ row }">{{ row.researchField || '未填写' }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column label="操作" width="90" align="center" fixed="right">
             <template #default="{ row }">
-              <ProjectStatusTag :status="row.status" />
-            </template>
-          </el-table-column>
-          <el-table-column label="更新时间" width="170">
-            <template #default="{ row }">{{ formatDateTime(row.updatedAt) }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="240" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="primary" @click="openOverview(row)">进入</el-button>
-              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-              <el-button v-if="row.status === 'ACTIVE'" link type="warning" @click="handleArchive(row)">
-                归档
-              </el-button>
-              <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
+              <span class="row-actions" @click.stop>
+                <el-dropdown
+                  trigger="click"
+                  placement="bottom-end"
+                  @command="handleRowCommand($event, row)"
+                >
+                  <button type="button" class="project-more" aria-label="更多项目操作">⋯</button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                      <el-dropdown-item v-if="row.status === 'ACTIVE'" command="archive">
+                        归档
+                      </el-dropdown-item>
+                      <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </span>
             </template>
           </el-table-column>
         </el-table>
@@ -272,6 +285,41 @@ async function handleDelete(project: Project): Promise<void> {
 
 .toolbar-status {
   width: 160px;
+}
+
+.project-table :deep(.el-table__row) {
+  cursor: pointer;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.project-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  font-size: var(--font-size-lg);
+  line-height: 1;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  transition: color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.project-more:hover {
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-page);
+  border-color: var(--color-border);
 }
 
 .pager {

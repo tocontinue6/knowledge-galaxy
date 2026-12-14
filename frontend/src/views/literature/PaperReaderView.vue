@@ -20,6 +20,12 @@ import type {
 } from '@/types/annotation'
 import { ANNOTATION_COLORS, annotationColorOf } from '@/types/annotation'
 import { isApiError } from '@/request/error'
+import {
+  formatShortcutKeys,
+  isEditableTarget,
+  matchesShortcut,
+  shortcutSettings,
+} from '@/composables/useShortcuts'
 import { loadPdfDocument } from '@/utils/pdf'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -113,6 +119,126 @@ const annotationForm = reactive<{ comment: string; color: AnnotationColor }>({
 const outlineVisible = ref(true)
 const assistantVisible = ref(false)
 const assistantTab = ref<'AI' | 'ANNOTATIONS'>('AI')
+
+/** AI 助手浮窗：独立于阅读布局，可拖动，位置记忆在本地 */
+const ASSISTANT_WIDTH = 380
+const ASSISTANT_MARGIN = 12
+const ASSISTANT_POSITION_KEY = 'kg.reader.assistant.position'
+const assistantPosition = ref<{ left: number; top: number } | null>(null)
+const assistantDragging = ref(false)
+let assistantDragOffsetX = 0
+let assistantDragOffsetY = 0
+
+/** 浮窗始终保留在视口内，至少露出标题栏 */
+function clampAssistantPosition(left: number, top: number): { left: number; top: number } {
+  const width = Math.min(ASSISTANT_WIDTH, window.innerWidth - ASSISTANT_MARGIN * 2)
+  const maxLeft = Math.max(window.innerWidth - width - ASSISTANT_MARGIN, ASSISTANT_MARGIN)
+  const maxTop = Math.max(window.innerHeight - 120, ASSISTANT_MARGIN)
+  return {
+    left: Math.min(Math.max(left, ASSISTANT_MARGIN), maxLeft),
+    top: Math.min(Math.max(top, ASSISTANT_MARGIN), maxTop),
+  }
+}
+
+/** 默认贴右侧打开，避免遮住左侧目录与正文中部 */
+function defaultAssistantPosition(): { left: number; top: number } {
+  return clampAssistantPosition(window.innerWidth - ASSISTANT_WIDTH - 24, 84)
+}
+
+function loadAssistantPosition(): void {
+  if (assistantPosition.value === null) {
+    assistantPosition.value = defaultAssistantPosition()
+  }
+  try {
+    const raw = localStorage.getItem(ASSISTANT_POSITION_KEY)
+    if (!raw) {
+      return
+    }
+    const saved = JSON.parse(raw) as { left?: unknown; top?: unknown }
+    if (typeof saved.left === 'number' && typeof saved.top === 'number') {
+      assistantPosition.value = clampAssistantPosition(saved.left, saved.top)
+    }
+  } catch {
+    // 本地位置损坏时沿用默认位置
+  }
+}
+
+function persistAssistantPosition(): void {
+  if (!assistantPosition.value) {
+    return
+  }
+  try {
+    localStorage.setItem(ASSISTANT_POSITION_KEY, JSON.stringify(assistantPosition.value))
+  } catch {
+    // 无法写入本地存储时忽略，不影响拖动
+  }
+}
+
+/** 标题栏拖动：按钮上的按下不触发拖动，避免影响页签与关闭操作 */
+function startAssistantDrag(event: MouseEvent): void {
+  if (event.button !== 0 || (event.target as HTMLElement).closest('button')) {
+    return
+  }
+  const position = assistantPosition.value ?? defaultAssistantPosition()
+  assistantPosition.value = position
+  assistantDragOffsetX = event.clientX - position.left
+  assistantDragOffsetY = event.clientY - position.top
+  assistantDragging.value = true
+  window.addEventListener('mousemove', handleAssistantDrag)
+  window.addEventListener('mouseup', endAssistantDrag)
+  document.body.style.userSelect = 'none'
+}
+
+function handleAssistantDrag(event: MouseEvent): void {
+  if (!assistantDragging.value) {
+    return
+  }
+  assistantPosition.value = clampAssistantPosition(
+    event.clientX - assistantDragOffsetX,
+    event.clientY - assistantDragOffsetY,
+  )
+}
+
+function endAssistantDrag(): void {
+  if (!assistantDragging.value) {
+    return
+  }
+  assistantDragging.value = false
+  window.removeEventListener('mousemove', handleAssistantDrag)
+  window.removeEventListener('mouseup', endAssistantDrag)
+  document.body.style.userSelect = ''
+  persistAssistantPosition()
+}
+
+/** 视口尺寸变化后夹紧浮窗，避免拖出屏幕外丢失 */
+function handleAssistantViewportResize(): void {
+  if (assistantPosition.value) {
+    assistantPosition.value = clampAssistantPosition(
+      assistantPosition.value.left,
+      assistantPosition.value.top,
+    )
+  }
+}
+
+const assistantStyle = computed(() => {
+  const position = assistantPosition.value ?? defaultAssistantPosition()
+  return { left: `${position.left}px`, top: `${position.top}px` }
+})
+
+/** 顶栏按钮提示同步展示当前快捷键，总开关或单条开关关闭时只显示动作名 */
+const outlineToggleTitle = computed(() => {
+  const binding = shortcutSettings.bindings['reader.toggleOutline']
+  return shortcutSettings.enabled && binding.enabled
+    ? `打开/关闭目录（${formatShortcutKeys(binding.keys)}）`
+    : '打开/关闭目录'
+})
+
+const assistantToggleTitle = computed(() => {
+  const binding = shortcutSettings.bindings['reader.toggleAssistant']
+  return shortcutSettings.enabled && binding.enabled
+    ? `打开/关闭 AI 助手（${formatShortcutKeys(binding.keys)}）`
+    : '打开/关闭 AI 助手'
+})
 
 /** AI 面板对外能力：由 PdfAiPanel 的 defineExpose 暴露，工具条动作转发到这里 */
 interface PdfAiPanelHandle {
@@ -434,12 +560,39 @@ watch(pageNumber, () => {
   selection.value = null
 })
 
+/** 阅读页快捷键：总开关关闭、正文未就绪、弹窗中或在编辑文本时不响应 */
+function handleReaderShortcut(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.repeat || isEditableTarget(event.target)) {
+    return
+  }
+  if (!paper.value || annotationDialogVisible.value) {
+    return
+  }
+  if (matchesShortcut(event, 'reader.toggleAssistant')) {
+    event.preventDefault()
+    assistantVisible.value = !assistantVisible.value
+    return
+  }
+  if (matchesShortcut(event, 'reader.toggleOutline')) {
+    event.preventDefault()
+    outlineVisible.value = !outlineVisible.value
+  }
+}
+
 onMounted(() => {
+  loadAssistantPosition()
+  window.addEventListener('resize', handleAssistantViewportResize)
+  window.addEventListener('keydown', handleReaderShortcut)
   void loadPaper()
 })
 
 onBeforeUnmount(() => {
   window.clearTimeout(progressTimer)
+  window.removeEventListener('resize', handleAssistantViewportResize)
+  window.removeEventListener('mousemove', handleAssistantDrag)
+  window.removeEventListener('mouseup', endAssistantDrag)
+  window.removeEventListener('keydown', handleReaderShortcut)
+  document.body.style.userSelect = ''
   void destroyPdf()
 })
 </script>
@@ -496,6 +649,7 @@ onBeforeUnmount(() => {
             type="button"
             class="panel-toggle"
             :class="{ 'is-active': outlineVisible }"
+            :title="outlineToggleTitle"
             @click="outlineVisible = !outlineVisible"
           >
             目录
@@ -504,6 +658,7 @@ onBeforeUnmount(() => {
             type="button"
             class="panel-toggle"
             :class="{ 'is-active': assistantVisible }"
+            :title="assistantToggleTitle"
             @click="assistantVisible = !assistantVisible"
           >
             助手<span v-if="annotations.length" class="toggle-badge">{{ annotations.length }}</span>
@@ -566,8 +721,13 @@ onBeforeUnmount(() => {
         </div>
 
         <transition name="drawer-slide">
-          <aside v-if="assistantVisible" class="reader-drawer">
-            <header class="drawer-head">
+          <aside v-if="assistantVisible" class="reader-drawer" :style="assistantStyle">
+            <header
+              class="drawer-head"
+              :class="{ 'is-dragging': assistantDragging }"
+              title="按住拖动助手窗口"
+              @mousedown="startAssistantDrag"
+            >
               <div class="drawer-tabs">
                 <button
                   type="button"
@@ -877,18 +1037,19 @@ onBeforeUnmount(() => {
 }
 
 .reader-drawer {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 5;
+  position: fixed;
+  z-index: 30;
   display: flex;
   flex-direction: column;
   width: 380px;
-  max-width: 90%;
+  max-width: calc(100vw - 24px);
+  height: min(78vh, 820px);
+  max-height: calc(100vh - 24px);
+  overflow: hidden;
   background-color: #fbfaf6;
-  border-left: 1px solid rgba(28, 32, 38, 0.1);
-  box-shadow: -18px 0 40px -28px rgba(28, 32, 38, 0.55);
+  border: 1px solid rgba(28, 32, 38, 0.12);
+  border-radius: 12px;
+  box-shadow: 0 28px 64px -28px rgba(28, 32, 38, 0.5);
 }
 
 .drawer-head {
@@ -898,7 +1059,13 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   flex: none;
   padding: var(--space-2) var(--space-3);
+  cursor: grab;
+  user-select: none;
   border-bottom: 1px solid rgba(28, 32, 38, 0.08);
+}
+
+.drawer-head.is-dragging {
+  cursor: grabbing;
 }
 
 .drawer-tabs {

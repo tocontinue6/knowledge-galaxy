@@ -7,6 +7,7 @@ import { fetchProjects } from '@/api/project'
 import {
   createConversation,
   deleteConversation,
+  fetchConversation,
   fetchConversationCategories,
   fetchConversations,
   fetchMessages,
@@ -123,11 +124,11 @@ const categoryFilter = ref<string | null>(null)
 const categories = ref<string[]>([])
 let keywordTimer: number | undefined
 
-const createVisible = ref(false)
-const createTitle = ref('')
-const createProjectId = ref<number | null>(null)
 const projects = ref<Project[]>([])
+const loadingProjects = ref(false)
 const creating = ref(false)
+/** 当前对话所属项目：全局助手由用户选择，项目工作台传入时固定 */
+const selectedProjectId = ref<number | null>(props.projectId ?? null)
 
 const running = computed(() => chatRun.running.value)
 const stageLabel = computed(() => chatRun.stage.value)
@@ -147,13 +148,8 @@ const latestAssistant = computed(
 const sideCitations = computed(() =>
   latestAssistant.value ? displayCitations(latestAssistant.value) : [],
 )
-/** 术语表按项目隔离：工作台传入项目，否则取当前会话绑定的项目 */
-const glossaryProjectId = computed<number | null>(() => {
-  if (props.projectId !== undefined) {
-    return props.projectId
-  }
-  return conversations.value.find((item) => item.id === activeId.value)?.projectId ?? null
-})
+/** 术语表按当前选择项目隔离 */
+const glossaryProjectId = computed<number | null>(() => selectedProjectId.value)
 /** 本次回答被重述的术语：流式中用事件数据，结束后用运行详情 */
 const restatedHits = computed<GlossaryHit[]>(() => {
   if (running.value && chatRun.glossaryHits.value.length > 0) {
@@ -184,8 +180,13 @@ const traceStage = computed(() => {
   }
   return currentRun.value?.currentStage ?? ''
 })
+/** 已选项目且输入非空即可发送；无会话时发送会自动创建会话 */
 const canSend = computed(
-  () => activeId.value !== null && input.value.trim().length > 0 && !sending.value && !running.value,
+  () =>
+    selectedProjectId.value !== null &&
+    input.value.trim().length > 0 &&
+    !sending.value &&
+    !running.value,
 )
 /** 本次运行耗时（秒，保留一位小数），用于用量徽章 */
 const runDurationSeconds = computed<number | null>(() => {
@@ -293,7 +294,7 @@ function failureText(message: ChatMessage): string {
 /** 列表查询条件：搜索/收藏/分类都交给服务端，前端只透传 */
 function conversationQuery(): ConversationQuery {
   return {
-    projectId: props.projectId,
+    projectId: selectedProjectId.value ?? undefined,
     keyword: keyword.value.trim() || undefined,
     favoriteOnly: favoriteOnly.value || undefined,
     category: categoryFilter.value ?? undefined,
@@ -440,7 +441,7 @@ async function handleFeedback(message: ChatMessage, rating: FeedbackRating): Pro
 }
 
 async function handleSend(): Promise<void> {
-  if (!canSend.value || activeId.value === null) {
+  if (!canSend.value) {
     return
   }
   const content = input.value.trim()
@@ -448,8 +449,10 @@ async function handleSend(): Promise<void> {
   sending.value = true
   errorMessage.value = ''
   try {
-    await sendMessage(activeId.value, content, selectedProfileId.value || null)
-    await loadMessages(activeId.value)
+    // 尚未选中会话时先自动创建，用户无需手动新建话题
+    const conversationId = activeId.value ?? (await ensureConversation(content))
+    await sendMessage(conversationId, content, selectedProfileId.value || null)
+    await loadMessages(conversationId)
     await loadConversationsQuiet()
   } catch (error) {
     input.value = content
@@ -705,49 +708,91 @@ function handleJump(citation: CitationItem): void {
   }
 }
 
-function openCreate(): void {
-  createTitle.value = ''
-  createProjectId.value = props.projectId ?? null
-  createVisible.value = true
-  if (props.projectId === undefined) {
-    void loadProjects()
+/** 全局助手加载可选项目，并优先定位路由会话所属项目 */
+async function initProjectScope(): Promise<void> {
+  if (props.projectId !== undefined) {
+    selectedProjectId.value = props.projectId
+    return
   }
-}
-
-async function loadProjects(): Promise<void> {
+  loadingProjects.value = true
   try {
     const result = await fetchProjects({ pageNum: 1, pageSize: 100 })
     projects.value = result.records
   } catch {
     projects.value = []
+  } finally {
+    loadingProjects.value = false
+  }
+  if (props.conversationId !== undefined) {
+    try {
+      const conversation = await fetchConversation(props.conversationId)
+      activeTitle.value = conversation.title
+      selectedProjectId.value = conversation.projectId ?? projects.value[0]?.id ?? null
+      return
+    } catch {
+      // 会话不存在或无权访问时回落默认项目
+    }
+  }
+  selectedProjectId.value = projects.value[0]?.id ?? null
+}
+
+/** 切换项目：清空当前对话并展开该项目最近会话 */
+async function handleProjectChange(): Promise<void> {
+  activeId.value = null
+  activeTitle.value = null
+  messages.value = []
+  currentRun.value = null
+  feedbackMap.value = {}
+  chatRun.reset()
+  await loadConversations()
+  if (conversations.value.length > 0) {
+    await selectConversation(conversations.value[0].id)
+    return
+  }
+  if (props.projectId === undefined) {
+    void router.push({ name: 'assistant' })
   }
 }
 
+/** 一键开启新对话：不再弹窗填写项目与标题 */
 async function handleCreate(): Promise<void> {
-  const projectId = props.projectId ?? createProjectId.value
-  if (props.projectId === undefined && !projectId) {
-    ElMessage.warning('请选择会话所属项目，AI 才能检索项目资料')
+  const projectId = selectedProjectId.value
+  if (projectId === null) {
+    ElMessage.warning('请先选择项目，AI 才能检索项目资料')
     return
   }
   creating.value = true
   try {
-    const conversation = await createConversation({
-      projectId: projectId ?? null,
-      title: createTitle.value.trim() || undefined,
-    })
-    createVisible.value = false
-    await loadConversations()
+    const conversation = await createConversation({ projectId })
     chatRun.reset()
+    messages.value = []
+    currentRun.value = null
+    feedbackMap.value = {}
     activeId.value = conversation.id
     activeTitle.value = conversation.title
     selectedProfileId.value = conversation.effectiveModelProfileId ?? 0
     emit('select-conversation', conversation.id)
-    await loadMessages(conversation.id)
+    await loadConversationsQuiet()
   } catch (error) {
-    ElMessage.error(messageOf(error, '新建会话失败'))
+    ElMessage.error(messageOf(error, '新建对话失败'))
   } finally {
     creating.value = false
   }
+}
+
+/** 无会话直接提问时按当前项目自动创建，标题取首条提问便于后续识别 */
+async function ensureConversation(firstQuestion: string): Promise<number> {
+  const title = firstQuestion.length > 30 ? `${firstQuestion.slice(0, 30)}…` : firstQuestion
+  const conversation = await createConversation({
+    projectId: selectedProjectId.value,
+    title,
+  })
+  activeId.value = conversation.id
+  activeTitle.value = conversation.title
+  selectedProfileId.value = conversation.effectiveModelProfileId ?? 0
+  emit('select-conversation', conversation.id)
+  await loadConversationsQuiet()
+  return conversation.id
 }
 
 async function handleRenameConversation(conversation: ConversationItem): Promise<void> {
@@ -949,7 +994,7 @@ watch([favoriteOnly, categoryFilter], () => {
 watch([input, selectedProfileId], () => {
   window.clearTimeout(estimateTimer)
   const text = input.value.trim()
-  if (!text || activeId.value === null) {
+  if (!text || selectedProjectId.value === null) {
     usageEstimate.value = null
     return
   }
@@ -978,12 +1023,16 @@ onMounted(async () => {
   void modelStore.loadCatalog()
   void modelStore.loadModelStatus()
   void loadCategories()
+  await initProjectScope()
   await loadConversations()
-  if (activeId.value !== null) {
+  if (activeId.value !== null && conversations.value.some((item) => item.id === activeId.value)) {
     await loadMessages(activeId.value)
     return
   }
-  if (props.projectId !== undefined && conversations.value.length > 0) {
+  // 路由中的会话不可用时回落该项目最近会话；都没有则停在可直接提问的空态
+  activeId.value = null
+  activeTitle.value = null
+  if (conversations.value.length > 0) {
     await selectConversation(conversations.value[0].id)
   }
 })
@@ -994,7 +1043,9 @@ onMounted(async () => {
     <aside class="conversation-pane">
       <div class="pane-header">
         <span class="pane-title">会话</span>
-        <el-button size="small" type="primary" @click="openCreate">新建</el-button>
+        <el-button size="small" type="primary" :loading="creating" @click="handleCreate">
+          新对话
+        </el-button>
       </div>
       <div class="pane-filters">
         <el-input v-model="keyword" size="small" clearable placeholder="搜索会话标题" />
@@ -1020,13 +1071,14 @@ onMounted(async () => {
       </div>
       <p v-if="loadingList" class="pane-hint">加载中…</p>
       <p v-else-if="conversations.length === 0" class="pane-hint">
-        {{ keyword || favoriteOnly || categoryFilter ? '没有符合条件的会话' : '暂无会话，点击「新建」开始' }}
+        {{ keyword || favoriteOnly || categoryFilter ? '没有符合条件的会话' : '暂无会话，直接输入问题即可开始' }}
       </p>
       <ul v-else class="conversation-list">
         <li
           v-for="conversation in conversations"
           :key="conversation.id"
           class="conversation-row"
+          :class="{ 'is-active': conversation.id === activeId }"
         >
           <button
             type="button"
@@ -1035,7 +1087,6 @@ onMounted(async () => {
             @click="selectConversation(conversation.id)"
           >
             <span class="conversation-line">
-              <span v-if="conversation.isPinned === 1" class="conversation-pin">置顶</span>
               <span class="conversation-title">{{ conversation.title || '未命名会话' }}</span>
               <span
                 v-if="conversation.isFavorite === 1"
@@ -1051,12 +1102,34 @@ onMounted(async () => {
             </span>
           </button>
           <span class="conversation-actions" @click.stop>
+            <button
+              type="button"
+              class="conversation-action conversation-pin"
+              :class="{ 'is-pinned': conversation.isPinned === 1 }"
+              :title="conversation.isPinned === 1 ? '取消置顶' : '置顶会话'"
+              @click="togglePin(conversation)"
+            >
+              <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+                <path
+                  d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a1 1 0 0 0 0-2H8a1 1 0 0 0 0 2h1z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </button>
             <el-dropdown
               trigger="click"
               placement="bottom-end"
               @command="handleConversationCommand(conversation, $event)"
             >
-              <button type="button" class="conversation-more" aria-label="会话操作">⋯</button>
+              <button
+                type="button"
+                class="conversation-action conversation-more"
+                aria-label="更多会话操作"
+              >⋯</button>
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="rename">重命名</el-dropdown-item>
@@ -1111,8 +1184,13 @@ onMounted(async () => {
 
       <div ref="chatBody" class="chat-body">
         <el-empty
-          v-if="activeId === null"
-          description="选择左侧会话，或新建一个会话开始提问"
+          v-if="selectedProjectId === null"
+          description="请先选择项目，AI 才能检索项目文献与知识"
+          :image-size="72"
+        />
+        <el-empty
+          v-else-if="activeId === null"
+          description="输入问题即可开始对话，系统会自动创建会话"
           :image-size="72"
         />
         <div v-else-if="loadingMessages" class="chat-loading">
@@ -1166,8 +1244,12 @@ onMounted(async () => {
           maxlength="4000"
           show-word-limit
           resize="none"
-          :disabled="activeId === null || running"
-          placeholder="输入问题，例如：总结项目文献的核心方法"
+          :disabled="selectedProjectId === null || running"
+          :placeholder="
+            activeId === null
+              ? '输入问题开始新的对话，系统会自动创建会话'
+              : '输入问题，例如：总结项目文献的核心方法'
+          "
           @keydown.enter.exact.prevent="handleSend"
         />
         <div class="input-actions">
@@ -1189,6 +1271,23 @@ onMounted(async () => {
               @test="handleProfileTest"
               @edit="handleProfileEdit"
             />
+            <el-select
+              v-if="projectId === undefined"
+              v-model="selectedProjectId"
+              class="project-select"
+              size="small"
+              filterable
+              :loading="loadingProjects"
+              placeholder="选择项目"
+              @change="handleProjectChange"
+            >
+              <el-option
+                v-for="project in projects"
+                :key="project.id"
+                :label="project.name"
+                :value="project.id"
+              />
+            </el-select>
             <span class="input-hint">Enter 发送，Shift + Enter 换行</span>
             <span
               v-if="estimateText"
@@ -1261,28 +1360,6 @@ onMounted(async () => {
       </div>
     </aside>
 
-    <el-dialog v-model="createVisible" title="新建会话" width="460px" :close-on-click-modal="false">
-      <el-form label-width="72px">
-        <el-form-item v-if="projectId === undefined" label="所属项目">
-          <el-select v-model="createProjectId" filterable placeholder="选择项目后才能检索资料">
-            <el-option
-              v-for="project in projects"
-              :key="project.id"
-              :label="project.name"
-              :value="project.id"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="会话标题">
-          <el-input v-model="createTitle" maxlength="60" placeholder="可留空，默认使用首条提问" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="handleCreate">创建</el-button>
-      </template>
-    </el-dialog>
-
     <el-dialog v-model="lockDialogVisible" title="会话锁定模型" width="440px">
       <p class="lock-desc">
         锁定后该会话的所有提问都使用所选模型；输入区切换会二次确认并同步更新锁定。
@@ -1326,6 +1403,11 @@ onMounted(async () => {
   flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--color-border);
+}
+
+.project-select {
+  flex: none;
+  width: 160px;
 }
 
 .pane-header {
@@ -1411,7 +1493,7 @@ onMounted(async () => {
   flex-direction: column;
   gap: 2px;
   width: 100%;
-  padding: var(--space-2) var(--space-7) var(--space-2) var(--space-2);
+  padding: var(--space-2) 62px var(--space-2) var(--space-2);
   text-align: left;
   cursor: pointer;
   background: none;
@@ -1433,15 +1515,6 @@ onMounted(async () => {
   gap: var(--space-1);
   align-items: center;
   min-width: 0;
-}
-
-.conversation-pin {
-  flex: none;
-  padding: 0 var(--space-1);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
-  background-color: var(--color-bg-subtle);
-  border-radius: var(--radius-sm);
 }
 
 .conversation-star {
@@ -1478,29 +1551,66 @@ onMounted(async () => {
 
 .conversation-actions {
   position: absolute;
-  top: var(--space-1);
+  top: 50%;
   right: var(--space-1);
-  opacity: 0.35;
-  transition: opacity var(--duration-fast) var(--ease-standard);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  transform: translateY(-50%);
 }
 
-.conversation-row:hover .conversation-actions,
-.conversation-actions:focus-within {
-  opacity: 1;
-}
-
-.conversation-more {
-  padding: 0 var(--space-1);
+.conversation-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   font-size: var(--font-size-sm);
   line-height: 1;
   color: var(--color-text-tertiary);
   cursor: pointer;
+  visibility: hidden;
   background: none;
-  border: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  opacity: 0;
+  transition: color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard);
 }
 
-.conversation-more:hover {
+.conversation-row:hover .conversation-actions,
+.conversation-row:focus-within .conversation-actions,
+.conversation-row.is-active .conversation-actions {
+  pointer-events: auto;
+}
+
+.conversation-row:hover .conversation-action,
+.conversation-row:focus-within .conversation-action,
+.conversation-row.is-active .conversation-action {
+  visibility: visible;
+  opacity: 1;
+}
+
+.conversation-pin.is-pinned {
+  color: var(--color-primary);
+  visibility: visible;
+  pointer-events: auto;
+  opacity: 1;
+}
+
+.conversation-action:hover {
   color: var(--color-text-primary);
+  background-color: var(--color-bg-surface);
+  border-color: var(--color-border);
+}
+
+.conversation-more {
+  font-size: var(--font-size-lg);
+  line-height: 1;
 }
 
 .chat-pane {
@@ -1644,8 +1754,9 @@ onMounted(async () => {
 
 .input-actions-left {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-3);
   min-width: 0;
 }
 

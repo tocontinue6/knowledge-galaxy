@@ -27,6 +27,9 @@ const errorMessage = ref('')
 const keyword = ref('')
 const knowledgeType = ref<KnowledgeType | ''>('')
 const reviewStatus = ref<KnowledgeReviewStatus | ''>('')
+/** 项目筛选：0 表示全部项目 */
+const projectFilterId = ref(0)
+const projectOptions = ref<Array<{ id: number; name: string }>>([])
 const projectNames = ref<Record<number, string>>({})
 const formVisible = ref(false)
 const editingItem = ref<KnowledgeItem | null>(null)
@@ -38,7 +41,11 @@ const isEmpty = computed(
   () => !loading.value && !errorMessage.value && records.value.length === 0,
 )
 const hasFilter = computed(
-  () => keyword.value.trim() !== '' || knowledgeType.value !== '' || reviewStatus.value !== '',
+  () =>
+    keyword.value.trim() !== '' ||
+    knowledgeType.value !== '' ||
+    reviewStatus.value !== '' ||
+    projectFilterId.value !== 0,
 )
 
 function resolveErrorMessage(error: unknown, fallback: string): string {
@@ -54,8 +61,13 @@ async function loadProjectNames(): Promise<void> {
       mapping[project.id] = project.name
     })
     projectNames.value = mapping
+    projectOptions.value = result.records.map((project) => ({
+      id: project.id,
+      name: project.name,
+    }))
   } catch {
     projectNames.value = {}
+    projectOptions.value = []
   }
 }
 
@@ -67,6 +79,7 @@ async function loadKnowledge(): Promise<void> {
       keyword: keyword.value,
       knowledgeType: knowledgeType.value,
       reviewStatus: reviewStatus.value,
+      projectId: projectFilterId.value || undefined,
       pageNum: pageNum.value,
       pageSize: pageSize.value,
     })
@@ -81,7 +94,7 @@ async function loadKnowledge(): Promise<void> {
   }
 }
 
-watch([keyword, knowledgeType, reviewStatus], () => {
+watch([keyword, knowledgeType, reviewStatus, projectFilterId], () => {
   pageNum.value = 1
   void loadKnowledge()
 })
@@ -162,6 +175,8 @@ async function handleRemove(item: KnowledgeItem): Promise<void> {
         v-model:keyword="keyword"
         v-model:knowledge-type="knowledgeType"
         v-model:review-status="reviewStatus"
+        v-model:project-id="projectFilterId"
+        :projects="projectOptions"
       />
 
       <StateWrapper :loading="loading" :error="errorMessage" :empty="isEmpty" @retry="loadKnowledge">
@@ -176,7 +191,7 @@ async function handleRemove(item: KnowledgeItem): Promise<void> {
             :title="hasFilter ? '当前筛选条件下没有知识条目' : '暂无知识条目'"
             :description="
               hasFilter
-                ? '可清空关键字或调整类型、审核状态后重试'
+                ? '可清空关键字或调整项目、类型、审核状态后重试'
                 : '进入项目工作台的「知识库」页，通过 AI 抽取或手工新建生成知识'
             "
           />

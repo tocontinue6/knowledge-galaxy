@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox, ElTree } from 'element-plus'
 import { createFolder, removeFolder, updateFolder } from '@/api/folder'
 import { isApiError } from '@/request/error'
 import type { Folder } from '@/types/file'
-import { buildFolderTreeWithRoot, collectFolderIds, ROOT_FOLDER_ID } from '@/utils/folder'
+import { buildFolderTreeWithRoot, collectFolderIds, ROOT_FOLDER_ID, ROOT_FOLDER_NAME } from '@/utils/folder'
 import type { FolderTreeNode } from '@/utils/folder'
 import FolderPickerDialog from './FolderPickerDialog.vue'
 
@@ -13,9 +13,13 @@ interface Props {
   folders: Folder[]
   /** 当前选中的目录 id，0 表示根目录 */
   selectedId: number
+  /** 根目录展示名称，默认“根目录”，项目文献页传入项目名称 */
+  rootName?: string
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  rootName: ROOT_FOLDER_NAME,
+})
 
 const emit = defineEmits<{
   'update:selectedId': [value: number]
@@ -27,7 +31,7 @@ const moveVisible = ref(false)
 const movingFolder = ref<Folder | null>(null)
 const treeRef = ref<InstanceType<typeof ElTree>>()
 
-const treeData = computed<FolderTreeNode[]>(() => buildFolderTreeWithRoot(props.folders))
+const treeData = computed<FolderTreeNode[]>(() => buildFolderTreeWithRoot(props.folders, props.rootName))
 const selectedFolder = computed<Folder | null>(
   () => props.folders.find((folder) => folder.id === props.selectedId) ?? null,
 )
@@ -209,6 +213,7 @@ async function handleMoveConfirm(parentId: number): Promise<void> {
       v-model:visible="moveVisible"
       title="移动文件夹"
       :folders="folders"
+      :root-name="rootName"
       :exclude-ids="excludeIds"
       :current-id="movingFolder?.parentId ?? ROOT_FOLDER_ID"
       @confirm="handleMoveConfirm"

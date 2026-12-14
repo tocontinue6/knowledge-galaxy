@@ -39,4 +39,12 @@ public interface DashboardMapper {
             + "FROM biz_task WHERE user_id = #{userId} AND deleted = 0 "
             + "AND status IN ('PENDING', 'RUNNING') ORDER BY created_at DESC LIMIT 5")
     List<DashboardSummaryResponse.TaskItem> listPendingTasks(@Param("userId") Long userId);
+
+    @Select("SELECT pp.paper_id, pp.project_id, p.title, pp.last_read_page, p.page_count, pp.updated_at "
+            + "FROM biz_project_paper pp "
+            + "JOIN biz_paper p ON p.id = pp.paper_id AND p.deleted = 0 "
+            + "JOIN biz_project pr ON pr.id = pp.project_id AND pr.deleted = 0 "
+            + "WHERE pr.user_id = #{userId} AND pp.deleted = 0 AND pp.last_read_page IS NOT NULL "
+            + "ORDER BY pp.updated_at DESC LIMIT 1")
+    DashboardSummaryResponse.ReadingProgressItem findLastReading(@Param("userId") Long userId);
 }

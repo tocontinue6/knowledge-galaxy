@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { Folder } from '@/types/file'
-import { buildFolderTreeWithRoot, ROOT_FOLDER_ID } from '@/utils/folder'
+import { buildFolderTreeWithRoot, ROOT_FOLDER_ID, ROOT_FOLDER_NAME } from '@/utils/folder'
 import type { FolderTreeNode } from '@/utils/folder'
 
 interface Props {
@@ -12,11 +12,14 @@ interface Props {
   excludeIds?: number[]
   /** 当前所在目录，作为选择框默认值 */
   currentId?: number
+  /** 根目录展示名称，项目文献页传入项目名称 */
+  rootName?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
   excludeIds: () => [],
   currentId: ROOT_FOLDER_ID,
+  rootName: ROOT_FOLDER_NAME,
 })
 
 const emit = defineEmits<{
@@ -33,7 +36,7 @@ const treeData = computed<FolderTreeNode[]>(() => {
     nodes
       .filter((node) => !excluded.has(node.id))
       .map((node) => ({ ...node, children: filterNodes(node.children) }))
-  return filterNodes(buildFolderTreeWithRoot(props.folders))
+  return filterNodes(buildFolderTreeWithRoot(props.folders, props.rootName))
 })
 
 // 每次打开都回到当前所在目录，避免沿上次选择的残留值

@@ -9,6 +9,18 @@ export interface DashboardSummary {
   runningTaskCount: number
   recentProjects: DashboardProjectItem[]
   pendingTasks: DashboardTaskItem[]
+  /** 最近一次记录过页码的阅读进度，无记录时为 null */
+  lastReading: DashboardReadingItem | null
+}
+
+/** 仪表盘最近阅读进度：上次阅读到的位置与完成度依据 */
+export interface DashboardReadingItem {
+  paperId: number
+  projectId: number
+  title: string | null
+  lastReadPage: number
+  pageCount: number
+  updatedAt: string
 }
 
 /** 仪表盘最近项目条目，id 与后端 Long 一致为数字 */

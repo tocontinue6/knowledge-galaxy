@@ -20,13 +20,6 @@ const loading = ref(true)
 const errorMessage = ref('')
 const summary = ref<DashboardSummary | null>(null)
 
-const today = new Intl.DateTimeFormat('zh-CN', {
-  year: 'numeric',
-  month: 'long',
-  day: 'numeric',
-  weekday: 'long',
-}).format(new Date())
-
 const userName = computed(() => session.user?.displayName || '研究者')
 const greeting = computed(() => {
   const hour = new Date().getHours()
@@ -45,8 +38,6 @@ const metrics = computed(() => {
     { label: '科研项目', value: data.projectCount, hint: '在研与归档' },
     { label: '文献', value: data.paperCount, hint: '已入库' },
     { label: '知识条目', value: data.knowledgeCount, hint: '累计沉淀' },
-    { label: '待审核知识', value: data.pendingKnowledgeCount, hint: '等待确认' },
-    { label: '运行中任务', value: data.runningTaskCount, hint: '后台处理中' },
   ]
 })
 
@@ -64,11 +55,20 @@ const isEmpty = computed(() => {
   )
 })
 
+/** 上次阅读完成度：已读页码 / 总页数；总页数缺失时按 0% 展示 */
+const lastReadingPercent = computed(() => {
+  const item = summary.value?.lastReading
+  if (!item || !item.pageCount || item.pageCount <= 0) {
+    return 0
+  }
+  return Math.min(100, Math.round((item.lastReadPage / item.pageCount) * 100))
+})
+
 const quickLinks = [
+  { label: '项目管理', description: '进入项目查看与管理项目文献', to: '/projects', icon: 'projects' as const },
   { label: '知识图谱', description: '查看知识节点与关系网络', to: '/graph', icon: 'graph' as const },
   { label: '科研空白', description: '基于证据发现研究方向', to: '/insights', icon: 'insight' as const },
   { label: '科研助手', description: '带引用证据的项目问答', to: '/assistant', icon: 'assistant' as const },
-  { label: '项目管理', description: '进入项目查看与管理项目文献', to: '/projects', icon: 'projects' as const },
 ]
 
 async function loadSummary(): Promise<void> {
@@ -109,7 +109,6 @@ onMounted(loadSummary)
     <div v-if="summary" class="dashboard">
       <section class="hero">
         <div class="hero-text">
-          <p class="eyebrow">{{ today }}</p>
           <h2 class="hero-title">{{ greeting }}，{{ userName }}</h2>
           <p class="hero-desc">
             这里是你的科研工作台。项目文献、知识图谱与 AI 分析共用同一份证据链，
@@ -170,7 +169,53 @@ onMounted(loadSummary)
             </div>
             <RouterLink to="/tasks" class="panel-link">任务中心</RouterLink>
           </header>
-          <div v-if="summary.pendingTasks.length === 0" class="panel-empty">暂无待处理任务</div>
+          <div
+            v-if="
+              summary.pendingTasks.length === 0 &&
+              summary.pendingKnowledgeCount === 0 &&
+              !summary.lastReading
+            "
+            class="panel-empty"
+          >
+            暂无待处理任务
+          </div>
+          <RouterLink
+            v-if="summary.lastReading"
+            :to="{
+              name: 'literature-read',
+              params: { paperId: summary.lastReading.paperId },
+              query: {
+                projectId: summary.lastReading.projectId,
+                page: summary.lastReading.lastReadPage,
+              },
+            }"
+            class="task-row task-link reading-row"
+            title="继续上次阅读"
+          >
+            <span class="reading-main">
+              <span class="reading-label">上次阅读</span>
+              <span class="reading-title">{{ summary.lastReading.title || '未命名文献' }}</span>
+            </span>
+            <span class="reading-meta">
+              <span class="reading-pages">
+                第 {{ summary.lastReading.lastReadPage }} /
+                {{ summary.lastReading.pageCount || '—' }} 页
+              </span>
+              <span class="reading-bar">
+                <span class="reading-bar-fill" :style="{ width: `${lastReadingPercent}%` }"></span>
+              </span>
+              <span class="reading-percent">{{ lastReadingPercent }}%</span>
+            </span>
+          </RouterLink>
+          <RouterLink
+            v-if="summary.pendingKnowledgeCount > 0"
+            to="/knowledge?reviewStatus=PENDING"
+            class="task-row task-link"
+          >
+            <span class="task-title">待审核知识</span>
+            <span class="task-count">{{ summary.pendingKnowledgeCount }} 条</span>
+            <span class="task-status">待审核</span>
+          </RouterLink>
           <div v-for="task in summary.pendingTasks" :key="task.id" class="task-row">
             <span class="task-title">{{ task.title }}</span>
             <span class="task-status">{{ task.status }}</span>
@@ -244,15 +289,6 @@ onMounted(loadSummary)
   max-width: 720px;
 }
 
-.eyebrow {
-  margin: 0 0 var(--space-2);
-  font-family: var(--font-family-mono);
-  font-size: var(--font-size-2xs);
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--color-text-tertiary);
-}
-
 .hero-title {
   margin: 0 0 var(--space-3);
   font-family: var(--font-family-display);
@@ -310,7 +346,7 @@ onMounted(loadSummary)
 
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0;
   margin-bottom: var(--space-5);
   background-color: var(--color-bg-surface);
@@ -482,6 +518,80 @@ onMounted(loadSummary)
   border-bottom: none;
 }
 
+.task-link {
+  color: inherit;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.task-link:hover {
+  background-color: var(--color-bg-hover);
+}
+
+.task-count {
+  font-family: var(--font-family-mono);
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.reading-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+}
+
+.reading-label {
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.08em;
+  color: var(--color-text-tertiary);
+}
+
+.reading-title {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reading-meta {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--space-2);
+}
+
+.reading-pages {
+  font-family: var(--font-family-mono);
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.reading-bar {
+  width: 64px;
+  height: 4px;
+  overflow: hidden;
+  background-color: var(--color-bg-subtle);
+  border-radius: var(--radius-pill);
+}
+
+.reading-bar-fill {
+  display: block;
+  height: 100%;
+  background-color: var(--color-primary);
+  border-radius: var(--radius-pill);
+}
+
+.reading-percent {
+  min-width: 32px;
+  font-family: var(--font-family-mono);
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  text-align: right;
+}
+
 .task-title {
   flex: 1;
   min-width: 0;
@@ -572,18 +682,6 @@ onMounted(loadSummary)
 }
 
 @media (max-width: 1180px) {
-  .metric-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .metric-card:nth-child(3) {
-    border-right: none;
-  }
-
-  .metric-card:nth-child(n + 4) {
-    border-top: 1px solid var(--color-border);
-  }
-
   .content-grid {
     grid-template-columns: 1fr;
   }
@@ -604,11 +702,16 @@ onMounted(loadSummary)
   }
 
   .metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
   }
 
   .metric-card {
     border-top: 1px solid var(--color-border);
+    border-right: none;
+  }
+
+  .metric-card:first-child {
+    border-top: none;
   }
 
   .quick-panel {

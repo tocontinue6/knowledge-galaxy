@@ -6,7 +6,7 @@ import { uploadProjectFile } from '@/api/file'
 import { isApiError } from '@/request/error'
 import type { FileUploadResult, Folder } from '@/types/file'
 import { formatFileSize } from '@/utils/format'
-import { buildFolderTreeWithRoot, ROOT_FOLDER_ID } from '@/utils/folder'
+import { buildFolderTreeWithRoot, ROOT_FOLDER_ID, ROOT_FOLDER_NAME } from '@/utils/folder'
 import type { FolderTreeNode } from '@/utils/folder'
 
 const MAX_SIZE_BYTES = 50 * 1024 * 1024
@@ -19,9 +19,13 @@ interface Props {
   folders: Folder[]
   /** 打开弹窗时默认选中的目标目录 */
   defaultFolderId: number
+  /** 根目录展示名称，项目文献页传入项目名称 */
+  rootName?: string
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  rootName: ROOT_FOLDER_NAME,
+})
 
 const emit = defineEmits<{
   'update:visible': [value: boolean]
@@ -34,7 +38,9 @@ const validationError = ref('')
 const uploading = ref(false)
 const percent = ref(0)
 
-const treeData = computed<FolderTreeNode[]>(() => buildFolderTreeWithRoot(props.folders))
+const treeData = computed<FolderTreeNode[]>(() =>
+  buildFolderTreeWithRoot(props.folders, props.rootName),
+)
 const pendingFiles = computed<File[]>(() =>
   fileList.value.flatMap((item) => (item.raw ? [item.raw] : [])),
 )

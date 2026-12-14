@@ -7,18 +7,11 @@ import { usePreferredProject } from '@/composables/usePreferredProject'
 import {
   approveKnowledgeRelation,
   batchReviewKnowledgeRelations,
-  compareGraphVersions,
-  createGraphVersion,
   createKnowledgeRelation,
   deleteKnowledgeRelation,
-  fetchGraphVersions,
   fetchKnowledgeGraph,
   fetchProjectRelations,
-  fetchPublishedGraphVersion,
-  publishCurrentGraph,
-  publishGraphVersion,
   rejectKnowledgeRelation,
-  restoreGraphVersion,
   suggestKnowledgeRelations,
 } from '@/api/graph'
 import { isApiError } from '@/request/error'
@@ -34,12 +27,9 @@ import {
 } from '@/api/knowledge'
 import { fetchPaper } from '@/api/paper'
 import type { KnowledgeDuplicateItem, KnowledgeItem, KnowledgeSource } from '@/types/knowledge'
-import { formatDateTime } from '@/utils/format'
 import type {
   GraphEdge,
   GraphNode,
-  GraphVersion,
-  GraphVersionCompare,
   KnowledgeGraph,
   KnowledgeRelation,
   KnowledgeRelationCreatePayload,
@@ -109,15 +99,24 @@ const duplicateActionId = ref<number | null>(null)
 const relationDialogVisible = ref(false)
 const importDialogVisible = ref(false)
 const exploreVisible = ref(false)
-const exploreTab = ref<'path' | 'cross-paper'>('path')
 const exploreNodeId = ref<number | null>(null)
-/** 从探索抽屉回显到综合探索画布的关系路径 */
-const exploredPath = ref<{ nodeIds: number[]; edgeIds: number[] } | null>(null)
 const relationSubmitting = ref(false)
 const suggesting = ref(false)
 const canvasWrapper = ref<HTMLElement | null>(null)
 const graphCanvasRef = ref<InstanceType<typeof GraphCanvas> | null>(null)
 const canvasSize = ref({ width: 900, height: 560 })
+/** 全屏查看图谱：工作区铺满整个窗口，Esc 或再次点击按钮退出 */
+const graphFullscreen = ref(false)
+
+function toggleGraphFullscreen(): void {
+  graphFullscreen.value = !graphFullscreen.value
+}
+
+function handleFullscreenKey(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && graphFullscreen.value) {
+    graphFullscreen.value = false
+  }
+}
 const searchKeyword = ref<number | null>(null)
 const showPendingEdges = ref(true)
 const expandNeighbors = ref(false)
@@ -135,20 +134,6 @@ const relationForm = ref<KnowledgeRelationCreatePayload>({
   label: '',
   description: '',
 })
-
-const versionDrawerVisible = ref(false)
-const versions = ref<GraphVersion[]>([])
-const versionsLoading = ref(false)
-const versionNote = ref('')
-const creatingVersion = ref(false)
-const restoringVersionId = ref<number | null>(null)
-const publishedVersion = ref<GraphVersion | null>(null)
-const publishingVersionId = ref<number | null>(null)
-const publishingCurrent = ref(false)
-const compareFrom = ref<number | null>(null)
-const compareTo = ref<number | null>(null)
-const comparing = ref(false)
-const compareResult = ref<GraphVersionCompare | null>(null)
 
 let resizeObserver: ResizeObserver | null = null
 
@@ -290,10 +275,9 @@ const isEmpty = computed(
   () => !loading.value && !errorMessage.value && nodes.value.length === 0,
 )
 
-function openExplore(tab: 'path' | 'cross-paper'): void {
+function openExplore(): void {
   const routeNodeId = Number(route.query.node ?? 0)
   exploreNodeId.value = selectedNodeId.value ?? (routeNodeId > 0 ? routeNodeId : null)
-  exploreTab.value = tab
   exploreVisible.value = true
 }
 
@@ -307,21 +291,6 @@ function handleExploreSelectNode(id: number): void {
   activeViewKey.value = DEFAULT_GRAPH_VIEW
   clearSelection()
   void router.replace({ query: { node: String(id) } })
-}
-
-/** 路径高亮统一回显在综合探索，专业视图下自动切换过去 */
-function handleExploreHighlightPath(payload: { nodeIds: number[]; edgeIds: number[] }): void {
-  exploreVisible.value = false
-  exploredPath.value = payload
-  if (!isOverviewView.value) {
-    activeViewKey.value = DEFAULT_GRAPH_VIEW
-    clearSelection()
-    void router.replace({ query: {} })
-  }
-}
-
-function clearExploredPath(): void {
-  exploredPath.value = null
 }
 
 function resolveErrorMessage(error: unknown, fallback: string): string {
@@ -1195,11 +1164,10 @@ function bindCanvasObserver(): void {
 }
 
 watch(projectId, async () => {
-  exploredPath.value = null
   if (!isProjectContext.value) {
     remember(selectedProjectId.value)
   }
-  await Promise.all([loadGraph(), loadPendingRelations(), loadPublishedVersion(), loadViewGraph()])
+  await Promise.all([loadGraph(), loadPendingRelations(), loadViewGraph()])
 })
 
 watch(reviewDrawerVisible, (visible) => {
@@ -1208,159 +1176,10 @@ watch(reviewDrawerVisible, (visible) => {
   }
 })
 
-// ---------------------------------------------------------------- 图谱版本
-
-async function openVersions(): Promise<void> {
-  versionDrawerVisible.value = true
-  await Promise.all([loadVersions(), loadPublishedVersion()])
-}
-
-async function loadPublishedVersion(): Promise<void> {
-  if (!projectId.value) {
-    publishedVersion.value = null
-    return
-  }
-  try {
-    publishedVersion.value = await fetchPublishedGraphVersion(projectId.value)
-  } catch {
-    publishedVersion.value = null
-  }
-}
-
-async function loadVersions(): Promise<void> {
-  if (!projectId.value) {
-    return
-  }
-  versionsLoading.value = true
-  try {
-    versions.value = await fetchGraphVersions(projectId.value)
-  } catch (error) {
-    ElMessage.error(isApiError(error) && error.message ? error.message : '版本列表加载失败')
-  } finally {
-    versionsLoading.value = false
-  }
-}
-
-async function handleCreateVersion(): Promise<void> {
-  if (!projectId.value || creatingVersion.value) {
-    return
-  }
-  creatingVersion.value = true
-  try {
-    const created = await createGraphVersion(projectId.value, versionNote.value.trim() || null)
-    versionNote.value = ''
-    ElMessage.success(`已创建版本 v${created.versionNo}`)
-    await loadVersions()
-  } catch (error) {
-    ElMessage.error(isApiError(error) && error.message ? error.message : '创建版本失败')
-  } finally {
-    creatingVersion.value = false
-  }
-}
-
-async function handlePublishVersion(version: GraphVersion): Promise<void> {
-  if (!projectId.value || publishingVersionId.value !== null) {
-    return
-  }
-  try {
-    await ElMessageBox.confirm(
-      `发布 v${version.versionNo} 后，它将替换当前已发布版本；旧版本仍保留为草稿快照。确认发布？`,
-      '发布图谱版本',
-      { type: 'warning', confirmButtonText: '发布', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  publishingVersionId.value = version.id
-  try {
-    const published = await publishGraphVersion(projectId.value, version.id)
-    ElMessage.success(`已发布 v${published.versionNo}`)
-    await Promise.all([loadVersions(), loadPublishedVersion(), loadGraph()])
-  } catch (error) {
-    ElMessage.error(isApiError(error) && error.message ? error.message : '发布版本失败')
-  } finally {
-    publishingVersionId.value = null
-  }
-}
-
-async function handlePublishCurrent(): Promise<void> {
-  if (!projectId.value || publishingCurrent.value) {
-    return
-  }
-  try {
-    await ElMessageBox.confirm(
-      '将当前已审核节点与已确认关系生成快照并发布，确认继续？',
-      '发布当前图谱',
-      { type: 'warning', confirmButtonText: '发布', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  publishingCurrent.value = true
-  try {
-    const published = await publishCurrentGraph(
-      projectId.value,
-      versionNote.value.trim() || '发布当前已审核图谱',
-    )
-    versionNote.value = ''
-    ElMessage.success(`已发布 v${published.versionNo}`)
-    await Promise.all([loadVersions(), loadPublishedVersion(), loadGraph()])
-  } catch (error) {
-    ElMessage.error(isApiError(error) && error.message ? error.message : '发布当前图谱失败')
-  } finally {
-    publishingCurrent.value = false
-  }
-}
-
-async function handleCompare(): Promise<void> {
-  if (!projectId.value || !compareFrom.value || !compareTo.value || comparing.value) {
-    return
-  }
-  if (compareFrom.value === compareTo.value) {
-    ElMessage.warning('请选择两个不同的版本')
-    return
-  }
-  comparing.value = true
-  try {
-    compareResult.value = await compareGraphVersions(projectId.value, compareFrom.value, compareTo.value)
-  } catch (error) {
-    compareResult.value = null
-    ElMessage.error(isApiError(error) && error.message ? error.message : '版本对比失败')
-  } finally {
-    comparing.value = false
-  }
-}
-
-async function handleRestoreVersion(version: GraphVersion): Promise<void> {
-  if (!projectId.value || restoringVersionId.value !== null) {
-    return
-  }
-  try {
-    await ElMessageBox.confirm(
-      `恢复到 v${version.versionNo} 会覆盖当前图谱，恢复前会自动备份当前版本，确认继续？`,
-      '恢复图谱版本',
-      { type: 'warning', confirmButtonText: '恢复', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  restoringVersionId.value = version.id
-  try {
-    const backup = await restoreGraphVersion(projectId.value, version.id)
-    ElMessage.success(`已恢复到 v${version.versionNo}，当前状态已备份为 v${backup.versionNo}`)
-    await Promise.all([loadGraph(), loadVersions()])
-  } catch (error) {
-    ElMessage.error(isApiError(error) && error.message ? error.message : '恢复版本失败')
-  } finally {
-    restoringVersionId.value = null
-  }
-}
-
 onMounted(async () => {
   await loadProjects()
   await loadGraph()
   await loadPendingRelations()
-  await loadPublishedVersion()
   await loadViewGraph()
   const nodeParam = Number(route.query.node ?? 0)
   if (nodeParam > 0 && nodes.value.some((node) => node.id === nodeParam)) {
@@ -1374,7 +1193,12 @@ onMounted(async () => {
   bindCanvasObserver()
 })
 
+onMounted(() => {
+  document.addEventListener('keydown', handleFullscreenKey)
+})
+
 onUnmounted(() => {
+  document.removeEventListener('keydown', handleFullscreenKey)
   resizeObserver?.disconnect()
   resizeObserver = null
 })
@@ -1400,11 +1224,7 @@ onUnmounted(() => {
         >
           <el-option v-for="project in projects" :key="project.id" :value="project.id" :label="project.name" />
         </el-select>
-        <el-button :disabled="!projectId" @click="openExplore('path')">
-          <NavIcon name="path" :size="15" />
-          <span class="button-text">路径探索</span>
-        </el-button>
-        <el-button :disabled="!projectId" @click="openExplore('cross-paper')">
+        <el-button :disabled="!projectId" @click="openExplore">
           <NavIcon name="explore" :size="15" />
           <span class="button-text">跨论文探索</span>
         </el-button>
@@ -1421,15 +1241,6 @@ onUnmounted(() => {
           <span v-if="pendingNodes.length" class="review-badge">{{ pendingNodes.length }}</span>
         </el-button>
         <el-button @click="openDuplicateDrawer">重复知识</el-button>
-        <el-button @click="openVersions">版本</el-button>
-        <button
-          v-if="publishedVersion"
-          type="button"
-          class="publish-chip"
-          @click="openVersions"
-        >
-          已发布 v{{ publishedVersion.versionNo }}
-        </button>
         <el-button type="primary" :disabled="nodes.length < 2" @click="openCreateDialog()">
           <NavIcon name="plus" :size="15" />
           <span class="button-text">新建关系</span>
@@ -1463,21 +1274,7 @@ onUnmounted(() => {
         <span class="stat-value">{{ item.value ?? '—' }}</span>
         <span class="stat-label">{{ item.label }}</span>
       </div>
-      <div v-if="isOverviewView" class="stat-item stat-note">
-        <span class="stat-label">布局</span>
-        <div class="layout-switch">
-          <button
-            v-for="option in LAYOUT_OPTIONS"
-            :key="option.value"
-            type="button"
-            :class="{ 'is-active': layout === option.value }"
-            @click="layout = option.value"
-          >
-            {{ option.label }}
-          </button>
-        </div>
-      </div>
-      <div v-else-if="viewGraphLoading" class="stat-item stat-note">
+      <div v-if="viewGraphLoading && !isOverviewView" class="stat-item stat-note">
         <span class="stat-label">统计加载中</span>
       </div>
     </div>
@@ -1536,7 +1333,7 @@ onUnmounted(() => {
         description="请先在项目知识库中审核通过知识条目，再回到这里构建关系网络"
       />
     </div>
-    <div v-else class="graph-body">
+    <div v-else class="graph-body" :class="{ 'is-fullscreen': graphFullscreen }">
       <div ref="canvasWrapper" class="canvas-wrapper">
         <GraphCanvas
           ref="graphCanvasRef"
@@ -1549,10 +1346,9 @@ onUnmounted(() => {
           :selected-edge-id="selectedEdgeId"
           :focus-node-ids="focusNodeIds"
           :focus-edge-ids="focusEdgeIds"
-          :path-node-ids="exploredPath?.nodeIds ?? []"
-          :path-edge-ids="exploredPath?.edgeIds ?? []"
           :hidden-label-ids="hiddenLabelIds"
           :layout-revision="layoutRevision"
+          :fullscreen="graphFullscreen"
           @select-node="selectNode"
           @select-edge="selectEdge"
           @background-click="clearSelection"
@@ -1560,41 +1356,51 @@ onUnmounted(() => {
           @drag-start="handleDragStart"
           @drag-end="endDrag"
           @relayout="relayout"
+          @toggle-fullscreen="toggleGraphFullscreen"
         />
-        <div class="canvas-tools">
-          <el-select
-            v-model="searchKeyword"
-            class="node-search"
-            placeholder="定位知识节点"
-            filterable
-            clearable
-            @change="handleSearchSelect"
-          >
-            <el-option
-              v-for="option in nodeOptions"
-              :key="option.value"
-              :value="option.value"
-              :label="option.label"
-            />
-          </el-select>
-          <el-checkbox v-model="showPendingEdges" class="pending-toggle">
-            显示待审核关系
-          </el-checkbox>
-          <el-tag
-            v-if="exploredPath"
-            closable
-            type="success"
-            size="small"
-            @close="clearExploredPath"
-          >
-            已高亮路径 · {{ exploredPath.nodeIds.length }} 个节点
-          </el-tag>
+        <div class="canvas-overlay">
+          <div class="canvas-tools">
+            <el-checkbox v-model="showPendingEdges" class="pending-toggle">
+              显示待审核关系
+            </el-checkbox>
+          </div>
+          <div class="canvas-locate">
+            <el-select
+              v-model="searchKeyword"
+              class="node-search"
+              placeholder="定位知识节点"
+              filterable
+              clearable
+              @change="handleSearchSelect"
+            >
+              <el-option
+                v-for="option in nodeOptions"
+                :key="option.value"
+                :value="option.value"
+                :label="option.label"
+              />
+            </el-select>
+          </div>
         </div>
         <div class="legend">
           <span class="legend-item"><span class="legend-dot is-approved"></span>已审核知识</span>
           <span class="legend-item"><span class="legend-dot is-pending"></span>待审核知识</span>
           <span class="legend-item"><span class="legend-line"></span>关系</span>
           <span class="legend-item"><span class="legend-line is-pending"></span>待审核关系</span>
+        </div>
+        <div v-if="isOverviewView" class="canvas-layout-switch">
+          <span class="layout-switch-label">布局</span>
+          <div class="layout-switch">
+            <button
+              v-for="option in LAYOUT_OPTIONS"
+              :key="option.value"
+              type="button"
+              :class="{ 'is-active': layout === option.value }"
+              @click="layout = option.value"
+            >
+              {{ option.label }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1608,9 +1414,6 @@ onUnmounted(() => {
               <span class="tag" :class="{ 'is-pending': selectedNode.reviewStatus !== 'APPROVED' }">
                 {{ selectedNode.reviewStatus === 'APPROVED' ? '已审核' : selectedNode.reviewStatus === 'REJECTED' ? '已驳回' : '待审核' }}
               </span>
-              <span class="tag" :class="{ 'is-published': selectedNode.published }">
-                {{ selectedNode.published ? '已发布' : '未发布' }}
-              </span>
               <span v-if="nodeDetail?.dedupStatus === 'POSSIBLE_DUP'" class="tag is-warning">疑似重复</span>
               <span v-else-if="nodeDetail?.dedupStatus === 'CONFIRMED_DUP'" class="tag is-warning">确认重复</span>
             </div>
@@ -1622,7 +1425,6 @@ onUnmounted(() => {
             <dl class="panel-meta">
               <div><dt>关联关系</dt><dd>{{ selectedNode.degree }}</dd></div>
               <div><dt>来源证据</dt><dd>{{ selectedNode.sourceCount }}</dd></div>
-              <div><dt>置信度</dt><dd>{{ selectedNode.confidence ?? '—' }}</dd></div>
             </dl>
             <div class="panel-actions">
               <el-button size="small" @click="openKnowledgeDetail(selectedNode.id)">知识详情</el-button>
@@ -1702,17 +1504,11 @@ onUnmounted(() => {
 
         <template v-else-if="selectedEdge">
           <div class="panel-head">
-            <span class="panel-eyebrow">知识关系</span>
-            <h3 class="panel-title">{{ relationTypeLabel(selectedEdge.relationType) }}</h3>
-            <div class="panel-tags">
-              <span class="tag">{{ sourceTypeLabel(selectedEdge.sourceType) }}</span>
+            <div class="panel-head-title">
+              <h3 class="panel-title">知识关系：{{ relationTypeLabel(selectedEdge.relationType) }}</h3>
               <span class="tag" :class="{ 'is-pending': selectedEdge.reviewStatus !== 'APPROVED' }">
                 {{ selectedEdge.reviewStatus === 'APPROVED' ? '已确认' : selectedEdge.reviewStatus === 'REJECTED' ? '已驳回' : '待审核' }}
               </span>
-              <span class="tag" :class="{ 'is-published': selectedEdge.published }">
-                {{ selectedEdge.published ? '已发布' : '未发布' }}
-              </span>
-              <span class="tag">{{ judgmentLabel(selectedEdge.judgmentType) }}</span>
             </div>
           </div>
           <div class="panel-content">
@@ -1733,7 +1529,6 @@ onUnmounted(() => {
             </div>
             <dl class="panel-meta">
               <div><dt>判断方式</dt><dd>{{ judgmentLabel(selectedEdge.judgmentType) }}</dd></div>
-              <div><dt>置信度</dt><dd>{{ selectedEdge.confidence ?? '—' }}</dd></div>
               <div><dt>来源类型</dt><dd>{{ sourceTypeLabel(selectedEdge.sourceType) }}</dd></div>
             </dl>
             <div class="panel-section">
@@ -2044,139 +1839,8 @@ onUnmounted(() => {
       v-model="exploreVisible"
       :project-id="projectId"
       :initial-knowledge-id="exploreNodeId"
-      :initial-tab="exploreTab"
       @select-node="handleExploreSelectNode"
-      @highlight-path="handleExploreHighlightPath"
     />
-
-    <el-drawer v-model="versionDrawerVisible" title="知识图谱版本" size="540px">
-      <p class="drawer-desc">
-        版本快照只包含已审核节点与已确认关系；发布后的版本即为项目正式图谱，恢复前会自动备份当前图谱。
-      </p>
-      <div v-if="publishedVersion" class="publish-banner">
-        <div>
-          <p class="publish-banner-title">当前已发布 v{{ publishedVersion.versionNo }}</p>
-          <p class="publish-banner-meta">
-            {{ publishedVersion.publisherName || publishedVersion.creatorName }} ·
-            {{ formatDateTime(publishedVersion.publishedAt || publishedVersion.createdAt) }}
-          </p>
-        </div>
-        <el-tag type="success" size="small" effect="plain">PUBLISHED</el-tag>
-      </div>
-      <div v-else class="publish-banner is-empty">
-        <p class="publish-banner-title">尚未发布</p>
-        <p class="publish-banner-meta">发布后，该版本快照中的节点与关系将成为项目正式图谱</p>
-      </div>
-      <div class="version-create">
-        <el-input
-          v-model="versionNote"
-          maxlength="500"
-          placeholder="版本说明（修改原因），可留空"
-        />
-        <el-button type="primary" :loading="creatingVersion" @click="handleCreateVersion">
-          创建版本
-        </el-button>
-        <el-button :loading="publishingCurrent" @click="handlePublishCurrent">
-          发布当前图谱
-        </el-button>
-      </div>
-      <div class="version-compare">
-        <el-select v-model="compareFrom" placeholder="基准版本" class="version-select">
-          <el-option
-            v-for="version in versions"
-            :key="version.id"
-            :label="`v${version.versionNo} · ${version.changeNote || '无说明'}`"
-            :value="version.id"
-          />
-        </el-select>
-        <el-select v-model="compareTo" placeholder="对比版本" class="version-select">
-          <el-option
-            v-for="version in versions"
-            :key="version.id"
-            :label="`v${version.versionNo} · ${version.changeNote || '无说明'}`"
-            :value="version.id"
-          />
-        </el-select>
-        <el-button :loading="comparing" :disabled="!compareFrom || !compareTo" @click="handleCompare">
-          对比
-        </el-button>
-      </div>
-
-      <div v-if="compareResult" class="compare-result">
-        <p class="compare-title">
-          v{{ compareResult.from.versionNo }} → v{{ compareResult.to.versionNo }}
-        </p>
-        <div class="compare-columns">
-          <div>
-            <p class="compare-label">新增节点（{{ compareResult.addedNodes.length }}）</p>
-            <p v-for="node in compareResult.addedNodes" :key="`add-${node.id}`" class="compare-item">
-              + {{ node.title || `#${node.id}` }}
-            </p>
-          </div>
-          <div>
-            <p class="compare-label">删除节点（{{ compareResult.removedNodes.length }}）</p>
-            <p v-for="node in compareResult.removedNodes" :key="`del-${node.id}`" class="compare-item">
-              - {{ node.title || `#${node.id}` }}
-            </p>
-          </div>
-        </div>
-        <p class="compare-label">字段变化（{{ compareResult.changedNodes.length }}）</p>
-        <p v-for="node in compareResult.changedNodes" :key="`chg-${node.id}`" class="compare-item">
-          {{ node.title || `#${node.id}` }}：{{ node.before }} → {{ node.after }}
-        </p>
-        <p class="compare-label">
-          关系变化：新增 {{ compareResult.addedEdges.length }} 条，删除
-          {{ compareResult.removedEdges.length }} 条
-        </p>
-      </div>
-
-      <div v-loading="versionsLoading" class="version-list-wrapper">
-        <EmptyState
-          v-if="!versionsLoading && versions.length === 0"
-          title="暂无版本"
-          description="点击上方「创建版本」生成第一个图谱快照"
-        />
-        <ul v-else class="version-list">
-          <li v-for="version in versions" :key="version.id" class="version-item">
-            <div class="version-info">
-              <p class="version-title">v{{ version.versionNo }}</p>
-              <p class="version-meta">
-                {{ version.nodeCount }} 节点 · {{ version.edgeCount }} 关系 ·
-                {{ version.creatorName }} · {{ formatDateTime(version.createdAt) }}
-              </p>
-              <p v-if="version.publishStatus === 'PUBLISHED'" class="version-publish-meta">
-                由 {{ version.publisherName || '未知用户' }} 发布于
-                {{ formatDateTime(version.publishedAt || version.createdAt) }}
-              </p>
-              <p v-if="version.changeNote" class="version-note">{{ version.changeNote }}</p>
-            </div>
-            <div class="version-actions">
-              <el-tag v-if="version.publishStatus === 'PUBLISHED'" type="success" size="small">
-                已发布
-              </el-tag>
-              <el-tag v-else-if="version.publishedAt" type="info" size="small">曾发布</el-tag>
-              <el-button
-                v-if="version.publishStatus !== 'PUBLISHED'"
-                size="small"
-                type="primary"
-                plain
-                :loading="publishingVersionId === version.id"
-                @click="handlePublishVersion(version)"
-              >
-                发布
-              </el-button>
-              <el-button
-                size="small"
-                :loading="restoringVersionId === version.id"
-                @click="handleRestoreVersion(version)"
-              >
-                恢复
-              </el-button>
-            </div>
-          </li>
-        </ul>
-      </div>
-    </el-drawer>
   </section>
 </template>
 
@@ -2234,21 +1898,6 @@ onUnmounted(() => {
 
 .project-select {
   width: 200px;
-}
-
-.publish-chip {
-  padding: 5px 10px;
-  font-family: inherit;
-  font-size: var(--font-size-xs);
-  color: var(--color-success);
-  background-color: var(--color-bg-subtle);
-  border: 1px solid var(--color-success);
-  border-radius: var(--radius-pill);
-  cursor: pointer;
-}
-
-.publish-chip:hover {
-  opacity: 0.8;
 }
 
 .button-text {
@@ -2312,6 +1961,25 @@ onUnmounted(() => {
   border-radius: var(--radius-md);
 }
 
+/* 布局切换浮于画布左下角、图例上方，把统计条整行留给数值 */
+.canvas-layout-switch {
+  position: absolute;
+  left: var(--space-3);
+  bottom: calc(var(--space-3) + 44px);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 3px var(--space-2) 3px var(--space-3);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.canvas-layout-switch .layout-switch-label {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
 .layout-switch button {
   padding: var(--space-1) var(--space-3);
   font-size: var(--font-size-xs);
@@ -2342,6 +2010,14 @@ onUnmounted(() => {
   min-height: 0;
 }
 
+.graph-body.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  padding: var(--space-4);
+  background-color: var(--color-bg-page);
+}
+
 .canvas-wrapper {
   position: relative;
   flex: 1;
@@ -2349,24 +2025,38 @@ onUnmounted(() => {
   min-height: 0;
 }
 
-.canvas-tools {
+/* 画布顶部浮层：左侧待审核开关、右侧节点定位，两端对齐且互不重叠 */
+.canvas-overlay {
   position: absolute;
   top: var(--space-3);
+  right: var(--space-3);
   left: var(--space-3);
-  width: 260px;
-  padding: var(--space-2);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.canvas-tools {
+  padding: var(--space-1) var(--space-2);
+  pointer-events: auto;
   background-color: color-mix(in srgb, var(--color-bg-surface) 88%, transparent);
   backdrop-filter: blur(6px);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
 }
 
+.canvas-locate {
+  width: 240px;
+  max-width: 55%;
+  pointer-events: auto;
+}
+
 .pending-toggle {
-  margin-top: var(--space-2);
-  padding: 2px var(--space-2);
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  padding: 0;
+  background-color: transparent;
+  border: none;
 }
 
 .node-search {
@@ -2379,10 +2069,10 @@ onUnmounted(() => {
   bottom: var(--space-3);
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
+  gap: var(--space-1) var(--space-3);
   max-width: calc(100% - var(--space-6));
-  padding: var(--space-2) var(--space-4);
-  font-size: var(--font-size-sm);
+  padding: 3px var(--space-2) 3px var(--space-3);
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
@@ -2392,8 +2082,8 @@ onUnmounted(() => {
 .legend-item {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  font-size: var(--font-size-xs);
   white-space: nowrap;
   color: var(--color-text-secondary);
 }
@@ -2451,6 +2141,19 @@ onUnmounted(() => {
   color: var(--color-text-primary);
 }
 
+/* 关系标题与状态标签同一行展示 */
+.panel-head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-3);
+}
+
+.panel-head-title .panel-title {
+  margin: 0;
+}
+
 .panel-tags {
   display: flex;
   flex-wrap: wrap;
@@ -2468,12 +2171,6 @@ onUnmounted(() => {
 
 .tag.is-pending {
   border-style: dashed;
-}
-
-.tag.is-published {
-  color: var(--color-success);
-  border-color: var(--color-success);
-  background-color: transparent;
 }
 
 .tag.is-warning {
@@ -2545,7 +2242,7 @@ onUnmounted(() => {
 
 .panel-meta {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
   gap: var(--space-3);
   margin: var(--space-5) 0;
   padding: var(--space-3) 0;
@@ -2569,6 +2266,12 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-bottom: var(--space-5);
+}
+
+.panel-section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
 }
 
 .panel-section-title {
@@ -2651,36 +2354,6 @@ onUnmounted(() => {
 .drawer-desc {
   margin: 0 0 var(--space-4);
   font-size: var(--font-size-sm);
-  color: var(--color-text-tertiary);
-}
-
-.publish-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  margin-bottom: var(--space-3);
-  border: 1px solid var(--color-success);
-  border-radius: var(--radius-md);
-  background-color: var(--color-bg-subtle);
-}
-
-.publish-banner.is-empty {
-  border-style: dashed;
-  border-color: var(--color-border);
-}
-
-.publish-banner-title {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text-primary);
-}
-
-.publish-banner-meta {
-  margin: var(--space-1) 0 0;
-  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }
 
@@ -2781,111 +2454,5 @@ onUnmounted(() => {
   .stat-note {
     margin-left: 0;
   }
-}
-.version-create {
-  display: flex;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-}
-
-.version-compare {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  margin-bottom: var(--space-3);
-}
-
-.version-select {
-  flex: 1 1 180px;
-}
-
-.compare-result {
-  padding: var(--space-3);
-  margin-bottom: var(--space-3);
-  background-color: var(--color-bg-subtle);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-
-.compare-title {
-  margin: 0 0 var(--space-2);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text-primary);
-}
-
-.compare-columns {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
-.compare-label {
-  margin: var(--space-2) 0 var(--space-1);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-
-.compare-item {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-  word-break: break-word;
-}
-
-.version-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.version-item {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-
-.version-info {
-  min-width: 0;
-}
-
-.version-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  flex-shrink: 0;
-  gap: var(--space-2);
-}
-
-.version-publish-meta {
-  margin: var(--space-1) 0 0;
-  font-size: var(--font-size-xs);
-  color: var(--color-success);
-}
-
-.version-title {
-  margin: 0;
-  font-size: var(--font-size-base);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text-primary);
-}
-
-.version-meta {
-  margin: var(--space-1) 0 0;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-
-.version-note {
-  margin: var(--space-1) 0 0;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
 }
 </style>

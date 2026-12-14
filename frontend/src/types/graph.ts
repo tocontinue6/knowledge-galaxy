@@ -105,50 +105,6 @@ export interface KnowledgeGraph {
   truncated?: boolean
 }
 
-/** 关系路径节点摘要 */
-export interface GraphPathNode {
-  id: number
-  title: string
-  knowledgeType: string
-  reviewStatus: string
-}
-
-/** 关系路径上的一条边：保留原始关系方向与主证据 */
-export interface GraphPathEdge {
-  relationId: number
-  sourceId: number
-  targetId: number
-  sourceTitle: string
-  targetTitle: string
-  relationType: KnowledgeRelationType
-  label: string | null
-  description: string | null
-  sourceType: RelationSourceType
-  reviewStatus: string
-  judgmentType: RelationJudgmentType | null
-  confidence: number | null
-  paperId: number | null
-  paperTitle: string | null
-  evidenceText: string | null
-  evidencePage: number | null
-  evidenceChunkId: number | null
-}
-
-export interface GraphPath {
-  nodeIds: number[]
-  depth: number
-  edges: GraphPathEdge[]
-}
-
-export interface GraphPathExploreResult {
-  sourceId: number
-  targetId: number
-  maxDepth: number
-  truncated: boolean
-  nodes: GraphPathNode[]
-  paths: GraphPath[]
-}
-
 /** 跨论文匹配只来自明确关系与来源证据，不含语义相似度 */
 export interface CrossPaperMatch {
   paperId: number
@@ -340,55 +296,4 @@ export const KNOWLEDGE_TYPE_LABELS: Record<string, string> = {
   LIMITATION: '局限',
   FUTURE_DIRECTION: '未来研究方向',
   NOTE: '笔记',
-}
-
-/** 知识图谱版本摘要 */
-export interface GraphVersion {
-  id: number
-  projectId: number
-  versionNo: number
-  changeNote: string | null
-  nodeCount: number
-  edgeCount: number
-  createdBy: number | null
-  creatorName: string
-  createdAt: string
-  publishStatus?: 'DRAFT' | 'PUBLISHED'
-  publishedAt?: string | null
-  publishedBy?: number | null
-  publisherName?: string | null
-}
-
-/** 版本对比节点 */
-export interface GraphVersionNodeItem {
-  id: number
-  title: string | null
-  knowledgeType: string | null
-}
-
-/** 版本对比节点变化 */
-export interface GraphVersionNodeChange {
-  id: number
-  title: string | null
-  before: string
-  after: string
-}
-
-/** 版本对比关系 */
-export interface GraphVersionEdgeItem {
-  sourceId: number
-  targetId: number
-  relationType: string | null
-  label: string | null
-}
-
-/** 图谱版本对比结果 */
-export interface GraphVersionCompare {
-  from: GraphVersion
-  to: GraphVersion
-  addedNodes: GraphVersionNodeItem[]
-  removedNodes: GraphVersionNodeItem[]
-  changedNodes: GraphVersionNodeChange[]
-  addedEdges: GraphVersionEdgeItem[]
-  removedEdges: GraphVersionEdgeItem[]
 }

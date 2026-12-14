@@ -755,25 +755,6 @@ onUnmounted(() => {
                 />
               </el-select>
               <div class="filter-row">
-                <span class="toolbar-label">布局</span>
-                <div class="layout-switch">
-                  <button
-                    type="button"
-                    :class="{ 'is-active': layout === 'evidence' }"
-                    @click="layout = 'evidence'"
-                  >
-                    证据布局
-                  </button>
-                  <button
-                    type="button"
-                    :class="{ 'is-active': layout === 'force' }"
-                    @click="layout = 'force'"
-                  >
-                    力导向
-                  </button>
-                </div>
-              </div>
-              <div class="filter-row">
                 <el-checkbox v-model="hideUnrelated">仅显示关联</el-checkbox>
                 <el-checkbox v-model="showPendingEdges">显示待审核关系</el-checkbox>
               </div>
@@ -829,6 +810,25 @@ onUnmounted(() => {
           @drag-end="endDrag"
           @relayout="relayout"
         />
+        <div class="canvas-layout-switch">
+          <span class="layout-switch-label">布局</span>
+          <div class="layout-switch">
+            <button
+              type="button"
+              :class="{ 'is-active': layout === 'evidence' }"
+              @click="layout = 'evidence'"
+            >
+              证据布局
+            </button>
+            <button
+              type="button"
+              :class="{ 'is-active': layout === 'force' }"
+              @click="layout = 'force'"
+            >
+              力导向
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -847,9 +847,6 @@ onUnmounted(() => {
                     ? '已驳回'
                     : '待审核'
               }}
-            </span>
-            <span class="tag" :class="{ 'is-published': selectedNode.published }">
-              {{ selectedNode.published ? '已发布' : '未发布' }}
             </span>
             <span v-if="isAiNode" class="tag is-ai">AI 生成</span>
           </div>
@@ -1015,14 +1012,11 @@ onUnmounted(() => {
 
       <template v-else-if="selectedEdge">
         <div class="panel-head">
-          <span class="panel-eyebrow">证据关系</span>
-          <h3 class="panel-title">{{ relationLabel(selectedEdge.relationType) }}</h3>
-          <div class="panel-tags">
-            <span class="tag">{{ sourceTypeLabel(selectedEdge.sourceType) }}</span>
+          <div class="panel-head-title">
+            <h3 class="panel-title">证据关系：{{ relationLabel(selectedEdge.relationType) }}</h3>
             <span class="tag" :class="{ 'is-pending': selectedEdge.reviewStatus !== 'APPROVED' }">
               {{ selectedEdge.reviewStatus === 'APPROVED' ? '已确认' : '待审核' }}
             </span>
-            <span class="tag">{{ judgmentLabel(selectedEdge.judgmentType) }}</span>
           </div>
         </div>
         <div class="panel-content">
@@ -1043,7 +1037,6 @@ onUnmounted(() => {
           </div>
           <dl class="panel-meta">
             <div><dt>判断方式</dt><dd>{{ judgmentLabel(selectedEdge.judgmentType) }}</dd></div>
-            <div><dt>置信度</dt><dd>{{ selectedEdge.confidence ?? '—' }}</dd></div>
             <div><dt>来源类型</dt><dd>{{ sourceTypeLabel(selectedEdge.sourceType) }}</dd></div>
           </dl>
           <div class="panel-section">
@@ -1281,7 +1274,21 @@ onUnmounted(() => {
   color: var(--color-text-tertiary);
 }
 
-.toolbar-label {
+/* 布局切换浮于画布左下角，与综合探索视图保持一致 */
+.canvas-layout-switch {
+  position: absolute;
+  left: var(--space-3);
+  bottom: var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 3px var(--space-2) 3px var(--space-3);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.canvas-layout-switch .layout-switch-label {
   font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }
@@ -1368,6 +1375,19 @@ onUnmounted(() => {
   color: var(--color-text-primary);
 }
 
+/* 关系标题与状态标签同一行展示 */
+.panel-head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-3);
+}
+
+.panel-head-title .panel-title {
+  margin: 0;
+}
+
 .panel-tags {
   display: flex;
   flex-wrap: wrap;
@@ -1385,12 +1405,6 @@ onUnmounted(() => {
 
 .tag.is-pending {
   border-style: dashed;
-}
-
-.tag.is-published {
-  color: var(--color-success);
-  border-color: var(--color-success);
-  background-color: transparent;
 }
 
 .tag.is-ai {

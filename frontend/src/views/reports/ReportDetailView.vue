@@ -14,7 +14,7 @@ import { isApiError } from '@/request/error'
 import type { AnalysisReport, ReportExportFormat, ReportVersion } from '@/types/report'
 import { REPORT_EXPORT_OPTIONS, REPORT_TYPE_LABELS } from '@/types/report'
 import { formatDateTime } from '@/utils/format'
-import NavIcon from '@/components/layout/NavIcon.vue'
+import BackLink from '@/components/common/BackLink.vue'
 import ReportContentView from '@/components/report/ReportContentView.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -242,10 +242,7 @@ onMounted(loadReport)
   <section class="report-detail">
     <header class="page-header">
       <div class="header-main">
-        <el-button link class="back-button" @click="goBack">
-          <NavIcon name="arrow" :size="16" />
-          返回报告列表
-        </el-button>
+        <BackLink class="back-button" label="返回报告列表" @click="goBack" />
         <h2 class="page-title">{{ report?.title || '分析报告' }}</h2>
         <p v-if="report" class="page-desc">
           {{ REPORT_TYPE_LABELS[report.reportType] }} · v{{ report.version }} ·
@@ -422,10 +419,6 @@ onMounted(loadReport)
 
 .back-button {
   align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 0;
 }
 
 .page-title {

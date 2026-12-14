@@ -38,7 +38,7 @@ export const GRAPH_VIEWS: GraphViewDefinition[] = [
     key: 'overview',
     label: '综合探索',
     description:
-      '查看项目中已发布的跨主题知识网络：以已审核知识为节点、以关系为边，AI 推荐关系需审核后进入正式图谱。',
+      '查看项目中跨主题的知识网络：以已审核知识为节点、以关系为边，AI 推荐关系需审核后进入正式图谱。',
     visualForm: '关系网络',
     nodeTypes: [
       '论文',
@@ -54,8 +54,6 @@ export const GRAPH_VIEWS: GraphViewDefinition[] = [
       { key: 'nodeCount', label: '知识节点' },
       { key: 'edgeCount', label: '已确认关系' },
       { key: 'paperCount', label: '来源论文' },
-      { key: 'pendingNodeCount', label: '待审核知识' },
-      { key: 'pendingEdgeCount', label: '待审核关系' },
     ],
     dataReady: true,
   },

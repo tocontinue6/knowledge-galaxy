@@ -27,7 +27,7 @@ import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 
 /**
  * 技术方法图谱：2D 关系网络 + 技术演进时间线两个子视图。
- * 网络支持聚类、关键词搜索、关系筛选、节点定位与局部展开；
+ * 网络支持聚类、按类型筛选与局部展开；
  * 时间线只使用来源论文的真实发表年份，无年份的方法单独列出并明确标注。
  */
 const props = defineProps<{
@@ -71,40 +71,9 @@ interface NodeContext {
   edges: GraphEdge[]
 }
 
-interface MethodCompareData {
-  id: number
-  detail: KnowledgeItem | null
-  detailFailed: boolean
-  contextNodes: GraphNode[]
-  contextEdges: GraphEdge[]
-  contextFailed: boolean
-}
-
-interface CompareColumn {
-  id: number
-  title: string
-}
-
-interface CompareDimension {
-  key: string
-  label: string
-  source: 'detail' | 'context'
-  resolve: (data: MethodCompareData) => string[]
-}
-
-interface CompareRow {
-  key: string
-  label: string
-  cells: Record<number, string[]>
-}
-
 const router = useRouter()
 const PROJECT_PAPER_SIZE = 100
-const COMPARE_LIMIT = 4
 const METHOD_TYPE_SET = new Set(METHOD_KNOWLEDGE_TYPES)
-const TECH_NEIGHBOR_TYPES = new Set(
-  METHOD_KNOWLEDGE_TYPES.filter((type) => type !== 'PAPER'),
-)
 const EXPERIMENT_APPLICATION_TYPES = new Set([
   'DATASET',
   'DATA',
@@ -127,35 +96,6 @@ const PROBLEM_CONCLUSION_TYPES = new Set([
   'CONTRIBUTION',
   'LIMITATION',
 ])
-const STRUCTURE_TYPES = new Set([
-  'NETWORK_STRUCTURE',
-  'MODEL',
-  'TECH_MODULE',
-  'ALGORITHM',
-  'METHOD',
-])
-const FEATURE_TYPES = new Set(['FEATURE_EXTRACTION'])
-const OPTIMIZATION_TYPES = new Set([
-  'OPTIMIZATION_STRATEGY',
-  'LOSS_FUNCTION',
-  'TRAINING_METHOD',
-])
-const PROBLEM_TYPES = new Set(['RESEARCH_PROBLEM', 'QUESTION', 'RESEARCH_GOAL'])
-const SCENARIO_RELATIONS = new Set(['APPLIES_TO', 'USES'])
-const CONDITION_TYPES = new Set([
-  'DATASET',
-  'DATA',
-  'DATA_SOURCE',
-  'DATA_COLLECTION',
-  'DATA_PROCESSING',
-  'DATA_SPLIT',
-  'EXPERIMENT',
-  'EXPERIMENT_CONFIG',
-  'METRIC',
-])
-const PERFORMANCE_TYPES = new Set(['EXPERIMENT_RESULT', 'FINDING'])
-const ADVANTAGE_TYPES = new Set(['CONTRIBUTION', 'FINDING'])
-const LIMITATION_TYPES = new Set(['LIMITATION'])
 
 const graph = ref<KnowledgeGraph | null>(null)
 const loading = ref(true)
@@ -188,18 +128,11 @@ const timelineEntries = ref<TimelineEntry[]>([])
 const timelineLoading = ref(false)
 const timelineCache = new Map<number, { year: number | null; papers: TimelinePaper[] }>()
 
-const compareVisible = ref(false)
-const compareIds = ref<number[]>([])
-const compareData = ref<Record<number, MethodCompareData>>({})
-const compareLoading = ref(false)
-const compareError = ref('')
-
 let graphRequest = 0
 let nodeDetailRequest = 0
 let edgeDetailRequest = 0
 let contextRequest = 0
 let timelineRequest = 0
-let compareRequest = 0
 let resizeObserver: ResizeObserver | null = null
 const paperLoading = new Set<number>()
 
@@ -311,21 +244,6 @@ const displayEdges = computed<GraphEdge[]>(() => {
 const { positions, hiddenLabelIds, layoutRevision, relayout, startDrag, dragTo, endDrag } =
   useGraphLayout(displayNodes, displayEdges, layout, canvasSize)
 
-const typeOptions = METHOD_KNOWLEDGE_TYPES.map((type) => ({
-  value: type,
-  label: nodeTypeLabel(type),
-}))
-const relationOptions = METHOD_RELATION_TYPES.map((type) => ({
-  value: type,
-  label: relationLabel(type),
-}))
-const nodeOptions = computed(() =>
-  allNodes.value.map((node) => ({
-    value: node.id,
-    label: `${node.title} · ${nodeTypeLabel(node.knowledgeType)}`,
-  })),
-)
-
 const legendGroups = computed(() =>
   KNOWLEDGE_TYPE_GROUPS.map((group) => ({
     ...group,
@@ -405,95 +323,6 @@ const timelineGroups = computed<TimelineGroup[]>(() => {
   return result
 })
 
-const compareColumns = computed<CompareColumn[]>(() =>
-  compareIds.value
-    .map((id) => {
-      const node = allNodes.value.find((item) => item.id === id)
-      return node ? { id, title: shortTitle(node.title, 18) } : null
-    })
-    .filter((column): column is CompareColumn => column !== null),
-)
-
-const COMPARE_DIMENSIONS: CompareDimension[] = [
-  {
-    key: 'idea',
-    label: '核心思想（知识描述）',
-    source: 'detail',
-    resolve: (data) =>
-      data.detail?.content?.trim() ? [data.detail.content.trim()] : [],
-  },
-  {
-    key: 'papers',
-    label: '来源论文',
-    source: 'detail',
-    resolve: (data) => sourcePaperTexts(data.detail),
-  },
-  {
-    key: 'structure',
-    label: '模型结构',
-    source: 'context',
-    resolve: (data) => contextItems(data, STRUCTURE_TYPES),
-  },
-  {
-    key: 'feature',
-    label: '特征提取方式',
-    source: 'context',
-    resolve: (data) => contextItems(data, FEATURE_TYPES),
-  },
-  {
-    key: 'optimization',
-    label: '优化策略',
-    source: 'context',
-    resolve: (data) => contextItems(data, OPTIMIZATION_TYPES),
-  },
-  {
-    key: 'problem',
-    label: '适用问题',
-    source: 'context',
-    resolve: (data) => contextItems(data, PROBLEM_TYPES),
-  },
-  {
-    key: 'scenario',
-    label: '使用场景',
-    source: 'context',
-    resolve: (data) => contextItems(data, null, SCENARIO_RELATIONS),
-  },
-  {
-    key: 'condition',
-    label: '实验条件',
-    source: 'context',
-    resolve: (data) => contextItems(data, CONDITION_TYPES),
-  },
-  {
-    key: 'performance',
-    label: '性能表现',
-    source: 'context',
-    resolve: (data) => contextItems(data, PERFORMANCE_TYPES),
-  },
-  {
-    key: 'prosCons',
-    label: '优势与局限',
-    source: 'context',
-    resolve: (data) => prosConsItems(data),
-  },
-  {
-    key: 'relations',
-    label: '技术关系',
-    source: 'context',
-    resolve: (data) => contextItems(data, TECH_NEIGHBOR_TYPES),
-  },
-]
-
-const compareRows = computed<CompareRow[]>(() =>
-  COMPARE_DIMENSIONS.map((dimension) => {
-    const cells: Record<number, string[]> = {}
-    compareColumns.value.forEach((column) => {
-      cells[column.id] = compareCellTexts(dimension, compareData.value[column.id])
-    })
-    return { key: dimension.key, label: dimension.label, cells }
-  }),
-)
-
 function nodeTypeLabel(type: string): string {
   return KNOWLEDGE_TYPE_LABELS[type] ?? type
 }
@@ -520,10 +349,6 @@ function resolveError(error: unknown, fallback: string): string {
   return isApiError(error) && error.message ? error.message : fallback
 }
 
-function shortTitle(title: string, max: number): string {
-  return title.length > max ? `${title.slice(0, max)}…` : title
-}
-
 function paperTitle(paperId: number | null | undefined): string {
   if (!paperId) {
     return '未知文献'
@@ -533,80 +358,6 @@ function paperTitle(paperId: number | null | undefined): string {
     projectPapers.value.find((paper) => paper.paperId === paperId)?.title ??
     `文献 #${paperId}`
   )
-}
-
-function sourcePaperTexts(detail: KnowledgeItem | null): string[] {
-  if (!detail) {
-    return []
-  }
-  const ids = [
-    ...new Set(
-      detail.sources
-        .map((source) => source.paperId)
-        .filter((id): id is number => typeof id === 'number'),
-    ),
-  ]
-  return ids.map((id) => paperTitle(id))
-}
-
-function contextItems(
-  data: MethodCompareData,
-  types: Set<string> | null,
-  relationTypes?: Set<string>,
-): string[] {
-  const nodeMap = new Map(data.contextNodes.map((node) => [node.id, node]))
-  const seen = new Set<string>()
-  const result: string[] = []
-  data.contextEdges.forEach((edge) => {
-    if (relationTypes && !relationTypes.has(edge.relationType)) {
-      return
-    }
-    if (edge.sourceId !== data.id && edge.targetId !== data.id) {
-      return
-    }
-    const otherId = edge.sourceId === data.id ? edge.targetId : edge.sourceId
-    const other = nodeMap.get(otherId)
-    if (!other || other.id === data.id) {
-      return
-    }
-    if (types && !types.has(other.knowledgeType)) {
-      return
-    }
-    const direction = edge.sourceId === data.id ? '→' : '←'
-    const text = `${relationLabel(edge.relationType)} ${direction} ${other.title}`
-    if (!seen.has(text)) {
-      seen.add(text)
-      result.push(text)
-    }
-  })
-  return result
-}
-
-function prosConsItems(data: MethodCompareData): string[] {
-  return [
-    ...contextItems(data, ADVANTAGE_TYPES).map((text) => `优势/贡献：${text}`),
-    ...contextItems(data, LIMITATION_TYPES).map((text) => `局限：${text}`),
-  ]
-}
-
-function compareCellTexts(
-  dimension: CompareDimension,
-  data: MethodCompareData | undefined,
-): string[] {
-  if (!data) {
-    return compareLoading.value ? ['加载中…'] : ['文献未明确说明']
-  }
-  if (data.detailFailed && data.contextFailed) {
-    return ['加载失败']
-  }
-  if (dimension.source === 'detail' && data.detailFailed) {
-    return ['加载失败']
-  }
-  if (dimension.source === 'context' && data.contextFailed) {
-    return ['关联加载失败']
-  }
-  const items = dimension.resolve(data)
-  return items.length > 0 ? items : ['文献未明确说明']
 }
 
 function contextLinksOf(types: Set<string>): GraphLink[] {
@@ -811,55 +562,6 @@ async function loadTimeline(): Promise<void> {
   }
 }
 
-async function loadCompareData(): Promise<void> {
-  const ids = [...compareIds.value]
-  const request = ++compareRequest
-  if (!props.projectId || ids.length === 0) {
-    compareData.value = {}
-    compareLoading.value = false
-    compareError.value = ''
-    return
-  }
-  compareLoading.value = true
-  compareError.value = ''
-  try {
-    const results = await Promise.all(
-      ids.map(async (id): Promise<MethodCompareData> => {
-        const [detailResult, contextResult] = await Promise.allSettled([
-          fetchKnowledge(id),
-          fetchKnowledgeGraph(props.projectId, { view: 'overview', nodeId: id, depth: 1 }),
-        ])
-        return {
-          id,
-          detail: detailResult.status === 'fulfilled' ? detailResult.value : null,
-          detailFailed: detailResult.status === 'rejected',
-          contextNodes:
-            contextResult.status === 'fulfilled' ? contextResult.value.nodes : [],
-          contextEdges:
-            contextResult.status === 'fulfilled' ? contextResult.value.edges : [],
-          contextFailed: contextResult.status === 'rejected',
-        }
-      }),
-    )
-    if (request !== compareRequest) {
-      return
-    }
-    const data: Record<number, MethodCompareData> = {}
-    results.forEach((item) => {
-      data[item.id] = item
-    })
-    compareData.value = data
-  } catch (error) {
-    if (request === compareRequest) {
-      compareError.value = resolveError(error, '方法比较数据加载失败，请稍后重试')
-    }
-  } finally {
-    if (request === compareRequest) {
-      compareLoading.value = false
-    }
-  }
-}
-
 function selectNode(id: number): void {
   selectedNodeId.value = id
   selectedEdgeId.value = null
@@ -876,19 +578,6 @@ function selectEdge(id: number): void {
 function clearSelection(): void {
   selectedNodeId.value = null
   selectedEdgeId.value = null
-}
-
-function handleNodeSearchChange(value: unknown): void {
-  if (typeof value === 'number') {
-    selectNode(value)
-  } else {
-    clearSelection()
-  }
-}
-
-function handleRelationChange(value: unknown): void {
-  relationTypeFilter.value =
-    typeof value === 'string' ? (value as KnowledgeRelationType) : ''
 }
 
 function handleNodeDrag(id: number, x: number, y: number): void {
@@ -927,18 +616,6 @@ function openSourcePage(
 
 function openKnowledgeDetail(id: number): void {
   void router.push({ name: 'knowledge-detail', params: { id } })
-}
-
-function openCompare(): void {
-  if (compareIds.value.length === 0) {
-    const selected =
-      selectedNodeId.value !== null &&
-      allNodes.value.some((node) => node.id === selectedNodeId.value)
-        ? [selectedNodeId.value]
-        : allNodes.value.slice(0, 2).map((node) => node.id)
-    compareIds.value = selected
-  }
-  compareVisible.value = true
 }
 
 watch(selectedNodeId, async (id) => {
@@ -1025,25 +702,11 @@ watch(
   { immediate: true },
 )
 
-watch(compareVisible, (visible) => {
-  if (visible) {
-    void loadCompareData()
-  }
-})
-
-watch(compareIds, () => {
-  if (compareVisible.value) {
-    void loadCompareData()
-  }
-})
-
 watch(
   () => props.projectId,
   () => {
     contextCache.clear()
     timelineCache.clear()
-    compareData.value = {}
-    compareIds.value = []
     timelineEntries.value = []
     void loadProjectPapers()
     void loadGraph()
@@ -1108,94 +771,6 @@ onUnmounted(() => {
               演进时间线
             </button>
           </div>
-          <el-popover placement="bottom-end" :width="320" trigger="click">
-            <template #reference>
-              <el-button size="small">筛选</el-button>
-            </template>
-            <div class="filter-panel">
-              <p class="filter-title">技术方法筛选</p>
-              <el-input
-                v-model="keyword"
-                size="small"
-                placeholder="搜索方法名称"
-                clearable
-              />
-              <el-select
-                v-model="knowledgeTypeFilter"
-                class="filter-select"
-                placeholder="实体类型"
-                clearable
-              >
-                <el-option
-                  v-for="option in typeOptions"
-                  :key="option.value"
-                  :value="option.value"
-                  :label="option.label"
-                />
-              </el-select>
-              <el-select
-                :model-value="relationTypeFilter"
-                class="filter-select"
-                placeholder="关系类型"
-                clearable
-                @change="handleRelationChange"
-              >
-                <el-option
-                  v-for="option in relationOptions"
-                  :key="option.value"
-                  :value="option.value"
-                  :label="option.label"
-                />
-              </el-select>
-              <el-select
-                :model-value="selectedNodeId"
-                class="filter-select"
-                placeholder="定位方法节点"
-                filterable
-                clearable
-                @change="handleNodeSearchChange"
-              >
-                <el-option
-                  v-for="option in nodeOptions"
-                  :key="option.value"
-                  :value="option.value"
-                  :label="option.label"
-                />
-              </el-select>
-              <div v-if="mode === 'network'" class="filter-row">
-                <span class="toolbar-label">布局</span>
-                <div class="layout-switch">
-                  <button
-                    type="button"
-                    :class="{ 'is-active': layout === 'force' }"
-                    @click="layout = 'force'"
-                  >
-                    力导向
-                  </button>
-                  <button
-                    type="button"
-                    :class="{ 'is-active': layout === 'group' }"
-                    @click="layout = 'group'"
-                  >
-                    按类型聚类
-                  </button>
-                </div>
-              </div>
-              <div class="filter-row">
-                <el-checkbox v-model="hideUnrelated">仅显示关联</el-checkbox>
-                <el-checkbox v-model="showPendingEdges">显示待审核关系</el-checkbox>
-              </div>
-              <div class="filter-legend">
-                <span class="legend-item"><span class="legend-dot"></span>已审核</span>
-                <span class="legend-item"><span class="legend-dot is-pending"></span>待审核</span>
-                <span class="legend-item"><span class="legend-line"></span>已确认关系</span>
-                <span class="legend-item"><span class="legend-line is-pending"></span>待审核关系</span>
-              </div>
-            </div>
-          </el-popover>
-          <el-button size="small" :disabled="allNodes.length === 0" @click="openCompare">
-            方法比较
-          </el-button>
         </div>
       </div>
 
@@ -1215,8 +790,8 @@ onUnmounted(() => {
         <template v-else-if="mode === 'network'">
           <div v-if="displayNodes.length === 0" class="state-card">
             <EmptyState
-              title="没有符合筛选条件的方法"
-              description="请调整关键词、实体类型或关系类型筛选"
+              title="暂无可显示的方法"
+              description="当前项目没有可展示的技术方法节点"
             />
           </div>
           <GraphCanvas
@@ -1240,6 +815,25 @@ onUnmounted(() => {
             @drag-end="endDrag"
             @relayout="relayout"
           />
+          <div class="canvas-layout-switch">
+            <span class="layout-switch-label">布局</span>
+            <div class="layout-switch">
+              <button
+                type="button"
+                :class="{ 'is-active': layout === 'force' }"
+                @click="layout = 'force'"
+              >
+                力导向
+              </button>
+              <button
+                type="button"
+                :class="{ 'is-active': layout === 'group' }"
+                @click="layout = 'group'"
+              >
+                按类型聚类
+              </button>
+            </div>
+          </div>
         </template>
         <div v-else class="timeline-panel">
           <div v-if="timelineLoading" class="state-card">
@@ -1248,7 +842,7 @@ onUnmounted(() => {
           <div v-else-if="timelineGroups.length === 0" class="state-card">
             <EmptyState
               title="暂无可排列的方法"
-              description="当前筛选范围没有方法节点，请调整关键词或类型筛选"
+              description="当前没有可展示的方法节点"
             />
           </div>
           <div v-else class="timeline">
@@ -1306,9 +900,6 @@ onUnmounted(() => {
                     : '待审核'
               }}
             </span>
-            <span class="tag" :class="{ 'is-published': selectedNode.published }">
-              {{ selectedNode.published ? '已发布' : '未发布' }}
-            </span>
           </div>
         </div>
         <div v-loading="nodeDetailLoading" class="panel-content">
@@ -1338,7 +929,6 @@ onUnmounted(() => {
             <el-button v-if="mode === 'timeline'" size="small" @click="focusInNetwork">
               在网络中定位
             </el-button>
-            <el-button size="small" @click="openCompare">方法比较</el-button>
           </div>
 
           <div class="panel-section">
@@ -1460,14 +1050,11 @@ onUnmounted(() => {
 
       <template v-else-if="selectedEdge">
         <div class="panel-head">
-          <span class="panel-eyebrow">技术关系</span>
-          <h3 class="panel-title">{{ relationLabel(selectedEdge.relationType) }}</h3>
-          <div class="panel-tags">
-            <span class="tag">{{ sourceTypeLabel(selectedEdge.sourceType) }}</span>
+          <div class="panel-head-title">
+            <h3 class="panel-title">技术关系：{{ relationLabel(selectedEdge.relationType) }}</h3>
             <span class="tag" :class="{ 'is-pending': selectedEdge.reviewStatus !== 'APPROVED' }">
               {{ selectedEdge.reviewStatus === 'APPROVED' ? '已确认' : '待审核' }}
             </span>
-            <span class="tag">{{ judgmentLabel(selectedEdge.judgmentType) }}</span>
           </div>
         </div>
         <div class="panel-content">
@@ -1488,7 +1075,6 @@ onUnmounted(() => {
           </div>
           <dl class="panel-meta">
             <div><dt>判断方式</dt><dd>{{ judgmentLabel(selectedEdge.judgmentType) }}</dd></div>
-            <div><dt>置信度</dt><dd>{{ selectedEdge.confidence ?? '—' }}</dd></div>
             <div><dt>来源类型</dt><dd>{{ sourceTypeLabel(selectedEdge.sourceType) }}</dd></div>
           </dl>
           <div class="panel-section">
@@ -1601,86 +1187,9 @@ onUnmounted(() => {
             不从名称或上下文推测时间。
           </p>
         </div>
-
-        <div class="panel-section">
-          <p class="panel-section-title">方法比较</p>
-          <p class="panel-note">
-            比较项只使用已抽取知识与关系；没有文献依据的项显示「文献未明确说明」，
-            数值性能需回到原文证据核对实验条件。
-          </p>
-        </div>
       </template>
     </aside>
   </div>
-
-  <el-dialog
-    v-model="compareVisible"
-    title="技术方法比较"
-    width="min(1080px, 94vw)"
-    top="6vh"
-  >
-    <div class="compare-toolbar">
-      <el-select
-        v-model="compareIds"
-        class="compare-select"
-        multiple
-        filterable
-        collapse-tags
-        :multiple-limit="COMPARE_LIMIT"
-        placeholder="选择要比较的方法"
-      >
-        <el-option
-          v-for="option in nodeOptions"
-          :key="option.value"
-          :value="option.value"
-          :label="option.label"
-        />
-      </el-select>
-      <span class="compare-hint">最多 {{ COMPARE_LIMIT }} 个</span>
-    </div>
-    <p class="compare-note">
-      比较项来自知识条目描述、知识关系与来源论文；没有文献依据时显示「文献未明确说明」，
-      系统不会自动补造。性能数值请结合实验条件与原文证据判断。
-    </p>
-    <p v-if="compareError" class="compare-error">{{ compareError }}</p>
-    <div v-loading="compareLoading" class="compare-body">
-      <el-table
-        v-if="compareColumns.length"
-        :data="compareRows"
-        size="small"
-        border
-        max-height="58vh"
-        class="compare-table"
-      >
-        <el-table-column label="比较项" width="128" fixed>
-          <template #default="{ row }">{{ row.label }}</template>
-        </el-table-column>
-        <el-table-column
-          v-for="column in compareColumns"
-          :key="column.id"
-          :label="column.title"
-          min-width="220"
-        >
-          <template #default="{ row }">
-            <div class="compare-cell">
-              <p
-                v-for="(item, index) in row.cells[column.id]"
-                :key="`${row.key}-${column.id}-${index}`"
-                class="compare-cell-text"
-              >
-                {{ item }}
-              </p>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-      <EmptyState
-        v-else
-        title="请选择方法"
-        description="选择一个或多个方法后，按比较项并列查看已抽取知识与关系"
-      />
-    </div>
-  </el-dialog>
 </template>
 
 <style scoped>
@@ -1773,41 +1282,21 @@ onUnmounted(() => {
   box-shadow: var(--shadow-xs);
 }
 
-.filter-panel {
+/* 布局切换浮于画布左下角，与综合探索视图保持一致 */
+.canvas-layout-switch {
+  position: absolute;
+  left: var(--space-3);
+  bottom: var(--space-3);
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.filter-title {
-  margin: 0 0 var(--space-1);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text-primary);
-}
-
-.filter-select {
-  width: 100%;
-}
-
-.filter-row {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  padding: 3px var(--space-2) 3px var(--space-3);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
 }
 
-.filter-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-  padding-top: var(--space-2);
-  border-top: 1px dashed var(--color-border);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-
-.toolbar-label {
+.canvas-layout-switch .layout-switch-label {
   font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }
@@ -1849,24 +1338,6 @@ onUnmounted(() => {
   border-radius: 50%;
   border: 1px solid var(--color-primary);
   background-color: var(--color-primary-soft);
-}
-
-.legend-dot.is-pending {
-  border-color: var(--color-border-strong);
-  border-style: dashed;
-  background-color: var(--color-bg-subtle);
-}
-
-.legend-line {
-  width: 18px;
-  height: 1.5px;
-  background-color: var(--color-primary-light-3);
-}
-
-.legend-line.is-pending {
-  height: 0;
-  background: none;
-  border-top: 1px dashed var(--color-border-strong);
 }
 
 .timeline-panel {
@@ -1995,6 +1466,19 @@ onUnmounted(() => {
   color: var(--color-text-primary);
 }
 
+/* 关系标题与状态标签同一行展示 */
+.panel-head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-3);
+}
+
+.panel-head-title .panel-title {
+  margin: 0;
+}
+
 .panel-tags {
   display: flex;
   flex-wrap: wrap;
@@ -2012,12 +1496,6 @@ onUnmounted(() => {
 
 .tag.is-pending {
   border-style: dashed;
-}
-
-.tag.is-published {
-  color: var(--color-success);
-  border-color: var(--color-success);
-  background-color: transparent;
 }
 
 .panel-content {
@@ -2235,56 +1713,6 @@ onUnmounted(() => {
   width: 16px;
   height: 3px;
   border-radius: 1px;
-}
-
-.compare-toolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.compare-select {
-  flex: 1;
-}
-
-.compare-hint {
-  flex-shrink: 0;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-
-.compare-note {
-  margin: var(--space-3) 0 var(--space-2);
-  padding: var(--space-3);
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-base);
-  color: var(--color-text-tertiary);
-  background-color: var(--color-bg-subtle);
-  border-radius: var(--radius-md);
-}
-
-.compare-error {
-  margin: 0 0 var(--space-2);
-  font-size: var(--font-size-sm);
-  color: var(--color-warning);
-}
-
-.compare-body {
-  min-height: 220px;
-}
-
-.compare-cell {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.compare-cell-text {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-base);
-  color: var(--color-text-secondary);
-  white-space: pre-wrap;
 }
 
 @media (max-width: 760px) {

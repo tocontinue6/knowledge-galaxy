@@ -7,6 +7,7 @@ import { fetchPaper, updatePaper } from '@/api/paper'
 import { isApiError } from '@/request/error'
 import type { Paper, PaperUpdatePayload } from '@/types/paper'
 import { formatDateTime } from '@/utils/format'
+import BackLink from '@/components/common/BackLink.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
@@ -201,7 +202,7 @@ function backToLiterature(): void {
           <p class="page-desc">文献元数据为所有关联项目共享，修改后对所有项目生效。</p>
         </div>
         <div class="header-actions">
-          <el-button size="small" @click="backToLiterature">返回文献列表</el-button>
+          <BackLink label="返回文献列表" @click="backToLiterature" />
           <el-tooltip
             :disabled="canRead"
             content="解析完成后可阅读"

@@ -5,10 +5,7 @@ import type {
   CrossPaperExploreResult,
   GraphImportPayload,
   GraphImportResult,
-  GraphPathExploreResult,
   GraphQueryOptions,
-  GraphVersion,
-  GraphVersionCompare,
   KnowledgeGraph,
   KnowledgeRelation,
   KnowledgeRelationCreatePayload,
@@ -39,20 +36,6 @@ export function fetchKnowledgeGraph(
 /** 指定实体出现的图谱视图（跨图谱跳转复用同一实体 ID） */
 export function fetchKnowledgeGraphViews(knowledgeId: number): Promise<string[]> {
   return http.get<string[]>(`/v1/knowledge/${knowledgeId}/graph-views`)
-}
-
-/** 两个实体之间的已审核关系路径，后端限制深度与路径数量 */
-export function fetchGraphPaths(
-  projectId: number,
-  sourceId: number,
-  targetId: number,
-  maxDepth = 4,
-  maxPaths = 5,
-): Promise<GraphPathExploreResult> {
-  return http.get<GraphPathExploreResult>(
-    `/v1/projects/${projectId}/knowledge/graph/paths`,
-    { sourceId, targetId, maxDepth, maxPaths },
-  )
 }
 
 /** 跨论文探索：按明确关系分组，不做语义相似推断 */
@@ -134,70 +117,6 @@ export function rejectKnowledgeRelation(
   note: string,
 ): Promise<KnowledgeRelation> {
   return http.post<KnowledgeRelation>(`/v1/knowledge/relations/${relationId}/reject`, { note })
-}
-
-/** 创建知识图谱版本快照 */
-export function createGraphVersion(
-  projectId: number,
-  changeNote?: string | null,
-): Promise<GraphVersion> {
-  return http.post<GraphVersion>(`/v1/projects/${projectId}/knowledge/graph/versions`, {
-    changeNote: changeNote ?? null,
-  })
-}
-
-/** 知识图谱版本列表 */
-export function fetchGraphVersions(projectId: number): Promise<GraphVersion[]> {
-  return http.get<GraphVersion[]>(`/v1/projects/${projectId}/knowledge/graph/versions`)
-}
-
-/** 对比两个图谱版本 */
-export function compareGraphVersions(
-  projectId: number,
-  fromId: number,
-  toId: number,
-): Promise<GraphVersionCompare> {
-  return http.get<GraphVersionCompare>(
-    `/v1/projects/${projectId}/knowledge/graph/versions/compare`,
-    { fromId, toId },
-  )
-}
-
-/** 恢复到指定图谱版本（后端会先自动备份当前图谱） */
-export function restoreGraphVersion(
-  projectId: number,
-  versionId: number,
-): Promise<GraphVersion> {
-  return http.post<GraphVersion>(
-    `/v1/projects/${projectId}/knowledge/graph/versions/${versionId}/restore`,
-  )
-}
-
-/** 发布指定版本快照（同项目仅保留一个已发布版本） */
-export function publishGraphVersion(
-  projectId: number,
-  versionId: number,
-): Promise<GraphVersion> {
-  return http.post<GraphVersion>(
-    `/v1/projects/${projectId}/knowledge/graph/versions/${versionId}/publish`,
-  )
-}
-
-/** 创建并发布当前图谱基线快照 */
-export function publishCurrentGraph(
-  projectId: number,
-  changeNote?: string | null,
-): Promise<GraphVersion> {
-  return http.post<GraphVersion>(`/v1/projects/${projectId}/knowledge/graph/versions/publish`, {
-    changeNote: changeNote ?? null,
-  })
-}
-
-/** 当前已发布版本（未发布时为 null） */
-export function fetchPublishedGraphVersion(projectId: number): Promise<GraphVersion | null> {
-  return http.get<GraphVersion | null>(
-    `/v1/projects/${projectId}/knowledge/graph/versions/published`,
-  )
 }
 
 /** 批量审核候选关系：只处理待审核关系，驳回必须填写原因 */

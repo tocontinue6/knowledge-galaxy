@@ -24,6 +24,12 @@ type IconName =
   | 'report'
   | 'import'
   | 'path'
+  | 'check'
+  | 'clock'
+  | 'edit'
+  | 'more'
+  | 'flag'
+  | 'trash'
 
 const props = defineProps<{ name: IconName; size?: number }>()
 
@@ -49,6 +55,12 @@ const PATHS: Record<IconName, string[]> = {
   report: ['M6 3h9l4 4v14H6z', 'M15 3v4h4', 'M9 12h7', 'M9 16h7', 'M9 8h2'],
   import: ['M12 3v11', 'M8 10l4 4 4-4', 'M4 17v4h16v-4'],
   path: ['M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', 'M18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', 'M8 17c4-2 2-6 8-6'],
+  check: ['M5 12.5l4.5 4.5L19 7.5'],
+  clock: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M12 7.5V12l3 2'],
+  edit: ['M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z', 'M14.5 5.5l3 3'],
+  more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
+  flag: ['M12 4l9 16H3z', 'M12 10v4', 'M12 17h.01'],
+  trash: ['M4 7h16', 'M9 7V5h6v2', 'M6 7l1 13h10l1-13', 'M10 11v6', 'M14 11v6'],
 }
 
 const paths = computed(() => PATHS[props.name] ?? [])

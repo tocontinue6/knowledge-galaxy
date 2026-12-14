@@ -26,13 +26,12 @@ const props = defineProps<{
   focusNodeIds?: number[]
   /** 聚焦的连线集合（两端都在聚焦集合内） */
   focusEdgeIds?: number[]
-  /** 关系路径高亮的节点与关系，用于探索结果回显 */
-  pathNodeIds?: number[]
-  pathEdgeIds?: number[]
   /** 布局碰撞检测判定需要隐藏的标签 */
   hiddenLabelIds?: number[]
   /** 布局版本号：变化时自动把全部节点适配到可视区域 */
   layoutRevision?: number
+  /** 是否处于全屏查看状态，用于切换按钮图标与提示 */
+  fullscreen?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -43,6 +42,7 @@ const emit = defineEmits<{
   (event: 'drag-start', id: number): void
   (event: 'drag-end'): void
   (event: 'relayout'): void
+  (event: 'toggle-fullscreen'): void
 }>()
 
 const svgRef = ref<SVGSVGElement | null>(null)
@@ -115,12 +115,9 @@ const levels = computed(() => computeNodeLevels(props.nodes, props.edges))
 
 const focusNodeSet = computed(() => new Set(props.focusNodeIds ?? []))
 const focusEdgeSet = computed(() => new Set(props.focusEdgeIds ?? []))
-const pathNodeSet = computed(() => new Set(props.pathNodeIds ?? []))
-const pathEdgeSet = computed(() => new Set(props.pathEdgeIds ?? []))
 const hiddenLabelSet = computed(() => new Set(props.hiddenLabelIds ?? []))
 const hasFocus = computed(() => focusNodeSet.value.size > 0 || focusEdgeSet.value.size > 0)
-const hasPath = computed(() => pathNodeSet.value.size > 0 || pathEdgeSet.value.size > 0)
-/** 缩放较小时或节点较多时收起常驻标签，悬停、选中、邻接与路径节点仍显示 */
+/** 缩放较小时或节点较多时收起常驻标签，悬停、选中与邻接节点仍显示 */
 const suppressLabels = computed(
   () => props.shape !== 'card' && (props.nodes.length > 60 || transform.value.k < 0.5),
 )
@@ -145,11 +142,9 @@ const nodeClass = (node: GraphNode): Record<string, boolean> => ({
   'is-selected': props.selectedNodeId === node.id,
   'is-neighbor': hasFocus.value && focusNodeSet.value.has(node.id)
     && props.selectedNodeId !== node.id,
-  'is-path': pathNodeSet.value.has(node.id),
   'is-label-hidden': hiddenLabelSet.value.has(node.id),
-  'is-dimmed': (hasFocus.value || hasPath.value)
-    && !focusNodeSet.value.has(node.id)
-    && !pathNodeSet.value.has(node.id),
+  'is-dimmed': hasFocus.value
+    && !focusNodeSet.value.has(node.id),
 })
 
 /** 边颜色与线型按关系类型区分，对称关系（相关/冲突）用双箭头 */
@@ -169,10 +164,8 @@ const edgeClass = (edge: GraphEdge): Record<string, boolean> => ({
   'is-pending': edge.reviewStatus !== 'APPROVED',
   'is-selected': props.selectedEdgeId === edge.id,
   'is-related': hasFocus.value && focusEdgeSet.value.has(edge.id) && props.selectedEdgeId !== edge.id,
-  'is-path': pathEdgeSet.value.has(edge.id),
-  'is-dimmed': (hasFocus.value || hasPath.value)
-    && !focusEdgeSet.value.has(edge.id)
-    && !pathEdgeSet.value.has(edge.id),
+  'is-dimmed': hasFocus.value
+    && !focusEdgeSet.value.has(edge.id),
   'is-hierarchy': edge.relationType === 'PART_OF' || edge.relationType === 'PREREQUISITE',
 })
 
@@ -462,6 +455,28 @@ defineExpose({ zoomBy, resetView, fitToContent, getSvgElement })
     </svg>
 
     <div class="zoom-controls">
+      <button
+        type="button"
+        class="fullscreen-toggle"
+        :aria-label="props.fullscreen ? '退出全屏' : '全屏查看图谱'"
+        :title="props.fullscreen ? '退出全屏' : '全屏查看图谱'"
+        @click="emit('toggle-fullscreen')"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path v-if="props.fullscreen" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+          <path v-else d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+        </svg>
+      </button>
       <button type="button" aria-label="放大" title="放大" @click="zoomBy(1.2)">+</button>
       <button type="button" aria-label="缩小" title="缩小" @click="zoomBy(0.8)">−</button>
       <button type="button" aria-label="适配视图" title="适配视图" @click="resetView">⤢</button>
@@ -520,26 +535,6 @@ defineExpose({ zoomBy, resetView, fitToContent, getSvgElement })
 
 .edge.is-related line {
   stroke-width: 2.4;
-}
-
-/* 关系路径高亮：保留探索结果在主画布上的空间线索 */
-.edge.is-path line {
-  stroke-width: 3.2;
-  filter: drop-shadow(0 0 2px var(--edge-color, var(--color-primary)));
-}
-
-.edge.is-path.is-dimmed {
-  opacity: 1;
-}
-
-.node.is-path circle,
-.node.is-path .node-card rect {
-  stroke-width: 3;
-  filter: drop-shadow(0 0 5px var(--node-color, var(--color-primary)));
-}
-
-.node.is-path.is-dimmed {
-  opacity: 1;
 }
 
 .node.is-neighbor circle {
@@ -681,7 +676,7 @@ defineExpose({ zoomBy, resetView, fitToContent, getSvgElement })
   font-weight: var(--font-weight-medium);
 }
 
-/* 大图谱或缩小视图时隐藏常驻标签，避免拥挤；悬停、选中、邻接或路径节点仍显示 */
+/* 大图谱或缩小视图时隐藏常驻标签，避免拥挤；悬停、选中与邻接节点仍显示 */
 .graph-svg.is-label-suppressed .node-label {
   opacity: 0;
   transition: opacity var(--duration-base) var(--ease-standard);
@@ -689,8 +684,7 @@ defineExpose({ zoomBy, resetView, fitToContent, getSvgElement })
 
 .graph-svg.is-label-suppressed .node:hover .node-label,
 .graph-svg.is-label-suppressed .node.is-selected .node-label,
-.graph-svg.is-label-suppressed .node.is-neighbor .node-label,
-.graph-svg.is-label-suppressed .node.is-path .node-label {
+.graph-svg.is-label-suppressed .node.is-neighbor .node-label {
   opacity: 1;
 }
 
@@ -702,8 +696,7 @@ defineExpose({ zoomBy, resetView, fitToContent, getSvgElement })
 
 .node.is-label-hidden:hover .node-label,
 .node.is-label-hidden.is-selected .node-label,
-.node.is-label-hidden.is-neighbor .node-label,
-.node.is-label-hidden.is-path .node-label {
+.node.is-label-hidden.is-neighbor .node-label {
   opacity: 1;
 }
 
@@ -729,6 +722,12 @@ defineExpose({ zoomBy, resetView, fitToContent, getSvgElement })
   border: none;
   border-radius: var(--radius-sm);
   cursor: pointer;
+}
+
+.zoom-controls .fullscreen-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .zoom-controls button:hover {

@@ -5,7 +5,6 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { deleteKnowledge, fetchProjectKnowledge } from '@/api/knowledge'
 import { isApiError } from '@/request/error'
 import { usePagination } from '@/composables/usePagination'
-import { useKnowledgeSourceCounts } from '@/composables/useKnowledgeSourceCounts'
 import type { KnowledgeItem, KnowledgeReviewStatus, KnowledgeType } from '@/types/knowledge'
 import StateWrapper from '@/components/common/StateWrapper.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -36,7 +35,6 @@ const isDev = import.meta.env.DEV
 const retrievalVisible = ref(false)
 
 const { pageNum, pageSize, total, applyPage } = usePagination()
-const { sourceCounts, loadSourceCounts } = useKnowledgeSourceCounts()
 
 const isEmpty = computed(
   () => !loading.value && !errorMessage.value && records.value.length === 0,
@@ -62,8 +60,6 @@ async function loadKnowledge(): Promise<void> {
     })
     records.value = result.records
     applyPage(result)
-    // 来源数按行补齐，不阻塞列表主体渲染
-    void loadSourceCounts(result.records)
   } catch (error) {
     records.value = []
     errorMessage.value = resolveErrorMessage(error, '知识列表加载失败，请稍后重试')
@@ -212,7 +208,6 @@ async function handleRemove(item: KnowledgeItem): Promise<void> {
         </template>
         <KnowledgeTable
           :records="records"
-          :source-counts="sourceCounts"
           @view="openDetail"
           @edit="openEdit"
           @remove="handleRemove"

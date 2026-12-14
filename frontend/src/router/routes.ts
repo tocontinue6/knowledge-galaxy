@@ -12,6 +12,10 @@ declare module 'vue-router' {
     requiresAdmin?: boolean
     /** 沉浸式页面：隐藏顶栏与内容留白，由页面自行铺满工作区 */
     immersive?: boolean
+    /** 页面自带主标题时隐藏顶栏标题，避免重复 */
+    hideTopbarTitle?: boolean
+    /** 顶栏面包屑：有值时顶栏展示面包屑并替代页面标题 */
+    breadcrumb?: Array<{ label: string; to?: string }>
   }
 }
 
@@ -51,7 +55,7 @@ export const routes: RouteRecordRaw[] = [
         path: 'dashboard',
         name: 'dashboard',
         component: () => import('@/views/dashboard/DashboardView.vue'),
-        meta: { title: '仪表盘' },
+        meta: { title: '仪表盘', hideTopbarTitle: true },
       },
       {
         path: 'projects',
@@ -75,7 +79,14 @@ export const routes: RouteRecordRaw[] = [
         path: 'literature/:paperId',
         name: 'literature-detail',
         component: () => import('@/views/literature/PaperDetailView.vue'),
-        meta: { title: '文献详情' },
+        meta: {
+          title: '文献详情',
+          breadcrumb: [
+            { label: '工作台', to: '/dashboard' },
+            { label: '文献总览', to: '/literature' },
+            { label: '文献详情' },
+          ],
+        },
       },
       {
         path: 'knowledge',
@@ -87,7 +98,14 @@ export const routes: RouteRecordRaw[] = [
         path: 'knowledge/:id',
         name: 'knowledge-detail',
         component: () => import('@/views/knowledge/KnowledgeDetailView.vue'),
-        meta: { title: '知识详情' },
+        meta: {
+          title: '知识详情',
+          breadcrumb: [
+            { label: '工作台', to: '/dashboard' },
+            { label: '知识库', to: '/knowledge' },
+            { label: '知识详情' },
+          ],
+        },
       },
       {
         path: 'graph',
@@ -111,7 +129,14 @@ export const routes: RouteRecordRaw[] = [
         path: 'reports/:id',
         name: 'report-detail',
         component: () => import('@/views/reports/ReportDetailView.vue'),
-        meta: { title: '报告详情' },
+        meta: {
+          title: '报告详情',
+          breadcrumb: [
+            { label: '工作台', to: '/dashboard' },
+            { label: '分析报告', to: '/reports' },
+            { label: '报告详情' },
+          ],
+        },
       },
       {
         path: 'assistant',
@@ -123,7 +148,14 @@ export const routes: RouteRecordRaw[] = [
         path: 'assistant/:conversationId',
         name: 'assistant-conversation',
         component: () => import('@/views/assistant/AssistantView.vue'),
-        meta: { title: '对话' },
+        meta: {
+          title: '对话',
+          breadcrumb: [
+            { label: '工作台', to: '/dashboard' },
+            { label: '对话助手', to: '/assistant' },
+            { label: '对话' },
+          ],
+        },
       },
       {
         path: 'notifications',
@@ -195,38 +227,80 @@ export const routes: RouteRecordRaw[] = [
         path: 'tasks/:id',
         name: 'task-detail',
         component: () => import('@/views/tasks/TaskDetailView.vue'),
-        meta: { title: '任务详情' },
+        meta: {
+          title: '任务详情',
+          breadcrumb: [
+            { label: '工作台', to: '/dashboard' },
+            { label: '任务中心', to: '/tasks' },
+            { label: '任务详情' },
+          ],
+        },
       },
       { path: 'settings', redirect: '/settings/account' },
       {
         path: 'settings/account',
         name: 'settings-account',
         component: () => import('@/views/settings/AccountView.vue'),
-        meta: { title: '账户设置' },
+        meta: {
+          title: '账户设置',
+          breadcrumb: [
+            { label: '工作台', to: '/dashboard' },
+            { label: '设置', to: '/settings/account' },
+            { label: '账户设置' },
+          ],
+        },
       },
       {
         path: 'settings/security',
         name: 'settings-security',
         component: () => import('@/views/settings/SecurityView.vue'),
-        meta: { title: '安全设置' },
+        meta: {
+          title: '安全设置',
+          breadcrumb: [
+            { label: '工作台', to: '/dashboard' },
+            { label: '设置', to: '/settings/account' },
+            { label: '安全设置' },
+          ],
+        },
       },
       {
         path: 'settings/ai',
         name: 'settings-ai',
         component: () => import('@/views/settings/AiSettingsView.vue'),
-        meta: { title: 'AI 设置' },
+        meta: {
+          title: 'AI 设置',
+          breadcrumb: [
+            { label: '工作台', to: '/dashboard' },
+            { label: '设置', to: '/settings/account' },
+            { label: 'AI 设置' },
+          ],
+        },
       },
       {
         path: 'settings/shortcuts',
         name: 'settings-shortcuts',
         component: () => import('@/views/settings/ShortcutSettingsView.vue'),
-        meta: { title: '快捷键设置' },
+        meta: {
+          title: '快捷键设置',
+          breadcrumb: [
+            { label: '工作台', to: '/dashboard' },
+            { label: '设置', to: '/settings/account' },
+            { label: '快捷键设置' },
+          ],
+        },
       },
       {
         path: 'settings/data',
         name: 'settings-data',
         component: () => import('@/views/settings/DataSettingsView.vue'),
-        meta: { title: '数据设置' },
+        meta: {
+          title: '数据设置',
+          breadcrumb: [
+            { label: '工作台', to: '/dashboard' },
+            { label: '设置', to: '/settings/account' },
+            { label: '数据设置' },
+          ],
+        },
       },
     ],
   },

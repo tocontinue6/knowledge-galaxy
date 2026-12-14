@@ -33,9 +33,6 @@ let request = 0
 const views = computed(() =>
   GRAPH_VIEWS.filter((view) => viewKeys.value.includes(view.key)),
 )
-const otherViews = computed(() =>
-  views.value.filter((view) => view.key !== props.currentView),
-)
 
 watch(
   () => props.knowledgeId,
@@ -91,27 +88,20 @@ function openView(view: GraphViewKey): void {
     <p class="graph-views-title">所属图谱</p>
     <p v-if="loading" class="graph-views-hint">正在加载所属图谱…</p>
     <p v-else-if="errorMessage" class="graph-views-hint">{{ errorMessage }}</p>
-    <p v-else-if="views.length === 0" class="graph-views-hint">暂无已发布图谱归属</p>
+    <p v-else-if="views.length === 0" class="graph-views-hint">暂无图谱归属</p>
     <template v-else>
       <div class="graph-view-chips">
-        <span
+        <button
           v-for="view in views"
           :key="view.key"
+          type="button"
           class="graph-view-chip"
           :class="{ 'is-current': view.key === currentView }"
-        >
-          {{ view.label }}<template v-if="view.key === currentView"> · 当前视图</template>
-        </span>
-      </div>
-      <div v-if="otherViews.length" class="graph-view-links">
-        <button
-          v-for="view in otherViews"
-          :key="view.key"
-          type="button"
-          class="graph-view-link"
+          :disabled="view.key === currentView"
+          :title="view.key === currentView ? '当前视图' : `切换到${view.label}`"
           @click="openView(view.key)"
         >
-          在{{ view.label }}中查看
+          {{ view.label }}<template v-if="view.key === currentView"> · 当前视图</template>
         </button>
       </div>
     </template>
@@ -120,7 +110,9 @@ function openView(view: GraphViewKey): void {
 
 <style scoped>
 .graph-views {
-  margin-top: var(--space-4);
+  margin-top: var(--space-5);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
 }
 
 .graph-views-title {
@@ -147,35 +139,30 @@ function openView(view: GraphViewKey): void {
 
 .graph-view-chip {
   padding: 2px var(--space-2);
+  font-family: inherit;
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
   background-color: var(--color-bg-subtle);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.graph-view-chip:not(.is-current) {
+  cursor: pointer;
+}
+
+.graph-view-chip:not(.is-current):hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
 }
 
 .graph-view-chip.is-current {
   color: var(--color-primary);
   border-color: var(--color-primary);
-}
-
-.graph-view-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-}
-
-.graph-view-link {
-  padding: 0;
-  font-size: var(--font-size-sm);
-  color: var(--color-primary);
-  background: transparent;
-  border: none;
-  cursor: pointer;
-}
-
-.graph-view-link:hover {
-  text-decoration: underline;
+  cursor: default;
 }
 </style>

@@ -118,7 +118,8 @@ const annotationForm = reactive<{ comment: string; color: AnnotationColor }>({
 /** 目录默认展开、助手抽屉默认收起，让正文占满阅读区 */
 const outlineVisible = ref(true)
 const assistantVisible = ref(false)
-const assistantTab = ref<'AI' | 'ANNOTATIONS'>('AI')
+/** 左侧面板：目录与标注共用同一位置，通过标题页签切换 */
+const sideTab = ref<'OUTLINE' | 'ANNOTATIONS'>('OUTLINE')
 
 /** AI 助手浮窗：独立于阅读布局，可拖动，位置记忆在本地 */
 const ASSISTANT_WIDTH = 380
@@ -225,6 +226,14 @@ const assistantStyle = computed(() => {
   return { left: `${position.left}px`, top: `${position.top}px` }
 })
 
+/** 顶栏「目录」按钮与快捷键共用：展开时回到目录页签，收起时保持上次页签 */
+function toggleOutlinePanel(): void {
+  if (!outlineVisible.value) {
+    sideTab.value = 'OUTLINE'
+  }
+  outlineVisible.value = !outlineVisible.value
+}
+
 /** 顶栏按钮提示同步展示当前快捷键，总开关或单条开关关闭时只显示动作名 */
 const outlineToggleTitle = computed(() => {
   const binding = shortcutSettings.bindings['reader.toggleOutline']
@@ -306,6 +315,28 @@ function scheduleProgressSave(): void {
   }, PROGRESS_SAVE_DELAY)
 }
 
+const savingProgress = ref(false)
+
+/** 手动记录进度：把当前页码写入项目内阅读进度，仪表盘据此展示上次阅读位置与完成度 */
+async function recordReadingProgress(): Promise<void> {
+  if (!projectId.value) {
+    ElMessage.warning('请从项目文献列表进入阅读器后再记录阅读进度')
+    return
+  }
+  savingProgress.value = true
+  try {
+    await updateProjectPaper(projectId.value, paperId.value, {
+      readingStatus: 'READING',
+      lastReadPage: pageNumber.value,
+    })
+    ElMessage.success(`已记录阅读进度：第 ${pageNumber.value} 页`)
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '记录阅读进度失败，请稍后重试'))
+  } finally {
+    savingProgress.value = false
+  }
+}
+
 /** 目录加载失败单独提示，不阻塞 PDF 阅读 */
 async function loadOutline(): Promise<void> {
   outlineLoading.value = true
@@ -320,7 +351,7 @@ async function loadOutline(): Promise<void> {
   }
 }
 
-/** 批注加载失败只影响右侧抽屉，不影响 PDF 阅读 */
+/** 批注加载失败只影响左侧标注页签，不影响 PDF 阅读 */
 async function loadAnnotations(): Promise<void> {
   if (!paperId.value) {
     return
@@ -414,11 +445,11 @@ async function submitAnnotation(): Promise<void> {
   }
 }
 
-/** 点击页内高亮：滚动到批注所在页，并在抽屉中打开批注列表 */
+/** 点击页内高亮：滚动到批注所在页，并在左侧面板切到标注页签 */
 function focusAnnotation(annotation: PaperAnnotation): void {
   activeAnnotationId.value = annotation.id
-  assistantVisible.value = true
-  assistantTab.value = 'ANNOTATIONS'
+  sideTab.value = 'ANNOTATIONS'
+  outlineVisible.value = true
   goToPage(annotation.pageNumber)
 }
 
@@ -575,7 +606,7 @@ function handleReaderShortcut(event: KeyboardEvent): void {
   }
   if (matchesShortcut(event, 'reader.toggleOutline')) {
     event.preventDefault()
-    outlineVisible.value = !outlineVisible.value
+    toggleOutlinePanel()
   }
 }
 
@@ -648,9 +679,18 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="panel-toggle"
+            title="记录当前页码为阅读进度"
+            :disabled="savingProgress"
+            @click="recordReadingProgress"
+          >
+            {{ savingProgress ? '记录中…' : '记录进度' }}
+          </button>
+          <button
+            type="button"
+            class="panel-toggle"
             :class="{ 'is-active': outlineVisible }"
             :title="outlineToggleTitle"
-            @click="outlineVisible = !outlineVisible"
+            @click="toggleOutlinePanel"
           >
             目录
           </button>
@@ -661,7 +701,7 @@ onBeforeUnmount(() => {
             :title="assistantToggleTitle"
             @click="assistantVisible = !assistantVisible"
           >
-            助手<span v-if="annotations.length" class="toggle-badge">{{ annotations.length }}</span>
+            助手
           </button>
         </div>
       </header>
@@ -669,14 +709,97 @@ onBeforeUnmount(() => {
       <div class="reader-stage">
         <transition name="outline-slide">
           <aside v-if="outlineVisible" class="reader-outline">
-            <PdfOutlinePanel
-              :items="outline"
-              :active-page="pageNumber"
-              :loading="outlineLoading"
-              :error="outlineError"
-              @select="goToPage"
-              @retry="loadOutline"
-            />
+            <header class="side-head">
+              <div class="side-tabs">
+                <button
+                  type="button"
+                  class="side-tab"
+                  :class="{ 'is-active': sideTab === 'OUTLINE' }"
+                  @click="sideTab = 'OUTLINE'"
+                >
+                  目录<span v-if="outline.length" class="side-tab-count">{{ outline.length }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="side-tab"
+                  :class="{ 'is-active': sideTab === 'ANNOTATIONS' }"
+                  @click="sideTab = 'ANNOTATIONS'"
+                >
+                  标注<span v-if="annotations.length" class="side-tab-count">{{ annotations.length }}</span>
+                </button>
+              </div>
+            </header>
+
+            <div v-show="sideTab === 'OUTLINE'" class="side-body">
+              <PdfOutlinePanel
+                :items="outline"
+                :active-page="pageNumber"
+                :loading="outlineLoading"
+                :error="outlineError"
+                @select="goToPage"
+                @retry="loadOutline"
+              />
+            </div>
+
+            <div v-show="sideTab === 'ANNOTATIONS'" class="side-body side-annotations">
+              <LoadingSkeleton v-if="annotationsLoading" :rows="4" />
+              <ErrorState
+                v-else-if="annotationsError"
+                :message="annotationsError"
+                @retry="loadAnnotations"
+              />
+              <EmptyState
+                v-else-if="annotations.length === 0"
+                title="暂无标注"
+                description="选中正文后点击任意色块即可留下彩色高亮"
+              />
+              <ul v-else class="annotation-list">
+                <li
+                  v-for="item in annotations"
+                  :key="item.id"
+                  class="annotation-item"
+                  :class="{ 'is-active': activeAnnotationId === item.id }"
+                  @click="focusAnnotation(item)"
+                >
+                  <div class="annotation-meta">
+                    <span class="annotation-color">
+                      <span
+                        class="color-dot"
+                        :style="{ backgroundColor: annotationColorOf(item.color).solid }"
+                      ></span>
+                      {{ annotationColorOf(item.color).label }}
+                    </span>
+                    <span class="annotation-page">第 {{ item.pageNumber }} 页</span>
+                  </div>
+                  <div
+                    v-if="item.quote"
+                    class="annotation-block annotation-quote-block"
+                    :style="{ borderLeftColor: annotationColorOf(item.color).solid }"
+                  >
+                    <span class="annotation-block-label">原文</span>
+                    <p class="annotation-quote" :title="item.quote">{{ item.quote }}</p>
+                  </div>
+                  <div v-if="item.comment" class="annotation-block annotation-note-block">
+                    <span class="annotation-block-label is-note">批注</span>
+                    <p class="annotation-comment">{{ item.comment }}</p>
+                  </div>
+                  <div class="annotation-actions">
+                    <el-button link type="primary" size="small" @click.stop="openEditAnnotation(item)">
+                      编辑
+                    </el-button>
+                    <el-button
+                      link
+                      type="danger"
+                      size="small"
+                      :loading="deletingAnnotationId === item.id"
+                      @click.stop="removeAnnotation(item)"
+                    >
+                      删除
+                    </el-button>
+                  </div>
+                </li>
+              </ul>
+            </div>
           </aside>
         </transition>
 
@@ -728,89 +851,20 @@ onBeforeUnmount(() => {
               title="按住拖动助手窗口"
               @mousedown="startAssistantDrag"
             >
-              <div class="drawer-tabs">
-                <button
-                  type="button"
-                  class="drawer-tab"
-                  :class="{ 'is-active': assistantTab === 'AI' }"
-                  @click="assistantTab = 'AI'"
-                >
-                  AI 助手
-                </button>
-                <button
-                  type="button"
-                  class="drawer-tab"
-                  :class="{ 'is-active': assistantTab === 'ANNOTATIONS' }"
-                  @click="assistantTab = 'ANNOTATIONS'"
-                >
-                  批注<span class="tab-count">{{ annotations.length }}</span>
-                </button>
-              </div>
+              <span class="drawer-grip" aria-hidden="true"></span>
               <button type="button" class="drawer-close" aria-label="收起" @click="assistantVisible = false">
                 ×
               </button>
             </header>
 
-            <div v-show="assistantTab === 'AI'" class="drawer-ai">
+            <div class="drawer-ai">
               <PdfAiPanel
                 ref="aiPanelRef"
                 :paper-id="paperId"
                 :page-number="pageNumber"
                 :project-id="projectId"
                 :selected-text="selectedText"
-                :rects="selection?.rects ?? []"
-                @jump-page="goToPage"
               />
-            </div>
-
-            <div v-show="assistantTab === 'ANNOTATIONS'" class="drawer-annotations">
-              <LoadingSkeleton v-if="annotationsLoading" :rows="4" />
-              <ErrorState
-                v-else-if="annotationsError"
-                :message="annotationsError"
-                @retry="loadAnnotations"
-              />
-              <EmptyState
-                v-else-if="annotations.length === 0"
-                title="暂无批注"
-                description="选中正文后点击任意色块即可留下彩色高亮"
-              />
-              <ul v-else class="annotation-list">
-                <li
-                  v-for="item in annotations"
-                  :key="item.id"
-                  class="annotation-item"
-                  :class="{ 'is-active': activeAnnotationId === item.id }"
-                  @click="focusAnnotation(item)"
-                >
-                  <div class="annotation-meta">
-                    <span class="annotation-color">
-                      <span
-                        class="color-dot"
-                        :style="{ backgroundColor: annotationColorOf(item.color).solid }"
-                      ></span>
-                      {{ annotationColorOf(item.color).label }}
-                    </span>
-                    <span class="annotation-page">第 {{ item.pageNumber }} 页</span>
-                  </div>
-                  <p v-if="item.quote" class="annotation-quote">{{ item.quote }}</p>
-                  <p v-if="item.comment" class="annotation-comment">{{ item.comment }}</p>
-                  <div class="annotation-actions">
-                    <el-button link type="primary" size="small" @click.stop="openEditAnnotation(item)">
-                      编辑
-                    </el-button>
-                    <el-button
-                      link
-                      type="danger"
-                      size="small"
-                      :loading="deletingAnnotationId === item.id"
-                      @click.stop="removeAnnotation(item)"
-                    >
-                      删除
-                    </el-button>
-                  </div>
-                </li>
-              </ul>
             </div>
           </aside>
         </transition>
@@ -992,24 +1046,15 @@ onBeforeUnmount(() => {
   background-color: rgba(255, 255, 255, 0.8);
 }
 
+.panel-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 .panel-toggle.is-active {
   color: #14130f;
   background-color: #fff;
   border-color: rgba(28, 32, 38, 0.28);
-}
-
-.toggle-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  font-family: var(--font-family-mono, monospace);
-  font-size: 9px;
-  color: #fff;
-  background-color: #2b2a26;
-  border-radius: 999px;
 }
 
 .reader-stage {
@@ -1021,11 +1066,70 @@ onBeforeUnmount(() => {
 }
 
 .reader-outline {
+  display: flex;
   flex: none;
+  flex-direction: column;
   width: 236px;
   overflow: hidden;
   background-color: #fbfaf6;
   border-right: 1px solid rgba(28, 32, 38, 0.08);
+}
+
+/* 左侧面板标题页签：目录与标注共用同一内容区，通过页签切换 */
+.side-head {
+  flex: none;
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  border-bottom: 1px solid rgba(28, 32, 38, 0.06);
+}
+
+.side-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background-color: rgba(28, 32, 38, 0.05);
+  border-radius: 8px;
+}
+
+.side-tab {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  color: #6b6455;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.side-tab.is-active {
+  color: #14130f;
+  background-color: #fff;
+  box-shadow: 0 1px 3px rgba(28, 32, 38, 0.1);
+}
+
+.side-tab-count {
+  font-family: var(--font-family-mono, monospace);
+  font-size: 9px;
+  color: #99917f;
+}
+
+.side-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.side-annotations {
+  padding: var(--space-2);
+  overflow: auto;
 }
 
 .reader-main {
@@ -1068,41 +1172,12 @@ onBeforeUnmount(() => {
   cursor: grabbing;
 }
 
-.drawer-tabs {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  background-color: rgba(28, 32, 38, 0.05);
-  border-radius: 8px;
-}
-
-.drawer-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 12px;
-  font-family: inherit;
-  font-size: 12px;
-  color: #6b6455;
-  cursor: pointer;
-  background: transparent;
-  border: none;
-  border-radius: 6px;
-  transition:
-    background-color var(--duration-fast) var(--ease-standard),
-    color var(--duration-fast) var(--ease-standard);
-}
-
-.drawer-tab.is-active {
-  color: #14130f;
-  background-color: #fff;
-  box-shadow: 0 1px 3px rgba(28, 32, 38, 0.1);
-}
-
-.tab-count {
-  font-family: var(--font-family-mono, monospace);
-  font-size: 9px;
-  color: #99917f;
+/* 拖动把手：细横条提示可按住标题栏移动浮窗 */
+.drawer-grip {
+  width: 32px;
+  height: 4px;
+  background-color: rgba(28, 32, 38, 0.18);
+  border-radius: 999px;
 }
 
 .drawer-close {
@@ -1119,15 +1194,10 @@ onBeforeUnmount(() => {
   color: #2b2a26;
 }
 
-.drawer-ai,
-.drawer-annotations {
+.drawer-ai {
   flex: 1;
   min-height: 0;
   overflow: auto;
-}
-
-.drawer-annotations {
-  padding: var(--space-2);
 }
 
 .annotation-list {
@@ -1181,17 +1251,55 @@ onBeforeUnmount(() => {
   border-radius: 50%;
 }
 
+/* 原文与批注分区展示：原文降级为灰色短引用，批注作为阅读重点放大 */
+.annotation-block {
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  margin-top: var(--space-2);
+  border-left: 3px solid transparent;
+  border-radius: 0 6px 6px 0;
+}
+
+.annotation-note-block {
+  background-color: #eef5fb;
+  border-left-color: #4a86b8;
+}
+
+.annotation-block-label {
+  display: inline-block;
+  margin-bottom: 2px;
+  font-size: 10px;
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.08em;
+  color: #a39b8b;
+}
+
+.annotation-block-label.is-note {
+  color: #2f6c9e;
+}
+
 .annotation-quote,
 .annotation-comment {
-  margin: var(--space-1) 0 0;
-  font-size: var(--font-size-sm);
-  line-height: 1.6;
-  color: #5f584a;
+  margin: 0;
   overflow-wrap: anywhere;
 }
 
+/* 原文只保留少量引用：灰色小字，最多两行，完整内容见悬停提示 */
+.annotation-quote {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #8f887b;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* 批注是用户自己的内容：字号更大、颜色更深，形成阅读重点 */
 .annotation-comment {
-  color: #2b2a26;
+  font-size: 15px;
+  font-weight: var(--font-weight-medium);
+  line-height: 1.65;
+  color: #1d567f;
 }
 
 .annotation-actions {

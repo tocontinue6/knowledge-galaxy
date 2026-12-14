@@ -38,10 +38,6 @@ function levelOf(item: OutlineItem): number {
 
 <template>
   <section class="outline-panel">
-    <header class="outline-head">
-      <span class="outline-title">目录</span>
-      <span v-if="items.length" class="outline-count">{{ items.length }}</span>
-    </header>
     <div class="outline-body">
       <LoadingSkeleton v-if="loading" :rows="6" />
       <ErrorState v-else-if="error" :message="error" @retry="emit('retry')" />
@@ -76,32 +72,10 @@ function levelOf(item: OutlineItem): number {
   min-height: 0;
 }
 
-.outline-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  padding: var(--space-4) var(--space-4) var(--space-2);
-}
-
-.outline-title {
-  font-family: var(--font-family-mono, monospace);
-  font-size: 10px;
-  font-weight: var(--font-weight-medium);
-  letter-spacing: 0.18em;
-  color: #99917f;
-  text-transform: uppercase;
-}
-
-.outline-count {
-  font-family: var(--font-family-mono, monospace);
-  font-size: 10px;
-  color: #b9b3a6;
-}
-
 .outline-body {
   flex: 1;
   min-height: 0;
-  padding: 0 var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-2) var(--space-4);
   overflow: auto;
 }
 

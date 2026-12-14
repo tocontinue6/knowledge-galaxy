@@ -56,11 +56,14 @@ export function buildFolderTree(folders: Folder[]): FolderTreeNode[] {
 }
 
 /** 组装带根节点的树，id=0 的根节点对应项目根目录，供树组件直接渲染 */
-export function buildFolderTreeWithRoot(folders: Folder[]): FolderTreeNode[] {
+export function buildFolderTreeWithRoot(
+  folders: Folder[],
+  rootName: string = ROOT_FOLDER_NAME,
+): FolderTreeNode[] {
   return [
     {
       id: ROOT_FOLDER_ID,
-      name: ROOT_FOLDER_NAME,
+      name: rootName,
       parentId: -1,
       sortOrder: 0,
       children: buildFolderTree(folders),

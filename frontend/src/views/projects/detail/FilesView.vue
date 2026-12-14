@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchProjectFiles, moveFile, removeFile, retryFile } from '@/api/file'
 import { fetchFolders } from '@/api/folder'
 import { fetchPaperByFile } from '@/api/paper'
+import { fetchProject } from '@/api/project'
 import { isApiError, ResultCode } from '@/request/error'
 import { usePagination } from '@/composables/usePagination'
 import type { FileItem, FileUploadResult, Folder } from '@/types/file'
@@ -38,12 +39,15 @@ const openingFileId = ref<number | null>(null)
 const { pageNum, pageSize, total, applyPage } = usePagination()
 
 const projectId = computed(() => Number(route.params.id ?? 0))
+/** 项目名称用作根目录展示名，加载完成前回落到“根目录” */
+const projectName = ref('')
+const rootFolderName = computed(() => projectName.value || ROOT_FOLDER_NAME)
 const isEmpty = computed(() => !loading.value && !errorMessage.value && records.value.length === 0)
 const currentFolderName = computed(() => {
   if (currentFolderId.value === ROOT_FOLDER_ID) {
-    return ROOT_FOLDER_NAME
+    return rootFolderName.value
   }
-  return folders.value.find((folder) => folder.id === currentFolderId.value)?.name ?? ROOT_FOLDER_NAME
+  return folders.value.find((folder) => folder.id === currentFolderId.value)?.name ?? rootFolderName.value
 })
 
 function resolveErrorMessage(error: unknown, fallback: string): string {
@@ -56,6 +60,16 @@ async function loadFolders(): Promise<void> {
   } catch (error) {
     folders.value = []
     ElMessage.error(resolveErrorMessage(error, '文件夹加载失败，请稍后重试'))
+  }
+}
+
+/** 根目录展示项目名称，取不到时沿用默认“根目录” */
+async function loadProjectName(): Promise<void> {
+  try {
+    const project = await fetchProject(projectId.value)
+    projectName.value = project.name
+  } catch {
+    projectName.value = ''
   }
 }
 
@@ -96,6 +110,7 @@ watch(keyword, () => {
 })
 
 onMounted(() => {
+  void loadProjectName()
   void loadFolders()
   void loadFiles()
 })
@@ -227,11 +242,28 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
   <section class="files-page">
     <header class="page-header">
       <div class="header-main">
-        <button type="button" class="back-link" @click="router.push('/projects')">
-          <NavIcon name="arrow" :size="14" class="back-icon" />
-          <span>返回项目</span>
-        </button>
-        <span class="page-eyebrow">Library</span>
+        <nav class="breadcrumb" aria-label="面包屑">
+          <RouterLink to="/dashboard" class="breadcrumb-link">
+            <svg
+              class="breadcrumb-home"
+              viewBox="0 0 24 24"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z" />
+            </svg>
+            工作台
+          </RouterLink>
+          <span class="breadcrumb-sep" aria-hidden="true">›</span>
+          <RouterLink to="/projects" class="breadcrumb-link">项目</RouterLink>
+          <span class="breadcrumb-sep" aria-hidden="true">›</span>
+          <span class="breadcrumb-current" aria-current="page">项目文献</span>
+        </nav>
         <h2 class="page-title">项目文献</h2>
         <p class="page-desc">上传 PDF 即可入库阅读，单文件不超过 50MB；目录非空时无法删除。</p>
       </div>
@@ -256,6 +288,7 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
           v-model:selected-id="currentFolderId"
           :project-id="projectId"
           :folders="folders"
+          :root-name="rootFolderName"
           @changed="handleFolderChanged"
         />
       </el-card>
@@ -366,6 +399,7 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
       :project-id="projectId"
       :folders="folders"
       :default-folder-id="currentFolderId"
+      :root-name="rootFolderName"
       @uploaded="handleUploaded"
     />
 
@@ -373,6 +407,7 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
       v-model:visible="moveVisible"
       title="移动文件"
       :folders="folders"
+      :root-name="rootFolderName"
       :current-id="movingFile?.folderId ?? ROOT_FOLDER_ID"
       @confirm="handleMoveConfirm"
     />
@@ -417,34 +452,35 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
   min-width: 0;
 }
 
-.back-link {
-  display: inline-flex;
-  align-self: flex-start;
+.breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
-  padding: 0;
+  gap: 6px;
   font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
-  cursor: pointer;
-  background: none;
-  border: none;
+}
+
+.breadcrumb-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-text-secondary);
+  text-decoration: none;
   transition: color var(--duration-fast) var(--ease-standard);
 }
 
-.back-link:hover {
+.breadcrumb-link:hover {
+  color: var(--color-primary);
+}
+
+.breadcrumb-home {
+  flex: none;
+}
+
+.breadcrumb-current {
+  font-weight: var(--font-weight-medium);
   color: var(--color-text-primary);
-}
-
-.back-icon {
-  transform: rotate(180deg);
-}
-
-.page-eyebrow {
-  font-family: var(--font-family-mono);
-  font-size: 10px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--color-text-tertiary);
 }
 
 .page-title {

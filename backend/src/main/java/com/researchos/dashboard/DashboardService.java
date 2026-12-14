@@ -44,6 +44,7 @@ public class DashboardService {
                 dashboardMapper.countPendingKnowledge(userId),
                 dashboardMapper.countRunningTasks(userId),
                 recentProjects,
-                dashboardMapper.listPendingTasks(userId));
+                dashboardMapper.listPendingTasks(userId),
+                dashboardMapper.findLastReading(userId));
     }
 }

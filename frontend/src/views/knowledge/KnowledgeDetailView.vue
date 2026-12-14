@@ -8,7 +8,6 @@ import {
   deleteKnowledge,
   fetchKnowledge,
   fetchKnowledgeHistory,
-  rejectKnowledge,
 } from '@/api/knowledge'
 import { isApiError } from '@/request/error'
 import type { KnowledgeItem, KnowledgeSource } from '@/types/knowledge'
@@ -16,18 +15,14 @@ import type { CorrectionHistoryItem } from '@/types/correction'
 import type { KnowledgeRelation } from '@/types/graph'
 import { RELATION_TYPE_LABELS } from '@/types/graph'
 import { fetchKnowledgeRelations } from '@/api/graph'
-import { formatDateTime } from '@/utils/format'
 import { knowledgeTypeLabel, sourceTypeLabel } from '@/utils/knowledge'
 import StateWrapper from '@/components/common/StateWrapper.vue'
+import NavIcon from '@/components/layout/NavIcon.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
-import KnowledgeReviewTag from '@/components/knowledge/KnowledgeReviewTag.vue'
 import KnowledgeFormDialog from '@/components/knowledge/KnowledgeFormDialog.vue'
 import CorrectionHistoryDrawer from '@/components/correction/CorrectionHistoryDrawer.vue'
 import ReportDialog from '@/components/moderation/ReportDialog.vue'
-
-/** 驳回原因长度上限，与后端 review_note 字段保持一致 */
-const MAX_NOTE_LENGTH = 500
 
 const route = useRoute()
 const router = useRouter()
@@ -41,14 +36,10 @@ const loading = ref(true)
 const errorMessage = ref('')
 const approving = ref(false)
 const formVisible = ref(false)
-const rejectVisible = ref(false)
-const rejectReason = ref('')
 const historyVisible = ref(false)
 const historyLoading = ref(false)
 const historyItems = ref<CorrectionHistoryItem[]>([])
 const reportVisible = ref(false)
-const rejectError = ref('')
-const rejecting = ref(false)
 
 /** 来源项目由跳转参数带入，直接返回项目知识库列表更符合操作路径 */
 const backTarget = computed<RouteLocationRaw>(() =>
@@ -58,8 +49,8 @@ const backTarget = computed<RouteLocationRaw>(() =>
 )
 
 const sources = computed<KnowledgeSource[]>(() => item.value?.sources ?? [])
-const canApprove = computed(() => item.value !== null && item.value.reviewStatus !== 'APPROVED')
-const canReject = computed(() => item.value !== null && item.value.reviewStatus !== 'REJECTED')
+/** 已通过审核的知识才允许被 AI 检索 */
+const aiRetrievable = computed(() => item.value?.reviewStatus === 'APPROVED')
 
 function resolveErrorMessage(error: unknown, fallback: string): string {
   return isApiError(error) && error.message ? error.message : fallback
@@ -86,7 +77,7 @@ function goBack(): void {
   void router.push(backTarget.value)
 }
 
-/** 通过：直接调用，后端会把知识从待审核推进到检索范围 */
+/** 通过：后端把知识推进到已审核，随后进入 AI 检索范围 */
 async function handleApprove(): Promise<void> {
   if (approving.value || item.value === null) {
     return
@@ -102,35 +93,7 @@ async function handleApprove(): Promise<void> {
   }
 }
 
-function openReject(): void {
-  rejectReason.value = ''
-  rejectError.value = ''
-  rejectVisible.value = true
-}
-
-/** 驳回：前端先校验原因必填，后端仍会兜底返回 42200 */
-async function submitReject(): Promise<void> {
-  if (rejecting.value || item.value === null) {
-    return
-  }
-  const reason = rejectReason.value.trim()
-  if (!reason) {
-    rejectError.value = '驳回必须填写原因'
-    return
-  }
-  rejecting.value = true
-  rejectError.value = ''
-  try {
-    item.value = await rejectKnowledge(item.value.id, reason)
-    rejectVisible.value = false
-    ElMessage.success('已驳回，驳回原因已记录')
-  } catch (error) {
-    rejectError.value = resolveErrorMessage(error, '驳回失败，请稍后重试')
-  } finally {
-    rejecting.value = false
-  }
-}
-
+/** 编辑：AI 生成结果不合理时，用户直接修改并由后端记录编辑历史 */
 function openEdit(): void {
   formVisible.value = true
 }
@@ -174,10 +137,6 @@ function openSourcePage(source: KnowledgeSource): void {
   })
 }
 
-function confidenceText(value: number | null): string {
-  return value === null ? '—' : value.toFixed(2)
-}
-
 function relationLabel(relation: KnowledgeRelation): string {
   return RELATION_TYPE_LABELS[relation.relationType] ?? relation.relationType
 }
@@ -211,6 +170,17 @@ function openRelatedKnowledge(relation: KnowledgeRelation): void {
   void router.push({ name: 'knowledge-detail', params: { id: targetId } })
 }
 
+/** 更多操作菜单：举报与删除收敛到「…」下拉，避免头部按钮过多 */
+function handleMoreCommand(command: string | number | object): void {
+  if (command === 'report') {
+    reportVisible.value = true
+    return
+  }
+  if (command === 'delete') {
+    void handleRemove()
+  }
+}
+
 async function openHistory(): Promise<void> {
   historyVisible.value = true
   historyLoading.value = true
@@ -218,7 +188,7 @@ async function openHistory(): Promise<void> {
   try {
     historyItems.value = await fetchKnowledgeHistory(knowledgeId.value)
   } catch (error) {
-    ElMessage.error(isApiError(error) && error.message ? error.message : '纠错历史加载失败')
+    ElMessage.error(isApiError(error) && error.message ? error.message : '编辑历史加载失败')
   } finally {
     historyLoading.value = false
   }
@@ -229,18 +199,39 @@ async function openHistory(): Promise<void> {
   <section class="knowledge-detail">
     <header class="page-header">
       <div class="header-main">
-        <el-button link type="primary" @click="goBack">返回知识列表</el-button>
         <h2 class="page-title">{{ item?.title ?? '知识详情' }}</h2>
       </div>
       <div v-if="item" class="header-actions">
-        <el-button type="success" plain :loading="approving" :disabled="!canApprove" @click="handleApprove">
+        <span v-if="aiRetrievable" class="reviewed-pill">
+          <NavIcon name="check" :size="14" />
+          已审核
+        </span>
+        <el-button v-else type="success" plain :loading="approving" @click="handleApprove">
           通过
         </el-button>
-        <el-button type="danger" plain :disabled="!canReject" @click="openReject">驳回</el-button>
-        <el-button @click="openEdit">编辑</el-button>
-        <el-button @click="openHistory">纠错历史</el-button>
-        <el-button link type="danger" @click="reportVisible = true">举报</el-button>
-        <el-button link type="danger" @click="handleRemove">删除</el-button>
+        <el-button class="action-button" @click="openHistory">
+          <NavIcon name="clock" :size="14" />
+          编辑历史
+        </el-button>
+        <el-button class="action-button" type="primary" @click="openEdit">
+          <NavIcon name="edit" :size="14" />
+          编辑知识
+        </el-button>
+        <el-dropdown trigger="click" @command="handleMoreCommand">
+          <button type="button" class="more-button" title="更多操作">
+            <NavIcon name="more" :size="16" />
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="report">
+                <span class="menu-item"><NavIcon name="flag" :size="14" />举报</span>
+              </el-dropdown-item>
+              <el-dropdown-item command="delete" divided>
+                <span class="menu-item is-danger"><NavIcon name="trash" :size="14" />删除</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
     </header>
 
@@ -263,12 +254,13 @@ async function openHistory(): Promise<void> {
       <template v-if="item">
         <el-card shadow="never" class="detail-card">
           <div class="status-row">
-            <KnowledgeReviewTag :status="item.reviewStatus" :show-note="false" />
+            <el-tag :type="aiRetrievable ? 'success' : 'warning'" size="small" effect="plain">
+              {{ aiRetrievable ? 'AI 可检索' : 'AI 不可检索' }}
+            </el-tag>
             <el-tag type="info" size="small" effect="plain">
               {{ knowledgeTypeLabel(item.knowledgeType) }}
             </el-tag>
             <span class="meta-text">来源：{{ sourceTypeLabel(item.sourceType) }}</span>
-            <span class="meta-text">置信度：{{ confidenceText(item.confidence) }}</span>
             <span v-if="item.researchField" class="meta-text">研究领域：{{ item.researchField }}</span>
           </div>
 
@@ -290,17 +282,6 @@ async function openHistory(): Promise<void> {
             title="该知识已被驳回，不参与 AI 检索"
             :description="item.reviewNote ? `驳回原因：${item.reviewNote}` : '未填写驳回原因'"
           />
-          <el-alert
-            v-else
-            class="review-alert"
-            type="success"
-            :closable="false"
-            show-icon
-            title="已通过审核，该知识已进入 AI 检索范围"
-            :description="item.reviewNote ? `审核意见：${item.reviewNote}` : undefined"
-          />
-
-          <pre class="knowledge-content">{{ item.content }}</pre>
 
           <div class="tag-row">
             <span class="meta-label">标签</span>
@@ -312,16 +293,7 @@ async function openHistory(): Promise<void> {
             <span v-else class="meta-text">暂无标签</span>
           </div>
 
-          <div class="meta-row">
-            <span class="meta-text">创建时间：{{ formatDateTime(item.createdAt) }}</span>
-            <span class="meta-text">更新时间：{{ formatDateTime(item.updatedAt) }}</span>
-            <span v-if="item.reviewedAt" class="meta-text">
-              审核时间：{{ formatDateTime(item.reviewedAt) }}
-            </span>
-            <span v-if="item.reviewedBy !== null" class="meta-text">
-              审核人编号：{{ item.reviewedBy }}
-            </span>
-          </div>
+          <div class="knowledge-content">{{ item.content }}</div>
         </el-card>
 
         <el-card shadow="never" class="detail-card">
@@ -386,30 +358,6 @@ async function openHistory(): Promise<void> {
       </template>
     </StateWrapper>
 
-    <el-dialog v-model="rejectVisible" title="驳回知识" width="520px" :close-on-click-modal="false">
-      <el-alert
-        v-if="rejectError"
-        class="form-alert"
-        :title="rejectError"
-        type="error"
-        :closable="false"
-        show-icon
-      />
-      <p class="dialog-desc">驳回原因会记录在知识条目上，便于后续修改后重新提交审核。</p>
-      <el-input
-        v-model="rejectReason"
-        type="textarea"
-        :rows="4"
-        :maxlength="MAX_NOTE_LENGTH"
-        show-word-limit
-        placeholder="请填写驳回原因，例如：结论与证据不一致，需补充原文引用"
-      />
-      <template #footer>
-        <el-button @click="rejectVisible = false">取消</el-button>
-        <el-button type="danger" :loading="rejecting" @click="submitReject">确认驳回</el-button>
-      </template>
-    </el-dialog>
-
     <KnowledgeFormDialog
       v-if="item"
       v-model:visible="formVisible"
@@ -420,7 +368,8 @@ async function openHistory(): Promise<void> {
 
     <CorrectionHistoryDrawer
       v-model:visible="historyVisible"
-      title="知识纠错历史"
+      title="知识编辑历史"
+      empty-text="暂无编辑历史"
       :loading="historyLoading"
       :items="historyItems"
     />
@@ -465,6 +414,56 @@ async function openHistory(): Promise<void> {
   gap: var(--space-2);
 }
 
+/* 已审核状态的胶囊标识：替换不可点击的「通过」按钮 */
+.reviewed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--color-success);
+  background-color: var(--el-color-success-light-9);
+  border: 1px solid rgba(92, 154, 125, 0.35);
+  border-radius: 999px;
+}
+
+.action-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.more-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.more-button:hover {
+  color: var(--color-text-primary);
+  border-color: var(--color-text-secondary);
+}
+
+.menu-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.menu-item.is-danger {
+  color: var(--color-danger);
+}
+
 .detail-card {
   margin-bottom: var(--space-4);
   border-radius: var(--radius-lg);
@@ -495,6 +494,8 @@ async function openHistory(): Promise<void> {
 .knowledge-content {
   margin: 0;
   padding: var(--space-4);
+  max-height: 70vh;
+  overflow: auto;
   font-family: var(--font-family-base);
   font-size: var(--font-size-base);
   line-height: var(--line-height-base);
@@ -503,6 +504,8 @@ async function openHistory(): Promise<void> {
   word-break: break-word;
   background-color: var(--color-bg-subtle);
   border-radius: var(--radius-md);
+  /* 长正文默认限高可滚动，右下角可上下拖动调整高度，便于查看全文 */
+  resize: vertical;
 }
 
 .tag-row {
@@ -510,14 +513,7 @@ async function openHistory(): Promise<void> {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  margin-top: var(--space-4);
-}
-
-.meta-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-  margin-top: var(--space-4);
+  margin-bottom: var(--space-3);
 }
 
 .card-header {
@@ -583,16 +579,6 @@ async function openHistory(): Promise<void> {
 }
 
 .relation-arrow {
-  color: var(--color-text-tertiary);
-}
-
-.form-alert {
-  margin-bottom: var(--space-3);
-}
-
-.dialog-desc {
-  margin: 0 0 var(--space-3);
-  font-size: var(--font-size-sm);
   color: var(--color-text-tertiary);
 }
 </style>

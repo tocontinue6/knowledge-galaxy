@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchKnowledgeGraph, fetchKnowledgeRelationDetail } from '@/api/graph'
 import { fetchKnowledge } from '@/api/knowledge'
-import { fetchPaper, fetchProjectPapers } from '@/api/paper'
+import { fetchPaper } from '@/api/paper'
 import { isApiError } from '@/request/error'
 import type { KnowledgeItem, KnowledgeSource } from '@/types/knowledge'
 import type {
@@ -14,7 +14,7 @@ import type {
   KnowledgeRelationType,
 } from '@/types/graph'
 import { KNOWLEDGE_TYPE_LABELS, RELATION_TYPE_LABELS } from '@/types/graph'
-import type { Paper, ProjectPaperItem } from '@/types/paper'
+import type { Paper } from '@/types/paper'
 import GraphCanvas from './GraphCanvas.vue'
 import GraphViewsSection from './GraphViewsSection.vue'
 import { KNOWLEDGE_TYPE_GROUPS, relationStyleOf } from './graphVisuals'
@@ -39,7 +39,6 @@ const emit = defineEmits<{
 }>()
 
 const router = useRouter()
-const PROJECT_PAPER_SIZE = 100
 const LITERATURE_TYPE_SET = new Set(LITERATURE_KNOWLEDGE_TYPES)
 const TOPIC_TYPES = new Set(['RESEARCH_TOPIC', 'RESEARCH_PROBLEM', 'RESEARCH_FIELD'])
 
@@ -60,7 +59,6 @@ const nodeDetailLoading = ref(false)
 const edgeDetail = ref<KnowledgeRelationDetail | null>(null)
 const edgeDetailLoading = ref(false)
 const papers = ref<Record<number, Paper>>({})
-const projectPapers = ref<ProjectPaperItem[]>([])
 const canvasWrapper = ref<HTMLElement | null>(null)
 const canvasSize = ref({ width: 900, height: 560 })
 
@@ -142,26 +140,6 @@ const displayEdges = computed<GraphEdge[]>(() => {
 const { positions, hiddenLabelIds, layoutRevision, relayout, startDrag, dragTo, endDrag } =
   useGraphLayout(displayNodes, displayEdges, layout, canvasSize)
 
-const typeOptions = LITERATURE_KNOWLEDGE_TYPES.map((type) => ({
-  value: type,
-  label: KNOWLEDGE_TYPE_LABELS[type] ?? type,
-}))
-const nodeOptions = computed(() =>
-  allNodes.value.map((node) => ({
-    value: node.id,
-    label: `${node.title} · ${nodeTypeLabel(node.knowledgeType)}`,
-  })),
-)
-const topicOptions = computed(() =>
-  allNodes.value.filter((node) => TOPIC_TYPES.has(node.knowledgeType)),
-)
-const paperOptions = computed(() =>
-  projectPapers.value.map((paper) => ({
-    value: paper.paperId,
-    label: `${paper.title}${paper.publicationYear ? ` · ${paper.publicationYear}` : ''}`,
-  })),
-)
-
 const legendGroups = computed(() =>
   KNOWLEDGE_TYPE_GROUPS.map((group) => ({
     ...group,
@@ -227,22 +205,6 @@ function judgmentLabel(type: string | null | undefined): string {
 
 function resolveError(error: unknown, fallback: string): string {
   return isApiError(error) && error.message ? error.message : fallback
-}
-
-async function loadProjectPapers(): Promise<void> {
-  if (!props.projectId) {
-    projectPapers.value = []
-    return
-  }
-  try {
-    const result = await fetchProjectPapers(props.projectId, {
-      pageNum: 1,
-      pageSize: PROJECT_PAPER_SIZE,
-    })
-    projectPapers.value = result.records
-  } catch {
-    projectPapers.value = []
-  }
 }
 
 async function loadGraph(): Promise<void> {
@@ -354,22 +316,6 @@ function clearSelection(): void {
   selectedEdgeId.value = null
 }
 
-function handleNodeSearchChange(value: unknown): void {
-  if (typeof value === 'number') {
-    selectNode(value)
-  } else {
-    clearSelection()
-  }
-}
-
-function handlePaperChange(value: unknown): void {
-  paperIdFilter.value = typeof value === 'number' ? value : null
-}
-
-function handleTopicChange(value: unknown): void {
-  topicFilterId.value = typeof value === 'number' ? value : null
-}
-
 function handleNodeDrag(id: number, x: number, y: number): void {
   dragTo(id, x, y)
 }
@@ -479,7 +425,6 @@ watch(showPendingEdges, () => {
 watch(
   () => props.projectId,
   () => {
-    void loadProjectPapers()
     void loadGraph()
   },
   { immediate: true },
@@ -519,113 +464,6 @@ onUnmounted(() => {
         <div class="toolbar-summary">
           <span class="toolbar-count">{{ displayNodes.length }} 节点 · {{ displayEdges.length }} 关系</span>
         </div>
-        <div class="toolbar-actions">
-          <el-popover placement="bottom-end" :width="300" trigger="click">
-            <template #reference>
-              <el-button size="small">筛选</el-button>
-            </template>
-            <div class="filter-panel">
-              <p class="filter-title">筛选</p>
-              <el-select
-                v-model="knowledgeTypeFilter"
-                class="filter-select"
-                placeholder="实体类型"
-                clearable
-              >
-                <el-option
-                  v-for="option in typeOptions"
-                  :key="option.value"
-                  :value="option.value"
-                  :label="option.label"
-                />
-              </el-select>
-              <el-select
-                :model-value="paperIdFilter"
-                class="filter-select"
-                placeholder="按论文筛选"
-                filterable
-                clearable
-                @change="handlePaperChange"
-              >
-                <el-option
-                  v-for="option in paperOptions"
-                  :key="option.value"
-                  :value="option.value"
-                  :label="option.label"
-                />
-              </el-select>
-              <el-select
-                :model-value="selectedNodeId"
-                class="filter-select"
-                placeholder="定位节点"
-                filterable
-                clearable
-                @change="handleNodeSearchChange"
-              >
-                <el-option
-                  v-for="option in nodeOptions"
-                  :key="option.value"
-                  :value="option.value"
-                  :label="option.label"
-                />
-              </el-select>
-              <el-select
-                :model-value="topicFilterId"
-                class="filter-select"
-                placeholder="按主题/问题聚焦"
-                filterable
-                clearable
-                @change="handleTopicChange"
-              >
-                <el-option
-                  v-for="node in topicOptions"
-                  :key="node.id"
-                  :value="node.id"
-                  :label="node.title"
-                />
-              </el-select>
-              <div class="filter-row">
-                <el-checkbox v-model="hideUnrelated">仅显示关联</el-checkbox>
-                <el-checkbox v-model="showPendingEdges">显示待审核关系</el-checkbox>
-              </div>
-              <div class="filter-row">
-                <span class="toolbar-label">布局</span>
-                <div class="layout-switch">
-                  <button
-                    type="button"
-                    :class="{ 'is-active': layout === 'semantic' }"
-                    @click="layout = 'semantic'"
-                  >
-                    语义分组
-                  </button>
-                  <button
-                    type="button"
-                    :class="{ 'is-active': layout === 'cluster' }"
-                    @click="layout = 'cluster'"
-                  >
-                    主题聚类
-                  </button>
-                  <button
-                    type="button"
-                    :class="{ 'is-active': layout === 'force' }"
-                    @click="layout = 'force'"
-                  >
-                    力导向
-                  </button>
-                </div>
-              </div>
-              <div class="filter-legend">
-                <span class="legend-item"><span class="legend-dot"></span>已审核</span>
-                <span class="legend-item"><span class="legend-dot is-pending"></span>待审核</span>
-                <span class="legend-item"><span class="legend-line"></span>已确认关系</span>
-                <span class="legend-item"><span class="legend-line is-pending"></span>待审核关系</span>
-              </div>
-            </div>
-          </el-popover>
-          <el-button size="small" @click="hideUnrelated = !hideUnrelated">
-            {{ hideUnrelated ? '全部' : '关联' }}
-          </el-button>
-        </div>
       </div>
       <div ref="canvasWrapper" class="canvas-wrapper">
       <div v-if="loading" class="state-card">
@@ -637,7 +475,7 @@ onUnmounted(() => {
       <div v-else-if="displayNodes.length === 0" class="state-card">
         <EmptyState
           title="暂无文献知识数据"
-          description="请先在知识库中审核通过文献知识，或调整实体类型与论文筛选条件"
+          description="请先在知识库中审核通过文献知识"
         />
       </div>
       <GraphCanvas
@@ -661,6 +499,32 @@ onUnmounted(() => {
         @drag-end="endDrag"
         @relayout="relayout"
       />
+      <div class="canvas-layout-switch">
+        <span class="layout-switch-label">布局</span>
+        <div class="layout-switch">
+          <button
+            type="button"
+            :class="{ 'is-active': layout === 'semantic' }"
+            @click="layout = 'semantic'"
+          >
+            语义分组
+          </button>
+          <button
+            type="button"
+            :class="{ 'is-active': layout === 'cluster' }"
+            @click="layout = 'cluster'"
+          >
+            主题聚类
+          </button>
+          <button
+            type="button"
+            :class="{ 'is-active': layout === 'force' }"
+            @click="layout = 'force'"
+          >
+            力导向
+          </button>
+        </div>
+      </div>
     </div>
     </div>
 
@@ -679,9 +543,6 @@ onUnmounted(() => {
                     ? '已驳回'
                     : '待审核'
               }}
-            </span>
-            <span class="tag" :class="{ 'is-published': selectedNode.published }">
-              {{ selectedNode.published ? '已发布' : '未发布' }}
             </span>
           </div>
         </div>
@@ -816,14 +677,11 @@ onUnmounted(() => {
 
       <template v-else-if="selectedEdge">
         <div class="panel-head">
-          <span class="panel-eyebrow">知识关系</span>
-          <h3 class="panel-title">{{ relationLabel(selectedEdge.relationType) }}</h3>
-          <div class="panel-tags">
-            <span class="tag">{{ sourceTypeLabel(selectedEdge.sourceType) }}</span>
+          <div class="panel-head-title">
+            <h3 class="panel-title">知识关系：{{ relationLabel(selectedEdge.relationType) }}</h3>
             <span class="tag" :class="{ 'is-pending': selectedEdge.reviewStatus !== 'APPROVED' }">
               {{ selectedEdge.reviewStatus === 'APPROVED' ? '已确认' : '待审核' }}
             </span>
-            <span class="tag">{{ judgmentLabel(selectedEdge.judgmentType) }}</span>
           </div>
         </div>
         <div class="panel-content">
@@ -852,7 +710,6 @@ onUnmounted(() => {
           </div>
           <dl class="panel-meta">
             <div><dt>判断方式</dt><dd>{{ judgmentLabel(selectedEdge.judgmentType) }}</dd></div>
-            <div><dt>置信度</dt><dd>{{ selectedEdge.confidence ?? '—' }}</dd></div>
             <div><dt>来源类型</dt><dd>{{ sourceTypeLabel(selectedEdge.sourceType) }}</dd></div>
           </dl>
           <div class="panel-section">
@@ -1043,48 +900,21 @@ onUnmounted(() => {
   text-overflow: ellipsis;
 }
 
-.toolbar-actions {
+/* 布局切换浮于画布左下角，与综合探索视图保持一致 */
+.canvas-layout-switch {
+  position: absolute;
+  left: var(--space-3);
+  bottom: var(--space-3);
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  flex-shrink: 0;
+  padding: 3px var(--space-2) 3px var(--space-3);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
 }
 
-.filter-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.filter-title {
-  margin: 0 0 var(--space-1);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text-primary);
-}
-
-.filter-select {
-  width: 100%;
-}
-
-.filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.filter-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-  padding-top: var(--space-2);
-  border-top: 1px dashed var(--color-border);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-
-.toolbar-label {
+.canvas-layout-switch .layout-switch-label {
   font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }
@@ -1128,24 +958,6 @@ onUnmounted(() => {
   background-color: var(--color-primary-soft);
 }
 
-.legend-dot.is-pending {
-  border-color: var(--color-border-strong);
-  border-style: dashed;
-  background-color: var(--color-bg-subtle);
-}
-
-.legend-line {
-  width: 18px;
-  height: 1.5px;
-  background-color: var(--color-primary-light-3);
-}
-
-.legend-line.is-pending {
-  height: 0;
-  background: none;
-  border-top: 1px dashed var(--color-border-strong);
-}
-
 .detail-panel {
   width: 380px;
   flex-shrink: 0;
@@ -1173,6 +985,19 @@ onUnmounted(() => {
   color: var(--color-text-primary);
 }
 
+/* 关系标题与状态标签同一行展示 */
+.panel-head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-3);
+}
+
+.panel-head-title .panel-title {
+  margin: 0;
+}
+
 .panel-tags {
   display: flex;
   flex-wrap: wrap;
@@ -1190,12 +1015,6 @@ onUnmounted(() => {
 
 .tag.is-pending {
   border-style: dashed;
-}
-
-.tag.is-published {
-  color: var(--color-success);
-  border-color: var(--color-success);
-  background-color: transparent;
 }
 
 .panel-content {

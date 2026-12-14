@@ -9,6 +9,8 @@ import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 const props = defineProps<{
   visible: boolean
   title?: string
+  /** 空态文案，知识条目改名「编辑历史」后与科研空白等场景区分 */
+  emptyText?: string
   loading: boolean
   items: CorrectionHistoryItem[]
 }>()
@@ -42,7 +44,7 @@ function entries(
     size="480px"
   >
     <LoadingSkeleton v-if="loading" :rows="4" />
-    <EmptyState v-else-if="items.length === 0" title="暂无纠错历史" />
+    <EmptyState v-else-if="items.length === 0" :title="emptyText || '暂无纠错历史'" />
     <ul v-else class="history-list">
       <li v-for="record in items" :key="record.id" class="history-item">
         <div class="history-head">

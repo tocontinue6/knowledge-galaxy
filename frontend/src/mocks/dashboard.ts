@@ -37,6 +37,7 @@ export function getDashboardSummary(): DashboardSummary {
     runningTaskCount: BASE_RUNNING_TASK_COUNT,
     recentProjects: listRecentProjectsMock(5),
     pendingTasks: pendingTasks.map((task) => ({ ...task })),
+    lastReading: null,
   }
 }
 

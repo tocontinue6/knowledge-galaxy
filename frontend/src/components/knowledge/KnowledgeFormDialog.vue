@@ -153,7 +153,7 @@ async function handleSubmit(): Promise<void> {
           correctionNote: correctionNote.value.trim() || null,
         })
       : await createKnowledge(props.projectId, buildCreatePayload(base))
-    ElMessage.success(isEdit.value ? '知识已保存，纠错历史已记录' : '已创建知识，当前为待审核状态')
+    ElMessage.success(isEdit.value ? '知识已保存，编辑历史已记录' : '已创建知识，当前为待审核状态')
     emit('saved', saved)
     dialogVisible.value = false
   } catch (error) {
@@ -240,7 +240,7 @@ function buildCreatePayload(base: {
           maxlength="500"
           placeholder="说明本次修正了什么，例如：AI 抽取结论与原文不一致"
         />
-        <p class="form-hint">编辑将标记为「已纠错」，修改前后的字段会写入纠错历史。</p>
+        <p class="form-hint">编辑将标记为「已纠错」，修改前后的字段会写入编辑历史。</p>
       </el-form-item>
 
       <template v-if="!isEdit">

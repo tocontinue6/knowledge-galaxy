@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { deleteKnowledge, fetchGlobalKnowledge } from '@/api/knowledge'
 import { fetchProjects } from '@/api/project'
 import { isApiError } from '@/request/error'
 import { usePagination } from '@/composables/usePagination'
-import { useKnowledgeSourceCounts } from '@/composables/useKnowledgeSourceCounts'
 import type { KnowledgeItem, KnowledgeReviewStatus, KnowledgeType } from '@/types/knowledge'
 import StateWrapper from '@/components/common/StateWrapper.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -20,13 +19,20 @@ import KnowledgeFormDialog from '@/components/knowledge/KnowledgeFormDialog.vue'
 const PROJECT_PAGE_SIZE = 100
 
 const router = useRouter()
+const route = useRoute()
+
+/** 支持从仪表盘「待审核知识」等处带 reviewStatus 直接进入已筛选列表 */
+function resolveInitialReviewStatus(): KnowledgeReviewStatus | '' {
+  const value = route.query.reviewStatus
+  return value === 'PENDING' || value === 'APPROVED' || value === 'REJECTED' ? value : ''
+}
 
 const records = ref<KnowledgeItem[]>([])
 const loading = ref(true)
 const errorMessage = ref('')
 const keyword = ref('')
 const knowledgeType = ref<KnowledgeType | ''>('')
-const reviewStatus = ref<KnowledgeReviewStatus | ''>('')
+const reviewStatus = ref<KnowledgeReviewStatus | ''>(resolveInitialReviewStatus())
 /** 项目筛选：0 表示全部项目 */
 const projectFilterId = ref(0)
 const projectOptions = ref<Array<{ id: number; name: string }>>([])
@@ -35,7 +41,6 @@ const formVisible = ref(false)
 const editingItem = ref<KnowledgeItem | null>(null)
 
 const { pageNum, pageSize, total, applyPage } = usePagination()
-const { sourceCounts, loadSourceCounts } = useKnowledgeSourceCounts()
 
 const isEmpty = computed(
   () => !loading.value && !errorMessage.value && records.value.length === 0,
@@ -85,7 +90,6 @@ async function loadKnowledge(): Promise<void> {
     })
     records.value = result.records
     applyPage(result)
-    void loadSourceCounts(result.records)
   } catch (error) {
     records.value = []
     errorMessage.value = resolveErrorMessage(error, '知识列表加载失败，请稍后重试')
@@ -164,10 +168,6 @@ async function handleRemove(item: KnowledgeItem): Promise<void> {
           汇总你名下项目的全部知识条目；待审核知识暂不参与 AI 检索，通过后才进入检索范围。
         </p>
       </div>
-      <div class="header-links">
-        <RouterLink to="/graph" class="header-link">知识图谱</RouterLink>
-        <RouterLink to="/insights" class="header-link">科研空白</RouterLink>
-      </div>
     </header>
 
     <el-card shadow="never" class="list-card">
@@ -198,7 +198,6 @@ async function handleRemove(item: KnowledgeItem): Promise<void> {
         </template>
         <KnowledgeTable
           :records="records"
-          :source-counts="sourceCounts"
           :project-names="projectNames"
           show-project
           @view="openDetail"
@@ -253,24 +252,6 @@ async function handleRemove(item: KnowledgeItem): Promise<void> {
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--color-text-tertiary);
-}
-
-.header-links {
-  display: flex;
-  gap: var(--space-2);
-}
-
-.header-link {
-  padding: var(--space-1) var(--space-3);
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-
-.header-link:hover {
-  color: var(--color-text-primary);
-  border-color: var(--color-border-strong);
 }
 
 .page-desc {

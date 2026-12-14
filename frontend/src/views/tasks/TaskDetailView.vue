@@ -7,6 +7,7 @@ import { isApiError } from '@/request/error'
 import { usePolling } from '@/composables/usePolling'
 import type { TaskItem } from '@/types/task'
 import StateWrapper from '@/components/common/StateWrapper.vue'
+import BackLink from '@/components/common/BackLink.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import TaskDetailPanel from './components/TaskDetailPanel.vue'
@@ -104,7 +105,7 @@ async function handleCancel(target: TaskItem): Promise<void> {
         <h2 class="page-title">任务详情</h2>
         <p class="page-desc">展示任务进度与失败原因，运行中任务每 3 秒自动刷新。</p>
       </div>
-      <el-button @click="goBack">返回任务列表</el-button>
+      <BackLink label="返回任务列表" @click="goBack" />
     </header>
 
     <el-card shadow="never" class="detail-card">

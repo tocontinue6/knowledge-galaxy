@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { ChatMessage, CitationItem, GlossaryHit } from '@/types/assistant'
+import type { ChatMessage, CitationItem, ClaimItem, GlossaryHit } from '@/types/assistant'
 import type { FeedbackRating } from '@/types/feedback'
 
 interface Props {
@@ -10,6 +10,8 @@ interface Props {
   citations: CitationItem[]
   /** 本次回答中被重述的项目术语，空数组表示没有命中 */
   glossaryHits?: GlossaryHit[]
+  /** 结论依据：FACT / SYNTHESIS / INFERENCE */
+  claims?: ClaimItem[]
   /** 运行失败的可读原因与建议，优先于通用失败文案 */
   errorText?: string
   /** 当前用户对该回答的评价 */
@@ -21,6 +23,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   glossaryHits: () => [],
+  claims: () => [],
   feedback: null,
 })
 
@@ -65,6 +68,16 @@ function canAct(): boolean {
 
 function formatTime(value: string): string {
   return value ? value.replace('T', ' ').slice(0, 16) : ''
+}
+
+const CLAIM_KIND_TEXT: Record<string, string> = {
+  FACT: '原文事实',
+  SYNTHESIS: '跨证据归纳',
+  INFERENCE: 'AI 推断',
+}
+
+function claimKindText(kind: string): string {
+  return CLAIM_KIND_TEXT[kind] ?? '归纳'
 }
 
 async function copyAnswer(): Promise<void> {
@@ -122,6 +135,19 @@ async function copyAnswer(): Promise<void> {
         <p class="glossary-def">{{ hit.definition || '暂无释义' }}</p>
         <p class="glossary-meta">本次命中：{{ hit.matchedText }}</p>
       </el-popover>
+    </div>
+
+    <div v-if="isAssistant() && claims.length > 0" class="message-claims" data-feature="agent.claim-kind">
+      <span class="claims-label">结论依据</span>
+      <ul class="claims-list">
+        <li v-for="(claim, index) in claims" :key="index" class="claim-item">
+          <span class="claim-kind" :class="`claim-kind--${claim.kind.toLowerCase()}`">
+            {{ claimKindText(claim.kind) }}
+          </span>
+          <span class="claim-text">{{ claim.text }}</span>
+          <span v-if="claim.downgraded" class="claim-note">已降级为归纳</span>
+        </li>
+      </ul>
     </div>
 
     <div v-if="isAssistant() && citations.length > 0" class="message-citations">
@@ -284,6 +310,64 @@ async function copyAnswer(): Promise<void> {
   margin: var(--space-1) 0 0;
   font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
+}
+
+.message-claims {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--color-border);
+}
+
+.claims-label {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.claims-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.claim-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.claim-kind {
+  flex: none;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.claim-kind--fact {
+  color: var(--color-success, #2f9e44);
+  border-color: currentcolor;
+}
+
+.claim-kind--synthesis {
+  color: var(--color-primary);
+  border-color: currentcolor;
+}
+
+.claim-kind--inference {
+  color: var(--color-text-tertiary);
+}
+
+.claim-text {
+  line-height: 1.6;
+}
+
+.claim-note {
+  flex: none;
+  color: var(--color-warning, #b88230);
 }
 
 .citation-chip {

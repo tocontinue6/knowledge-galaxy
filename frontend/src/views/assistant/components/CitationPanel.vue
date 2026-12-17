@@ -19,9 +19,21 @@ const emit = defineEmits<{
     </div>
     <ul v-else class="citation-list">
       <li v-for="citation in citations" :key="citation.id" class="citation-item">
-        <button type="button" class="citation-link" @click="emit('jump', citation)">
-          <span class="citation-title">{{ citation.paperTitle || `文献 #${citation.paperId}` }}</span>
-          <span class="citation-page">第 {{ citation.pageNumber ?? '-' }} 页</span>
+        <button
+          type="button"
+          class="citation-link"
+          :data-feature="citation.evidenceType === 'RELATION' ? 'agent.relation-citation' : undefined"
+          @click="emit('jump', citation)"
+        >
+          <span class="citation-title">
+            {{ citation.evidenceType === 'RELATION'
+              ? '关系引用'
+              : (citation.paperTitle || `文献 #${citation.paperId}`) }}
+          </span>
+          <span v-if="citation.evidenceType === 'RELATION'" class="citation-page">
+            关系 #{{ citation.relationId ?? '-' }}
+          </span>
+          <span v-else class="citation-page">第 {{ citation.pageNumber ?? '-' }} 页</span>
           <span v-if="citation.score !== null" class="citation-score">
             相关度 {{ citation.score.toFixed(3) }}
           </span>

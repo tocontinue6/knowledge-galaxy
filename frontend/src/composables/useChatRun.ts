@@ -2,7 +2,15 @@ import { onBeforeUnmount, ref } from 'vue'
 import { openSseStream } from '@/request/sse'
 import type { AgentStreamEvent, SseHandle } from '@/request/sse'
 import { useSessionStore } from '@/stores/session'
-import type { AgentRunDetail, CitationItem, GlossaryHit, ToolCallView } from '@/types/assistant'
+import type {
+  AgentPlanView,
+  AgentRunDetail,
+  CitationItem,
+  ClaimItem,
+  EvidenceSummary,
+  GlossaryHit,
+  ToolCallView,
+} from '@/types/assistant'
 
 /**
  * 对话运行订阅：拼接增量正文、收集引用与工具调用，并在组件卸载时断开。
@@ -23,6 +31,12 @@ export function useChatRun() {
   const citations = ref<CitationItem[]>([])
   const toolCalls = ref<ToolCallView[]>([])
   const glossaryHits = ref<GlossaryHit[]>([])
+  /** 本次运行的工具计划（模型编排或规则兜底） */
+  const plan = ref<AgentPlanView | null>(null)
+  /** 证据融合摘要：四类证据计数与冲突信号 */
+  const evidence = ref<EvidenceSummary | null>(null)
+  /** 结论依据：FACT / SYNTHESIS / INFERENCE */
+  const claims = ref<ClaimItem[]>([])
   let handle: SseHandle | null = null
 
   function start(id: number): void {
@@ -33,6 +47,9 @@ export function useChatRun() {
     citations.value = []
     toolCalls.value = []
     glossaryHits.value = []
+    plan.value = null
+    evidence.value = null
+    claims.value = []
     errorMessage.value = ''
     errorSuggestion.value = ''
     errorRetryable.value = false
@@ -64,12 +81,20 @@ export function useChatRun() {
         stageKey.value = event.data.stage
         stage.value = event.data.label
         break
+      case 'plan_ready':
+        plan.value = {
+          planner: event.data.planner,
+          degraded: event.data.degraded,
+          steps: event.data.steps,
+        }
+        break
       case 'tool_started':
         upsertTool({
           toolCallId: String(event.data.toolCallId),
           toolName: event.data.toolName,
           status: 'RUNNING',
           durationMs: null,
+          summary: null,
         })
         break
       case 'tool_completed':
@@ -78,10 +103,32 @@ export function useChatRun() {
           toolName: event.data.toolName,
           status: event.data.success ? 'COMPLETED' : 'FAILED',
           durationMs: event.data.durationMs,
+          summary: event.data.summary ?? null,
         })
         break
       case 'content_delta':
         content.value += event.data.delta
+        break
+      case 'evidence_ready':
+        evidence.value = {
+          chunkCount: event.data.chunkCount,
+          knowledgeCount: event.data.knowledgeCount,
+          relationCount: event.data.relationCount,
+          relationEvidenceCount: event.data.relationEvidenceCount,
+          truncated: event.data.truncated,
+          budgetExhausted: event.data.budgetExhausted,
+          insufficient: event.data.insufficient,
+          conflicts: event.data.conflicts,
+          relations: event.data.relations,
+        }
+        break
+      case 'answer_claims':
+        claims.value = event.data.claims.map((claim) => ({
+          text: claim.text,
+          kind: claim.kind === 'FACT' || claim.kind === 'INFERENCE' ? claim.kind : 'SYNTHESIS',
+          evidenceRefs: claim.evidenceRefs ?? [],
+          downgraded: claim.downgraded,
+        }))
         break
       case 'citation':
         citations.value = [
@@ -95,6 +142,8 @@ export function useChatRun() {
             paragraphIndex: event.data.paragraphIndex ?? null,
             evidenceText: event.data.evidenceText,
             score: event.data.score,
+            relationId: event.data.relationId ? Number(event.data.relationId) : null,
+            evidenceType: event.data.evidenceType ?? 'CHUNK',
           },
         ]
         break
@@ -138,10 +187,14 @@ export function useChatRun() {
       toolName: call.toolName,
       status: normalizeStatus(call.status),
       durationMs: call.durationMs,
+      summary: null,
     }))
     stageKey.value = detail.currentStage ?? ''
     stage.value = statusLabel(detail.status)
     glossaryHits.value = detail.glossaryHits ?? []
+    plan.value = detail.plan ?? null
+    evidence.value = detail.evidence ?? null
+    claims.value = detail.claims ?? []
     const error = splitError(detail.errorMessage)
     errorMessage.value = error.message
     errorSuggestion.value = error.suggestion
@@ -164,6 +217,9 @@ export function useChatRun() {
     citations.value = []
     toolCalls.value = []
     glossaryHits.value = []
+    plan.value = null
+    evidence.value = null
+    claims.value = []
     stage.value = ''
     stageKey.value = ''
     errorMessage.value = ''
@@ -226,6 +282,9 @@ export function useChatRun() {
     citations,
     toolCalls,
     glossaryHits,
+    plan,
+    evidence,
+    claims,
     start,
     hydrate,
     stop,

@@ -1,10 +1,9 @@
 package com.researchos.retrieval;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.ResultCode;
 import com.researchos.knowledge.KnowledgeItem;
-import com.researchos.knowledge.mapper.KnowledgeItemMapper;
+import com.researchos.knowledge.KnowledgeMatcher;
 import com.researchos.model.EmbeddingClient;
 import com.researchos.project.ProjectAccessGuard;
 import com.researchos.retrieval.dto.RetrievalItem;
@@ -24,7 +23,8 @@ import java.util.Map;
 /**
  * 双路召回 + 简单重排 + 上下文构建。
  * 硬规则：项目隔离由 ProjectAccessGuard 前置，chunk 查询一律经 biz_project_paper；
- * 知识侧只召回 APPROVED（PENDING/REJECTED 不参与），无向量时自动降级为纯关键词。
+ * 知识侧经 KnowledgeMatcher 按相关度召回 APPROVED（PENDING/REJECTED 不参与），
+ * 无向量时自动降级为纯关键词。
  */
 @Service
 public class RetrievalService {
@@ -36,22 +36,21 @@ public class RetrievalService {
     private static final int KNOWLEDGE_EMBED_CHARS = 2000;
     private static final double VECTOR_WEIGHT = 0.6;
     private static final double KEYWORD_WEIGHT = 0.4;
-    private static final double KNOWLEDGE_KEYWORD_SCORE = 0.9;
 
     private final ProjectAccessGuard accessGuard;
     private final EmbeddingClientResolver clientResolver;
     private final KeywordStore keywordStore;
     private final VectorStore vectorStore;
-    private final KnowledgeItemMapper knowledgeItemMapper;
+    private final KnowledgeMatcher knowledgeMatcher;
 
     public RetrievalService(ProjectAccessGuard accessGuard, EmbeddingClientResolver clientResolver,
                             KeywordStore keywordStore, VectorStore vectorStore,
-                            KnowledgeItemMapper knowledgeItemMapper) {
+                            KnowledgeMatcher knowledgeMatcher) {
         this.accessGuard = accessGuard;
         this.clientResolver = clientResolver;
         this.keywordStore = keywordStore;
         this.vectorStore = vectorStore;
-        this.knowledgeItemMapper = knowledgeItemMapper;
+        this.knowledgeMatcher = knowledgeMatcher;
     }
 
     public RetrievalPreviewResponse preview(Long projectId, Long userId, String roleCode,
@@ -106,9 +105,10 @@ public class RetrievalService {
                     key -> Candidate.fromVectorHit(hit));
             candidate.vectorScore = Math.max(candidate.vectorScore, hit.score());
         }
-        for (KnowledgeItem item : approvedKnowledge(projectId, keyword, limit)) {
+        for (KnowledgeMatcher.Match match : knowledgeMatcher.match(projectId, keyword, limit)) {
+            KnowledgeItem item = match.item();
             Candidate candidate = Candidate.fromKnowledge(item);
-            candidate.keywordScore = KNOWLEDGE_KEYWORD_SCORE;
+            candidate.keywordScore = match.score();
             candidate.vectorScore = queryVector == null ? 0 : knowledgeVector(queryVector, item, embeddingClient);
             candidates.put("KNOWLEDGE:" + item.getId(), candidate);
         }
@@ -123,20 +123,6 @@ public class RetrievalService {
         long elapsedMs = System.currentTimeMillis() - startedAt;
         return new RetrievalPreviewResponse(keyword, degraded ? "KEYWORD_ONLY" : "HYBRID", degraded,
                 vectorReady, limit, elapsedMs, items, buildContext(items));
-    }
-
-    /**
-     * 知识召回：仅 APPROVED，且必须属于当前项目。
-     */
-    private List<KnowledgeItem> approvedKnowledge(Long projectId, String keyword, int limit) {
-        return knowledgeItemMapper.selectList(new LambdaQueryWrapper<KnowledgeItem>()
-                .eq(KnowledgeItem::getProjectId, projectId)
-                .eq(KnowledgeItem::getReviewStatus, "APPROVED")
-                .eq(KnowledgeItem::getDeleted, 0L)
-                .and(wrapper -> wrapper.like(KnowledgeItem::getTitle, keyword)
-                        .or().like(KnowledgeItem::getContent, keyword))
-                .orderByDesc(KnowledgeItem::getId)
-                .last("LIMIT " + limit));
     }
 
     private double knowledgeVector(float[] queryVector, KnowledgeItem item, EmbeddingClient embeddingClient) {

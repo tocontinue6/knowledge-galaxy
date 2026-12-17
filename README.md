@@ -156,6 +156,9 @@ npm run dev -- --host 127.0.0.1 --port 5173
 | `ALIPAY_APP_ID` 等 | 空 | 支付宝网关配置，未配置时下单返回明确错误 |
 
 > 事件流默认写入 Redis Stream（`app.agent.event-store=redis`），Redis 不可用时自动降级为进程内内存实现。
+>
+> Agent 默认“模型计划 + 规则兜底”：`app.agent.planner.enabled=false` 可完全回到规则计划；`app.agent.execution.max-tools` 与 `max-tool-millis` 控制单次运行的工具预算；证据上下文按 `app.agent.evidence.*` 分配。
+> 新增 SSE 事件 `plan_ready`（工具计划）、`evidence_ready`（四类证据、冲突与截断）、`answer_claims`（结论依据）；旧前端会忽略这些事件，不影响原有展示。
 
 ## 用户使用说明
 

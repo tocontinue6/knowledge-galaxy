@@ -25,24 +25,33 @@ public record RunContext(
         String artifactStatus,
         Integer paragraphIndex,
         Integer charOffset,
-        String titlePath
+        String titlePath,
+        /** 计划、证据融合与结论依据的 JSON 快照，用于运行详情回放 */
+        String agentTrace
 ) {
 
     public static final RunContext EMPTY = new RunContext(null, null, null, null, null, null, null,
-            null, null, null, null, null, null, null, null);
+            null, null, null, null, null, null, null, null, null);
 
     /** 合并术语重述结果，保留选区、任务与产物信息 */
     public RunContext withGlossary(List<GlossaryHitResponse> hits) {
         return new RunContext(hits, paperId, pageFrom, pageTo, selectionText, taskId, summaryId,
                 glossaryVersion, summaryStatus, artifactType, artifactId, artifactStatus,
-                paragraphIndex, charOffset, titlePath);
+                paragraphIndex, charOffset, titlePath, agentTrace);
     }
 
     /** 合并后台任务产物，保留其余上下文；type 取值 SUMMARY / TRANSLATION / LINKS */
     public RunContext withArtifact(String type, Long id, String status) {
         return new RunContext(glossary, paperId, pageFrom, pageTo, selectionText, taskId, summaryId,
                 glossaryVersion, summaryStatus, type, id, status, paragraphIndex, charOffset,
-                titlePath);
+                titlePath, agentTrace);
+    }
+
+    /** 合并运行轨迹快照，保留其余上下文 */
+    public RunContext withAgentTrace(String trace) {
+        return new RunContext(glossary, paperId, pageFrom, pageTo, selectionText, taskId, summaryId,
+                glossaryVersion, summaryStatus, artifactType, artifactId, artifactStatus,
+                paragraphIndex, charOffset, titlePath, trace);
     }
 
     /** 是否为 DOCX 段落级选区 */

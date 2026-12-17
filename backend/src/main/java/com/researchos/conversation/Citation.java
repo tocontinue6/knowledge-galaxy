@@ -19,6 +19,10 @@ public class Citation {
     private Long messageId;
     private Long paperId;
     private Long chunkId;
+    /** 关系引用时指向知识关系；原文引用为空 */
+    private Long relationId;
+    /** CHUNK=原文分块引用，RELATION=知识关系引用 */
+    private String evidenceType;
     private Integer pageNumber;
     /** DOCX 段落序号（1 起）；PDF 引用为空 */
     private Integer paragraphIndex;
@@ -57,6 +61,22 @@ public class Citation {
 
     public void setChunkId(Long chunkId) {
         this.chunkId = chunkId;
+    }
+
+    public Long getRelationId() {
+        return relationId;
+    }
+
+    public void setRelationId(Long relationId) {
+        this.relationId = relationId;
+    }
+
+    public String getEvidenceType() {
+        return evidenceType;
+    }
+
+    public void setEvidenceType(String evidenceType) {
+        this.evidenceType = evidenceType;
     }
 
     public Integer getPageNumber() {

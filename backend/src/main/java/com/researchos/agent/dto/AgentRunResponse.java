@@ -17,5 +17,7 @@ public record AgentRunResponse(Long runId, Long conversationId, Long projectId, 
                                LocalDateTime startedAt, LocalDateTime endedAt,
                                Long modelProfileId, AgentRunUsageResponse usage,
                                List<GlossaryHitResponse> glossaryHits,
-                               RunArtifactResponse artifact) {
+                               RunArtifactResponse artifact,
+                               /** 计划、证据与结论依据：来自 context_json 的轨迹快照 */
+                               Object plan, Object evidence, Object claims) {
 }

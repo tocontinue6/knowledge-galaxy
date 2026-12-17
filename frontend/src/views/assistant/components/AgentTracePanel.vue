@@ -1,13 +1,22 @@
 <script setup lang="ts">
-import type { ToolCallView } from '@/types/assistant'
+import type { PlanStepItem, ToolCallView } from '@/types/assistant'
 
 interface Props {
   status: string
   stage: string
   tools: ToolCallView[]
+  /** 计划来源：MODEL / RULE */
+  planner?: string
+  /** 模型计划失败后回退规则计划 */
+  degraded?: boolean
+  steps?: PlanStepItem[]
 }
 
-defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  planner: '',
+  degraded: false,
+  steps: () => [],
+})
 
 const STATUS_TEXT: Record<string, string> = {
   PENDING: '排队中',
@@ -25,6 +34,37 @@ function statusText(status: string): string {
 function toolStatusText(status: string): string {
   return STATUS_TEXT[status] ?? status
 }
+
+function plannerLabel(): string {
+  const source = props.planner === 'MODEL' ? '模型编排' : props.planner === 'RULE' ? '规则编排' : '未编排'
+  return props.degraded ? `${source}（已降级）` : source
+}
+
+const TOOL_METRIC_LABELS: Record<string, string> = {
+  hitCount: '命中',
+  count: '条数',
+  nodeCount: '节点',
+  edgeCount: '边',
+  pathCount: '路径',
+  evidenceCount: '证据',
+  groupCount: '分组',
+  paperCount: '论文',
+}
+
+/** 工具结果摘要：取第一个数值指标展示，失败时展示错误文案 */
+function toolMeta(tool: ToolCallView): string {
+  const summary = tool.summary
+  if (!summary) {
+    return ''
+  }
+  for (const [key, label] of Object.entries(TOOL_METRIC_LABELS)) {
+    const value = summary[key]
+    if (typeof value === 'number') {
+      return `${label} ${value}${summary.truncated ? ' · 已截断' : ''}`
+    }
+  }
+  return typeof summary.error === 'string' ? summary.error : ''
+}
 </script>
 
 <template>
@@ -37,6 +77,20 @@ function toolStatusText(status: string): string {
     </div>
     <p v-if="stage" class="agent-stage">当前阶段：{{ stage }}</p>
 
+    <div v-if="steps.length > 0" class="plan-block" data-feature="agent.tool-detail">
+      <div class="plan-head">
+        <span class="plan-label">工具计划</span>
+        <span class="plan-badge" :class="{ 'is-degraded': degraded }">{{ plannerLabel() }}</span>
+      </div>
+      <ol class="plan-list">
+        <li v-for="step in steps" :key="step.index" class="plan-item">
+          <span class="plan-index">{{ step.index }}</span>
+          <span class="plan-tool">{{ step.tool }}</span>
+          <span class="plan-reason">{{ step.reason }}</span>
+        </li>
+      </ol>
+    </div>
+
     <div v-if="tools.length === 0" class="panel-empty">
       工具调用开始后会在这里显示名称与耗时，不展示模型内部推理过程。
     </div>
@@ -44,6 +98,7 @@ function toolStatusText(status: string): string {
       <li v-for="tool in tools" :key="tool.toolCallId" class="tool-item">
         <div class="tool-main">
           <span class="tool-name">{{ tool.toolName }}</span>
+          <span v-if="toolMeta(tool)" class="tool-meta">{{ toolMeta(tool) }}</span>
           <span class="tool-duration">
             {{ tool.durationMs === null ? '—' : `${tool.durationMs}ms` }}
           </span>
@@ -123,6 +178,14 @@ function toolStatusText(status: string): string {
   color: var(--color-text-tertiary);
 }
 
+.tool-meta {
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tool-status {
   flex: none;
   font-size: var(--font-size-xs);
@@ -143,5 +206,67 @@ function toolStatusText(status: string): string {
 
 .tool-status--waiting_confirmation {
   color: var(--color-warning, #b88230);
+}
+
+.plan-block {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.plan-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.plan-label {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.plan-badge {
+  padding: 0 var(--space-1);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  background-color: var(--color-bg-page);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.plan-badge.is-degraded {
+  color: var(--color-warning, #b88230);
+  border-color: currentcolor;
+}
+
+.plan-list {
+  margin: var(--space-1) 0 0;
+  padding: 0 0 0 var(--space-3);
+  list-style: none;
+}
+
+.plan-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: 2px 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.plan-index {
+  flex: none;
+  color: var(--color-text-tertiary);
+}
+
+.plan-tool {
+  flex: none;
+  font-family: var(--font-family-mono, monospace);
+  color: var(--color-text-secondary);
+}
+
+.plan-reason {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

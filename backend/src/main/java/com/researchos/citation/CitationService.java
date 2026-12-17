@@ -4,6 +4,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.researchos.conversation.Citation;
 import com.researchos.conversation.dto.CitationResponse;
 import com.researchos.conversation.mapper.CitationMapper;
+import com.researchos.graph.KnowledgeRelation;
+import com.researchos.graph.mapper.KnowledgeRelationMapper;
+import com.researchos.knowledge.KnowledgeSource;
+import com.researchos.knowledge.mapper.KnowledgeSourceMapper;
 import com.researchos.literature.Paper;
 import com.researchos.literature.PaperChunk;
 import com.researchos.literature.ProjectPaper;
@@ -22,6 +26,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -42,13 +47,18 @@ public class CitationService {
     private final PaperChunkMapper paperChunkMapper;
     private final PaperMapper paperMapper;
     private final ProjectPaperMapper projectPaperMapper;
+    private final KnowledgeRelationMapper relationMapper;
+    private final KnowledgeSourceMapper sourceMapper;
 
     public CitationService(CitationMapper citationMapper, PaperChunkMapper paperChunkMapper,
-                           PaperMapper paperMapper, ProjectPaperMapper projectPaperMapper) {
+                           PaperMapper paperMapper, ProjectPaperMapper projectPaperMapper,
+                           KnowledgeRelationMapper relationMapper, KnowledgeSourceMapper sourceMapper) {
         this.citationMapper = citationMapper;
         this.paperChunkMapper = paperChunkMapper;
         this.paperMapper = paperMapper;
         this.projectPaperMapper = projectPaperMapper;
+        this.relationMapper = relationMapper;
+        this.sourceMapper = sourceMapper;
     }
 
     /**
@@ -67,15 +77,28 @@ public class CitationService {
         }
 
         List<Validated> validated = new ArrayList<>();
-        Set<Long> seen = new HashSet<>();
+        Set<String> seen = new HashSet<>();
         for (ModelCitation citation : modelCitations == null ? List.<ModelCitation>of() : modelCitations) {
-            if (citation == null || citation.chunkId() == null || !seen.add(citation.chunkId())) {
+            if (citation == null) {
                 continue;
             }
-            Validated result = validateOne(projectId, citation.chunkId(), citation.quote(),
-                    scoreByChunk.getOrDefault(citation.chunkId(), 0d));
-            if (result != null) {
-                validated.add(result);
+            if (citation.chunkId() != null) {
+                if (!seen.add("CHUNK:" + citation.chunkId())) {
+                    continue;
+                }
+                Validated result = validateOne(projectId, citation.chunkId(), citation.quote(),
+                        scoreByChunk.getOrDefault(citation.chunkId(), 0d));
+                if (result != null) {
+                    validated.add(result);
+                }
+            } else if (citation.relationId() != null) {
+                if (!seen.add("RELATION:" + citation.relationId())) {
+                    continue;
+                }
+                Validated result = validateRelation(projectId, citation.relationId(), citation.quote());
+                if (result != null) {
+                    validated.add(result);
+                }
             }
         }
 
@@ -129,6 +152,8 @@ public class CitationService {
         row.setMessageId(messageId);
         row.setPaperId(item.paperId());
         row.setChunkId(item.chunkId());
+        row.setRelationId(item.relationId());
+        row.setEvidenceType(item.evidenceType());
         row.setPageNumber(item.pageNumber());
         row.setParagraphIndex(item.paragraphIndex());
         row.setEvidenceText(item.evidenceText());
@@ -136,7 +161,7 @@ public class CitationService {
         citationMapper.insert(row);
         return new CitationResponse(row.getId(), item.paperId(), item.paperTitle(),
                 item.chunkId(), item.pageNumber(), item.paragraphIndex(), item.evidenceText(),
-                row.getScore());
+                row.getScore(), item.relationId(), item.evidenceType());
     }
 
     /** DOCX 选区兜底：按段落序号补一条该段落的分块引用 */
@@ -171,7 +196,8 @@ public class CitationService {
             result.add(new CitationResponse(row.getId(), row.getPaperId(),
                     paper == null ? "" : safe(paper.getTitle()), row.getChunkId(),
                     row.getPageNumber(), row.getParagraphIndex(), row.getEvidenceText(),
-                    row.getScore()));
+                    row.getScore(), row.getRelationId(),
+                    row.getEvidenceType() == null ? "CHUNK" : row.getEvidenceType()));
         }
         return result;
     }
@@ -227,7 +253,89 @@ public class CitationService {
             return null;
         }
         return new Validated(paperId, safe(paper.getTitle()), chunkId, pageNumber,
-                chunk.getParagraphIndex(), truncate(quote.trim(), MAX_EVIDENCE_CHARS), score);
+                chunk.getParagraphIndex(), truncate(quote.trim(), MAX_EVIDENCE_CHARS), score,
+                null, "CHUNK");
+    }
+
+    /**
+     * 关系引用校验：关系必须存在、未删除、已审核且属于当前项目；
+     * 引文必须能在关系主证据或关系名下证据中原样找到；
+     * paper_id 解析不到时丢弃该引用（biz_citation.paper_id 非空）。
+     */
+    private Validated validateRelation(Long projectId, Long relationId, String quote) {
+        KnowledgeRelation relation = relationMapper.selectById(relationId);
+        if (relation == null || (relation.getDeleted() != null && relation.getDeleted() != 0L)) {
+            return null;
+        }
+        if (!"APPROVED".equals(relation.getReviewStatus())) {
+            return null;
+        }
+        if (projectId == null || !projectId.equals(relation.getProjectId())) {
+            return null;
+        }
+        double score = relation.getConfidence() == null ? 0.5d : relation.getConfidence().doubleValue();
+        if (score < MIN_SCORE) {
+            return null;
+        }
+
+        List<KnowledgeSource> sources = sourceMapper.selectList(
+                new LambdaQueryWrapper<KnowledgeSource>()
+                        .eq(KnowledgeSource::getRelationId, relationId)
+                        .eq(KnowledgeSource::getDeleted, 0L)
+                        .orderByAsc(KnowledgeSource::getId));
+
+        Long paperId = relation.getPaperId();
+        Integer pageNumber = relation.getEvidencePage();
+        String evidenceText = relation.getEvidenceText();
+        String normalizedQuote = normalize(quote);
+        if (!normalizedQuote.isEmpty()) {
+            boolean matched = containsNormalized(evidenceText, normalizedQuote);
+            if (!matched) {
+                for (KnowledgeSource source : sources) {
+                    if (source.getPaperId() == null
+                            || !containsNormalized(source.getEvidenceText(), normalizedQuote)) {
+                        continue;
+                    }
+                    paperId = source.getPaperId();
+                    pageNumber = source.getPageNumber();
+                    evidenceText = source.getEvidenceText();
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                return null;
+            }
+        } else if ((evidenceText == null || evidenceText.isBlank())) {
+            KnowledgeSource first = sources.stream()
+                    .filter(source -> source.getPaperId() != null)
+                    .findFirst()
+                    .orElse(null);
+            if (first != null) {
+                paperId = first.getPaperId();
+                pageNumber = first.getPageNumber();
+                evidenceText = first.getEvidenceText();
+            }
+        }
+        if (paperId == null) {
+            paperId = sources.stream().map(KnowledgeSource::getPaperId)
+                    .filter(Objects::nonNull).findFirst().orElse(null);
+        }
+        if (paperId == null) {
+            return null;
+        }
+        Paper paper = paperMapper.selectById(paperId);
+        if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
+            return null;
+        }
+        String display = quote == null || quote.isBlank() ? evidenceText : quote.trim();
+        // 关系引用的 chunk_id 固定为空，原文位置由 paperId + pageNumber 与 relationId 共同定位
+        return new Validated(paperId, safe(paper.getTitle()), null, pageNumber, null,
+                truncate(display, MAX_EVIDENCE_CHARS), score, relationId, "RELATION");
+    }
+
+    private boolean containsNormalized(String text, String normalizedQuote) {
+        return text != null && !text.isBlank() && normalize(text).contains(normalizedQuote);
     }
 
     private boolean paperInProject(Long paperId, Long projectId) {
@@ -257,12 +365,14 @@ public class CitationService {
     }
 
     private record Validated(Long paperId, String paperTitle, Long chunkId, Integer pageNumber,
-                             Integer paragraphIndex, String evidenceText, double score) {
+                             Integer paragraphIndex, String evidenceText, double score,
+                             Long relationId, String evidenceType) {
     }
 
     /**
-     * 模型输出的引用声明：只给分块编号与证据原文，其余信息由服务端回查，不信任模型给的页码。
+     * 模型输出的引用声明：只给分块编号或关系编号与证据原文，其余信息由服务端回查，
+     * 不信任模型给的页码与论文编号。
      */
-    public record ModelCitation(Long chunkId, String quote) {
+    public record ModelCitation(Long chunkId, Long relationId, String quote) {
     }
 }

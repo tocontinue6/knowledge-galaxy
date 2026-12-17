@@ -28,6 +28,63 @@ export interface CitationItem {
   paragraphIndex: number | null
   evidenceText: string | null
   score: number | null
+  /** 关系引用时指向知识关系；原文引用为空 */
+  relationId?: number | null
+  /** CHUNK=原文分块引用，RELATION=知识关系引用 */
+  evidenceType?: 'CHUNK' | 'RELATION'
+}
+
+/** 结论依据：每条实质结论的来源属性 */
+export type ClaimKind = 'FACT' | 'SYNTHESIS' | 'INFERENCE'
+
+export interface ClaimItem {
+  text: string
+  kind: ClaimKind
+  evidenceRefs: number[]
+  /** 模型声明为原文事实但缺少分块依据，被服务端降级为归纳 */
+  downgraded: boolean
+}
+
+/** 工具计划步骤 */
+export interface PlanStepItem {
+  index: number
+  tool: string
+  argsSummary: Record<string, unknown>
+  reason: string
+}
+
+export interface AgentPlanView {
+  planner: string
+  degraded: boolean
+  steps: PlanStepItem[]
+}
+
+/** 图谱关系证据（来自 evidence_ready 事件） */
+export interface GraphRelationEvidence {
+  relationId: number
+  type: string
+  label: string
+  sourceId?: number | null
+  targetId?: number | null
+  sourceTitle: string
+  targetTitle: string
+  confidence: number
+  judgmentType: string
+  paperId: number | null
+  pageNumber: number | null
+}
+
+/** 证据融合摘要 */
+export interface EvidenceSummary {
+  chunkCount: number
+  knowledgeCount: number
+  relationCount: number
+  relationEvidenceCount: number
+  truncated: boolean
+  budgetExhausted: boolean
+  insufficient: boolean
+  conflicts: Array<Record<string, unknown>>
+  relations: GraphRelationEvidence[]
 }
 
 export type MessageRole = 'USER' | 'ASSISTANT'
@@ -126,6 +183,10 @@ export interface AgentRunDetail {
   usage: RunUsageView | null
   glossaryHits: GlossaryHit[]
   artifact: RunArtifact | null
+  /** 以下字段为后续版本扩展，旧运行记录可能为空 */
+  plan?: AgentPlanView | null
+  evidence?: EvidenceSummary | null
+  claims?: ClaimItem[]
 }
 
 export interface ConfirmRunResult {
@@ -140,4 +201,6 @@ export interface ToolCallView {
   toolName: string
   status: 'RUNNING' | 'COMPLETED' | 'FAILED' | 'WAITING_CONFIRMATION'
   durationMs: number | null
+  /** 工具结果摘要：命中数、节点数、截断标记等 */
+  summary?: Record<string, unknown> | null
 }

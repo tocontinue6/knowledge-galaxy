@@ -265,7 +265,7 @@ public class DocumentTranslationService {
         agentRunService.bindTask(run.getId(), task.getId());
         RunContext context = new RunContext(null, translation.getPaperId(), null, null, null,
                 task.getId(), null, translation.getGlossaryVersion(), null, null, null, null,
-                null, null, null);
+                null, null, null, null);
         agentRunService.saveContext(run.getId(), JsonUtils.toJson(context));
         agentRunService.markRunning(run.getId(), "TASK_QUEUED");
         return new TranslationStartResult(translation.getId(), run.getId(), task.getId(), false,

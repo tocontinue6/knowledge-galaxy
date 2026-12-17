@@ -37,10 +37,14 @@ import { useModelStore } from '@/stores/model'
 import { AGENT_FEATURES } from '@/config/features'
 import type {
   AgentRunDetail,
+  AgentPlanView,
   ChatMessage,
   CitationItem,
+  ClaimItem,
   ConversationItem,
+  EvidenceSummary,
   GlossaryHit,
+  GraphRelationEvidence,
   ToolCallView,
 } from '@/types/assistant'
 import type { FeedbackRating } from '@/types/feedback'
@@ -53,6 +57,7 @@ import MessageBubble from './MessageBubble.vue'
 import CitationPanel from './CitationPanel.vue'
 import AgentTracePanel from './AgentTracePanel.vue'
 import GlossaryPanel from './GlossaryPanel.vue'
+import GraphEvidencePanel from './GraphEvidencePanel.vue'
 
 interface Props {
   /** 项目工作台传入；为空表示全局助手 */
@@ -93,7 +98,7 @@ const stopping = ref(false)
 const confirming = ref(false)
 const errorMessage = ref('')
 const input = ref('')
-const sideTab = ref<'citations' | 'agent' | 'glossary'>('citations')
+const sideTab = ref<'citations' | 'evidence' | 'agent' | 'glossary'>('citations')
 const chatBody = ref<HTMLElement | null>(null)
 /** 生成开始 30s 仍未出首字时提示响应较慢，出字或结束后清除 */
 const slowResponse = ref(false)
@@ -156,6 +161,27 @@ const restatedHits = computed<GlossaryHit[]>(() => {
     return chatRun.glossaryHits.value
   }
   return currentRun.value?.glossaryHits ?? []
+})
+/** 工具计划：流式中用事件数据，结束后用运行详情 */
+const planView = computed<AgentPlanView | null>(
+  () => chatRun.plan.value ?? currentRun.value?.plan ?? null,
+)
+/** 证据融合摘要：流式中用事件数据，结束后用运行详情 */
+const evidenceView = computed<EvidenceSummary | null>(
+  () => chatRun.evidence.value ?? currentRun.value?.evidence ?? null,
+)
+/** 结论依据：服务端已降级的断言优先 */
+const claimsView = computed<ClaimItem[]>(() => {
+  if (chatRun.claims.value.length > 0) {
+    return chatRun.claims.value
+  }
+  return currentRun.value?.claims ?? []
+})
+const evidenceCount = computed<number>(() => {
+  const item = evidenceView.value
+  return item
+    ? item.chunkCount + item.knowledgeCount + item.relationCount + item.relationEvidenceCount
+    : 0
 })
 const traceTools = computed<ToolCallView[]>(() => {
   if (chatRun.runId.value !== null && chatRun.toolCalls.value.length > 0) {
@@ -686,6 +712,20 @@ async function handleConfirm(): Promise<void> {
 }
 
 function handleJump(citation: CitationItem): void {
+  if (citation.evidenceType === 'RELATION') {
+    const relation = evidenceView.value?.relations.find(
+      (item) => item.relationId === citation.relationId,
+    )
+    if (relation?.sourceId) {
+      void router.push({
+        name: 'knowledge-graph',
+        query: { node: String(relation.sourceId), view: 'overview' },
+      })
+      return
+    }
+    ElMessage.info('该关系暂无可定位节点')
+    return
+  }
   if (citation.paperId && citation.paragraphIndex) {
     void router.push({
       name: 'literature-read',
@@ -706,6 +746,18 @@ function handleJump(citation: CitationItem): void {
       query: { page: String(citation.pageNumber) },
     })
   }
+}
+
+/** 图谱证据卡片跳转：优先定位起点实体 */
+function handleEvidenceOpen(relation: GraphRelationEvidence): void {
+  if (!relation.sourceId) {
+    ElMessage.info('该关系暂无可定位节点')
+    return
+  }
+  void router.push({
+    name: 'knowledge-graph',
+    query: { node: String(relation.sourceId), view: 'overview' },
+  })
 }
 
 /** 全局助手加载可选项目，并优先定位路由会话所属项目 */
@@ -1209,6 +1261,7 @@ onMounted(async () => {
             :content="displayContent(message)"
             :citations="displayCitations(message)"
             :glossary-hits="message.id === lastAssistantId ? restatedHits : []"
+            :claims="message.id === lastAssistantId ? claimsView : []"
             :error-text="failureText(message)"
             :feedback="feedbackMap[message.id] ?? null"
             :is-last-assistant="message.id === lastAssistantId"
@@ -1326,6 +1379,15 @@ onMounted(async () => {
         <button
           type="button"
           class="side-tab"
+          :class="{ 'is-active': sideTab === 'evidence' }"
+          data-feature="agent.graph-evidence"
+          @click="sideTab = 'evidence'"
+        >
+          证据 {{ evidenceCount }}
+        </button>
+        <button
+          type="button"
+          class="side-tab"
           :class="{ 'is-active': sideTab === 'agent' }"
           @click="sideTab = 'agent'"
         >
@@ -1351,6 +1413,14 @@ onMounted(async () => {
           :status="traceStatus"
           :stage="traceStage"
           :tools="traceTools"
+          :planner="planView?.planner ?? ''"
+          :degraded="planView?.degraded ?? false"
+          :steps="planView?.steps ?? []"
+        />
+        <GraphEvidencePanel
+          v-else-if="sideTab === 'evidence'"
+          :evidence="evidenceView"
+          @open="handleEvidenceOpen"
         />
         <GlossaryPanel
           v-else

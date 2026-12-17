@@ -22,6 +22,8 @@ export interface ToolCompletedPayload {
   toolName: string
   success: boolean
   durationMs: number
+  /** 工具结果摘要：命中数、节点数、截断等标量指标 */
+  summary?: Record<string, unknown>
 }
 
 export interface ContentDeltaPayload {
@@ -37,6 +39,58 @@ export interface CitationPayload {
   paragraphIndex?: number | null
   evidenceText: string
   score: number
+  /** 关系引用时指向知识关系 */
+  relationId?: string | null
+  /** CHUNK=原文分块引用，RELATION=知识关系引用 */
+  evidenceType?: 'CHUNK' | 'RELATION'
+}
+
+/** 工具计划：模型编排或规则兜底 */
+export interface PlanReadyPayload {
+  planner: string
+  /** true 表示模型计划失败后回退规则计划 */
+  degraded: boolean
+  steps: Array<{
+    index: number
+    tool: string
+    argsSummary: Record<string, unknown>
+    reason: string
+  }>
+}
+
+/** 证据融合摘要：四类证据计数、冲突与截断标记 */
+export interface EvidenceReadyPayload {
+  chunkCount: number
+  knowledgeCount: number
+  relationCount: number
+  relationEvidenceCount: number
+  truncated: boolean
+  budgetExhausted: boolean
+  insufficient: boolean
+  conflicts: Array<Record<string, unknown>>
+  relations: Array<{
+    relationId: number
+    type: string
+    label: string
+    sourceId?: number | null
+    targetId?: number | null
+    sourceTitle: string
+    targetTitle: string
+    confidence: number
+    judgmentType: string
+    paperId: number | null
+    pageNumber: number | null
+  }>
+}
+
+/** 结论依据：每条实质结论的来源属性 */
+export interface AnswerClaimsPayload {
+  claims: Array<{
+    text: string
+    kind: string
+    evidenceRefs: number[]
+    downgraded: boolean
+  }>
 }
 
 export interface RunUsage {
@@ -74,9 +128,12 @@ export interface RunFailedPayload {
 export interface AgentEventMap {
   run_started: RunStartedPayload
   agent_status: AgentStatusPayload
+  plan_ready: PlanReadyPayload
   tool_started: ToolStartedPayload
   tool_completed: ToolCompletedPayload
+  evidence_ready: EvidenceReadyPayload
   content_delta: ContentDeltaPayload
+  answer_claims: AnswerClaimsPayload
   citation: CitationPayload
   glossary_restated: GlossaryRestatedPayload
   run_completed: RunCompletedPayload
@@ -109,9 +166,12 @@ export interface SseHandle {
 const EVENT_TYPES: readonly AgentEventType[] = [
   'run_started',
   'agent_status',
+  'plan_ready',
   'tool_started',
   'tool_completed',
+  'evidence_ready',
   'content_delta',
+  'answer_claims',
   'citation',
   'glossary_restated',
   'run_completed',

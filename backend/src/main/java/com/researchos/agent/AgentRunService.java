@@ -22,6 +22,7 @@ import com.researchos.glossary.dto.GlossaryHitResponse;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -191,12 +192,42 @@ public class AgentRunService {
                         usage.getCostMicros(), usage.getBillSource(), usage.getModelName(),
                         usage.getFallback() != null && usage.getFallback() == 1);
         RunContext context = parseContext(run.getContextJson());
+        Map<String, Object> trace = parseTrace(context);
         return new AgentRunResponse(run.getId(), run.getConversationId(), run.getProjectId(),
                 run.getAgentType(), run.getStatus(), run.getCurrentStage(), run.getInputText(),
                 message == null ? null : message.getId(), message == null ? "" : safe(message.getContent()),
                 citations, toolCalls(runId), run.getErrorCode(), run.getErrorMessage(),
                 run.getStartedAt(), run.getEndedAt(), run.getModelProfileId(), usageResponse,
-                glossaryHits(context), artifact(run, context));
+                glossaryHits(context), artifact(run, context),
+                trace.get("plan"), trace.get("evidence"), trace.get("claims"));
+    }
+
+    /** 保存计划、证据与结论依据的快照，供断线恢复与历史回放 */
+    public void saveAgentTrace(Long runId, Map<String, Object> trace) {
+        AgentRun run = runMapper.selectById(runId);
+        if (run == null) {
+            return;
+        }
+        RunContext base = parseContext(run.getContextJson());
+        RunContext current = base == null ? RunContext.EMPTY : base;
+        saveContext(runId, JsonUtils.toJson(current.withAgentTrace(JsonUtils.toJson(trace))));
+    }
+
+    private Map<String, Object> parseTrace(RunContext context) {
+        if (context == null || context.agentTrace() == null || context.agentTrace().isBlank()) {
+            return Map.of();
+        }
+        try {
+            Map<?, ?> raw = JsonUtils.fromJson(context.agentTrace(), Map.class);
+            if (raw == null) {
+                return Map.of();
+            }
+            Map<String, Object> trace = new LinkedHashMap<>();
+            raw.forEach((key, value) -> trace.put(String.valueOf(key), value));
+            return trace;
+        } catch (RuntimeException ex) {
+            return Map.of();
+        }
     }
 
     /** 运行期上下文快照（术语重述、选区、后台任务产物），断线恢复时随详情返回。 */

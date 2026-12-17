@@ -23,6 +23,7 @@ public class PromptTemplates {
     private final String learningPathTemplate;
     private final String citationIntentTemplate;
     private final String translateTemplate;
+    private final String plannerTemplate;
 
     public PromptTemplates() {
         this.summaryTemplate = load("prompts/literature-summary.md");
@@ -36,6 +37,7 @@ public class PromptTemplates {
         this.learningPathTemplate = load("prompts/learning-path.md");
         this.citationIntentTemplate = load("prompts/citation-intent.md");
         this.translateTemplate = load("prompts/paper-translate.md");
+        this.plannerTemplate = load("prompts/agent-planner.md");
     }
 
     public String summary() {
@@ -85,6 +87,11 @@ public class PromptTemplates {
     /** 全文翻译（段落级），输出纯文本译文 */
     public String translate() {
         return translateTemplate;
+    }
+
+    /** 工具计划器，输出严格 JSON 计划 */
+    public String planner() {
+        return plannerTemplate;
     }
 
     private String load(String path) {

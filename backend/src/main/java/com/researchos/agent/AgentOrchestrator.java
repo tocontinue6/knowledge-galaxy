@@ -1,5 +1,16 @@
 package com.researchos.agent;
 
+import com.researchos.agent.answer.AnswerParser;
+import com.researchos.agent.answer.AnswerPayload;
+import com.researchos.agent.evidence.EvidenceBundle;
+import com.researchos.agent.evidence.EvidenceFusionService;
+import com.researchos.agent.evidence.EvidenceItem;
+import com.researchos.agent.plan.AgentPlanCoordinator;
+import com.researchos.agent.plan.ExecutionProperties;
+import com.researchos.agent.plan.PlanRequest;
+import com.researchos.agent.plan.RuleAgentPlanner;
+import com.researchos.agent.plan.ToolPlan;
+import com.researchos.agent.plan.ToolPlanStep;
 import com.researchos.agent.tool.IntentDetector;
 import com.researchos.agent.tool.ToolContext;
 import com.researchos.agent.tool.ToolRegistry;
@@ -7,7 +18,6 @@ import com.researchos.agent.tool.ToolResult;
 import com.researchos.agent.usage.RunUsageService;
 import com.researchos.agent.dto.RunContext;
 import com.researchos.citation.CitationService;
-import com.researchos.citation.CitationService.ModelCitation;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
@@ -55,6 +65,10 @@ public class AgentOrchestrator {
     private final com.researchos.agent.mapper.AgentRunMapper runMapper;
     private final MessageMapper messageMapper;
     private final ToolRegistry toolRegistry;
+    private final AgentPlanCoordinator planCoordinator;
+    private final ExecutionProperties executionProperties;
+    private final EvidenceFusionService evidenceFusionService;
+    private final AnswerParser answerParser;
     private final PromptTemplates promptTemplates;
     private final CitationService citationService;
     private final AgentEventPublisher eventPublisher;
@@ -72,11 +86,18 @@ public class AgentOrchestrator {
                              AgentEventPublisher eventPublisher, EffectiveModelResolver modelResolver,
                              RunUsageService runUsageService, QuotaService quotaService,
                              GlossaryService glossaryService, AiPreferenceService aiPreferenceService,
-                             ModelCatalogService modelCatalogService) {
+                             ModelCatalogService modelCatalogService,
+                             AgentPlanCoordinator planCoordinator,
+                             ExecutionProperties executionProperties,
+                             EvidenceFusionService evidenceFusionService, AnswerParser answerParser) {
         this.agentRunService = agentRunService;
         this.runMapper = runMapper;
         this.messageMapper = messageMapper;
         this.toolRegistry = toolRegistry;
+        this.planCoordinator = planCoordinator;
+        this.executionProperties = executionProperties;
+        this.evidenceFusionService = evidenceFusionService;
+        this.answerParser = answerParser;
         this.promptTemplates = promptTemplates;
         this.citationService = citationService;
         this.eventPublisher = eventPublisher;
@@ -112,42 +133,55 @@ public class AgentOrchestrator {
                 return;
             }
 
-            publish(runId, "agent_status", map("stage", "RUNNING", "label", "调用工具"));
-            ToolContext context = new ToolContext(runId, run.getProjectId(), run.getUserId(),
-                    roleCode, run.getInputText());
-            runTools(run, context);
+            Restatement restatement = restateGlossary(run);
             if (agentRunService.isCancelled(runId)) {
                 return;
             }
 
-            Restatement restatement = restateGlossary(run);
+            // 规划与回答共用同一模型快照；档案不可用时在这里提前失败，避免工具执行后才发现
+            EffectiveModelResolver.ResolvedModel execution = resolveExecution(run);
+
+            publish(runId, "agent_status", map("stage", "RUNNING", "label", "调用工具"));
+            ToolContext context = new ToolContext(runId, run.getProjectId(), run.getUserId(),
+                    roleCode, run.getInputText());
+            Map<String, Object> trace = new LinkedHashMap<>();
+            runTools(run, context, restatement, execution, trace);
             if (agentRunService.isCancelled(runId)) {
+                return;
+            }
+
+            agentRunService.updateStage(runId, "FUSING");
+            publish(runId, "agent_status", map("stage", "FUSING", "label", "融合证据"));
+            EvidenceBundle bundle = evidenceFusionService.fuse(context);
+            publishEvidence(runId, bundle);
+            trace.put("evidence", evidencePayload(bundle));
+            agentRunService.saveAgentTrace(runId, trace);
+            if (agentRunService.isCancelled(runId)) {
+                return;
+            }
+
+            List<RetrievalItem> items = context.getRetrievalItems();
+            if (bundle.isEmpty()) {
+                streamAnswer(run, message.getId(), INSUFFICIENT_ANSWER);
+                complete(run, message);
                 return;
             }
 
             agentRunService.updateStage(runId, "GENERATING");
             publish(runId, "agent_status", map("stage", "GENERATING", "label", "生成回答"));
 
-            List<RetrievalItem> items = context.getRetrievalItems();
-            if (items.isEmpty()) {
-                streamAnswer(run, message.getId(), INSUFFICIENT_ANSWER);
-                complete(run, message);
-                return;
-            }
-
-            EffectiveModelResolver.ResolvedModel execution = resolveExecution(run);
             RunContext runContext = parseContext(run);
-            QaResult qa;
+            AnswerPayload qa;
             boolean fallback = false;
             try {
-                qa = generateAnswer(run, context, execution.client(), restatement, runContext);
+                qa = generateAnswer(run, context, execution.client(), restatement, runContext, bundle);
             } catch (RuntimeException ex) {
                 // 主模型失败时，按用户开关自动回退平台默认重跑一次
                 if (canFallback(execution) && aiPreferenceService.fallbackEnabled(run.getUserId())) {
                     log.warn("主模型失败，自动回退平台模型 runId={} cause={}", runId, ex.getMessage());
                     execution = modelResolver.platformDefault();
                     fallback = true;
-                    qa = generateAnswer(run, context, execution.client(), restatement, runContext);
+                    qa = generateAnswer(run, context, execution.client(), restatement, runContext, bundle);
                 } else {
                     throw ex;
                 }
@@ -160,6 +194,9 @@ public class AgentOrchestrator {
             if (agentRunService.isCancelled(runId)) {
                 return;
             }
+            publishClaims(runId, qa);
+            trace.put("claims", claimsPayload(qa));
+            agentRunService.saveAgentTrace(runId, trace);
 
             agentRunService.updateStage(runId, "VALIDATING");
             publish(runId, "agent_status", map("stage", "VALIDATING", "label", "校验引用"));
@@ -174,6 +211,10 @@ public class AgentOrchestrator {
                         "pageNumber", citation.pageNumber(),
                         "paragraphIndex", citation.paragraphIndex(),
                         "evidenceText", citation.evidenceText(),
+                        "relationId", citation.relationId() == null ? null
+                                : String.valueOf(citation.relationId()),
+                        "evidenceType", citation.evidenceType() == null ? "CHUNK"
+                                : citation.evidenceType(),
                         "score", citation.score() == null ? 0d : citation.score().doubleValue()));
             }
 
@@ -210,36 +251,120 @@ public class AgentOrchestrator {
         }
     }
 
-    private void runTools(AgentRun run, ToolContext context) {
-        executeTool(run, context, "get_project_context", Map.of());
-        String type = run.getAgentType();
-
-        if (IntentDetector.TASK_STATUS.equals(type)) {
-            executeTool(run, context, "get_task_status", Map.of());
-            return;
-        }
-
-        if (IntentDetector.SELECTION_ASK.equals(type)) {
+    /**
+     * 工具阶段改为计划驱动：规则计划器产出有序步骤，校验通过后逐步执行。
+     * 选区提问绑定具体文献与位置，仍走专用链路，不进入通用计划。
+     */
+    private void runTools(AgentRun run, ToolContext context, Restatement restatement,
+                          EffectiveModelResolver.ResolvedModel execution,
+                          Map<String, Object> trace) {
+        if (IntentDetector.SELECTION_ASK.equals(run.getAgentType())) {
             runSelectionTools(run, context);
             return;
         }
-
-        if (IntentDetector.LITERATURE_ANALYSIS.equals(type) || IntentDetector.COMPARE.equals(type)) {
-            executeTool(run, context, "list_project_papers", Map.of());
-            List<Paper> papers = context.getPapers();
-            if (!papers.isEmpty()) {
-                executeTool(run, context, "get_paper_detail", map("paperId", papers.get(0).getId()));
-                executeTool(run, context, "get_paper_chunks", map("paperId", papers.get(0).getId()));
-                if (IntentDetector.COMPARE.equals(type) && papers.size() > 1) {
-                    executeTool(run, context, "get_paper_detail", map("paperId", papers.get(1).getId()));
-                }
-            }
-            executeTool(run, context, "search_knowledge", Map.of());
+        String query = restatement.isEmpty() ? safe(run.getInputText()) : restatement.restatedText();
+        PlanRequest request = new PlanRequest(run.getProjectId(), run.getUserId(),
+                context.getRoleCode(), run.getAgentType(), query, parseContext(run));
+        AgentPlanCoordinator.Outcome outcome = planCoordinator.plan(request,
+                execution.client(), execution.offline());
+        ToolPlan plan = outcome.plan();
+        publishPlan(run.getId(), plan, outcome.degraded());
+        trace.put("plan", planPayload(plan, outcome.degraded()));
+        if (outcome.promptChars() > 0) {
+            recordModelUsage(run, execution, "AGENT_PLAN", estimateTokens(outcome.promptChars()),
+                    estimateTokens(outcome.completionChars()), false);
         }
 
-        executeTool(run, context, "search_papers", map("query", run.getInputText()));
-
+        long deadline = System.currentTimeMillis()
+                + Math.max(1000L, executionProperties.getMaxToolMillis());
+        int executed = 0;
+        for (ToolPlanStep step : plan.steps()) {
+            if (agentRunService.isCancelled(run.getId())) {
+                return;
+            }
+            if (executed >= executionProperties.getMaxTools()
+                    || System.currentTimeMillis() > deadline) {
+                context.setToolBudgetExhausted(true);
+                log.warn("工具预算耗尽 runId={} executed={} steps={}", run.getId(), executed,
+                        plan.steps().size());
+                break;
+            }
+            Map<String, Object> args = resolveArgs(step.args(), context);
+            if (args == null) {
+                // 依赖上一步结果的步骤（如第二篇文献）数据不足时跳过，不中断整个运行
+                continue;
+            }
+            executeTool(run, context, step.tool(), args);
+            executed++;
+        }
         attachFirstChunkEvidence(run, context);
+    }
+
+    /** 解析 $firstPaperId / $secondPaperId 占位符；数据不足返回 null 表示跳过该步骤 */
+    private Map<String, Object> resolveArgs(Map<String, Object> args, ToolContext context) {
+        Map<String, Object> resolved = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : args.entrySet()) {
+            Object value = entry.getValue();
+            if (RuleAgentPlanner.FIRST_PAPER_REF.equals(value)) {
+                Long paperId = paperIdAt(context, 0);
+                if (paperId == null) {
+                    return null;
+                }
+                resolved.put(entry.getKey(), paperId);
+            } else if (RuleAgentPlanner.SECOND_PAPER_REF.equals(value)) {
+                Long paperId = paperIdAt(context, 1);
+                if (paperId == null) {
+                    return null;
+                }
+                resolved.put(entry.getKey(), paperId);
+            } else {
+                resolved.put(entry.getKey(), value);
+            }
+        }
+        return resolved;
+    }
+
+    private Long paperIdAt(ToolContext context, int index) {
+        List<Paper> papers = context.getPapers();
+        return papers.size() > index ? papers.get(index).getId() : null;
+    }
+
+    /** 工具轨迹摘要：只取可读的标量指标，不推送完整结果 */
+    private Map<String, Object> toolSummary(ToolResult result) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        for (String key : List.of("hitCount", "count", "nodeCount", "edgeCount", "pathCount",
+                "evidenceCount", "groupCount", "paperCount", "truncated", "status")) {
+            Object value = result.summary().get(key);
+            if (value != null) {
+                summary.put(key, value);
+            }
+        }
+        return summary;
+    }
+
+    /** 计划事件只暴露工具名、参数摘要与理由，不暴露模型内部推理 */
+    private void publishPlan(Long runId, ToolPlan plan, boolean degraded) {
+        publish(runId, "plan_ready", planPayload(plan, degraded));
+    }
+
+    private Map<String, Object> planPayload(ToolPlan plan, boolean degraded) {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        int index = 1;
+        for (ToolPlanStep step : plan.steps()) {
+            steps.add(map("index", index++, "tool", step.tool(),
+                    "argsSummary", summarizeArgs(step.args()), "reason", step.reason()));
+        }
+        return map("planner", plan.source(), "degraded", degraded, "steps", steps);
+    }
+
+    private Map<String, Object> summarizeArgs(Map<String, Object> args) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : args.entrySet()) {
+            Object value = entry.getValue();
+            summary.put(entry.getKey(), value instanceof String text && text.length() > 120
+                    ? text.substring(0, 120) : value);
+        }
+        return summary;
     }
 
     /**
@@ -332,14 +457,16 @@ public class AgentOrchestrator {
             agentRunService.finishToolCall(callId, success ? "COMPLETED" : "FAILED",
                     result.summary(), durationMs, result.error());
             publish(run.getId(), "tool_completed", map("toolCallId", String.valueOf(callId),
-                    "toolName", name, "success", success, "durationMs", durationMs));
+                    "toolName", name, "success", success, "durationMs", durationMs,
+                    "summary", toolSummary(result)));
             return result;
         } catch (RuntimeException ex) {
             int durationMs = (int) (System.currentTimeMillis() - startedAt);
             agentRunService.finishToolCall(callId, "FAILED", Map.of("error", safe(ex.getMessage())),
                     durationMs, ex.getMessage());
             publish(run.getId(), "tool_completed", map("toolCallId", String.valueOf(callId),
-                    "toolName", name, "success", false, "durationMs", durationMs));
+                    "toolName", name, "success", false, "durationMs", durationMs,
+                    "summary", map("error", safe(ex.getMessage()))));
             return ToolResult.fail(ex.getMessage());
         }
     }
@@ -384,8 +511,9 @@ public class AgentOrchestrator {
         agentRunService.saveContext(run.getId(), JsonUtils.toJson(base.withGlossary(restatement.hits())));
     }
 
-    private QaResult generateAnswer(AgentRun run, ToolContext context, ModelClient client,
-                                    Restatement restatement, RunContext runContext) {
+    private AnswerPayload generateAnswer(AgentRun run, ToolContext context, ModelClient client,
+                                         Restatement restatement, RunContext runContext,
+                                         EvidenceBundle bundle) {
         StringBuilder prompt = new StringBuilder();
         appendSelectionBlock(prompt, runContext);
         prompt.append("用户问题：")
@@ -394,14 +522,22 @@ public class AgentOrchestrator {
             prompt.append("\n\n术语重述（回答中请用「术语」标注下列被重述的术语）：\n")
                     .append(restatement.contextBlock());
         }
-        prompt.append("\n\n可用证据（[序号] 仅为本次证据编号，不是 chunkId）：\n")
-                .append(context.getRetrievalContext());
+        String evidence = bundle.context().isBlank() ? context.getRetrievalContext() : bundle.context();
+        prompt.append("\n\n可用证据（[n]=原文/知识，[R]=关系，[E]=关系证据；"
+                        + "[序号] 仅为本次编号，不是 chunkId）：\n")
+                .append(evidence);
+        if (bundle.insufficient()) {
+            prompt.append("\n\n证据不足约束：本次没有可引用的原文分块或相关度过低。"
+                    + "不得给出确定结论，不得用领域常识补充；只能陈述已审核知识或关系线索，"
+                    + "并明确说明缺少原文依据。");
+        }
         String userPrompt = prompt.toString();
         String raw = client.complete(promptTemplates.qa(), userPrompt);
-        QaResult parsed = parseQa(raw, context.getRetrievalItems(), userPrompt.length());
+        AnswerPayload parsed = answerParser.parse(raw, bundle, context.getRetrievalItems(),
+                userPrompt.length());
         if (parsed == null) {
             String answer = raw == null || raw.isBlank() ? INSUFFICIENT_ANSWER : raw.trim();
-            return new QaResult(answer, List.of(), userPrompt.length());
+            return new AnswerPayload(answer, List.of(), List.of(), userPrompt.length());
         }
         return parsed;
     }
@@ -432,104 +568,6 @@ public class AgentOrchestrator {
         }
         prompt.append("选中了以下原文：\n").append(runContext.selectionText().trim())
                 .append("\n\n回答必须基于所选文献，并优先引用选中页对应的分块。\n\n");
-    }
-
-    private QaResult parseQa(String raw, List<RetrievalItem> retrievalItems, int promptChars) {
-        if (raw == null) {
-            return null;
-        }
-        int start = raw.indexOf('{');
-        int end = raw.lastIndexOf('}');
-        if (start < 0 || end <= start) {
-            return null;
-        }
-        Map<?, ?> parsed = JsonUtils.fromJson(raw.substring(start, end + 1), Map.class);
-        if (parsed == null || parsed.get("answer") == null) {
-            return null;
-        }
-        String answer = String.valueOf(parsed.get("answer")).trim();
-        if (answer.isEmpty()) {
-            return null;
-        }
-        List<ModelCitation> citations = new ArrayList<>();
-        if (parsed.get("citations") instanceof List<?> list) {
-            for (Object node : list) {
-                if (!(node instanceof Map<?, ?> map)) {
-                    continue;
-                }
-                String quote = map.get("quote") == null ? "" : String.valueOf(map.get("quote"));
-                Long id = toLong(map.get("chunkId"));
-                if (id == null) {
-                    // 新提示词要求模型输出 chunkId=null，由服务端按 paperId/页码/引文回填真实分块
-                    id = resolveChunkId(map, quote, retrievalItems);
-                }
-                if (id == null) {
-                    continue;
-                }
-                citations.add(new ModelCitation(id, quote));
-            }
-        }
-        return new QaResult(answer, citations, promptChars);
-    }
-
-    private Long resolveChunkId(Map<?, ?> node, String quote, List<RetrievalItem> retrievalItems) {
-        if (retrievalItems == null || retrievalItems.isEmpty()) {
-            return null;
-        }
-        Long paperId = toLong(node.get("paperId"));
-        Integer pageNumber = toInt(node.get("pageNumber"));
-        String normalizedQuote = normalizeText(quote);
-        Long fallback = null;
-        for (RetrievalItem item : retrievalItems) {
-            if (!"CHUNK".equals(item.type()) || item.chunkId() == null) {
-                continue;
-            }
-            if (paperId != null && item.paperId() != null && !paperId.equals(item.paperId())) {
-                continue;
-            }
-            if (pageNumber != null && item.pageNumber() != null && !pageNumber.equals(item.pageNumber())) {
-                continue;
-            }
-            if (!normalizedQuote.isEmpty() && normalizeText(item.text()).contains(normalizedQuote)) {
-                return item.chunkId();
-            }
-            if (fallback == null) {
-                fallback = item.chunkId();
-            }
-        }
-        return fallback;
-    }
-
-    private String normalizeText(String text) {
-        return text == null ? "" : text.replaceAll("\\s+", " ").trim();
-    }
-
-    private Long toLong(Object value) {
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        if (value instanceof String text && !text.isBlank()) {
-            try {
-                return Long.parseLong(text.trim());
-            } catch (NumberFormatException ignored) {
-                return null;
-            }
-        }
-        return null;
-    }
-
-    private Integer toInt(Object value) {
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        if (value instanceof String text && !text.isBlank()) {
-            try {
-                return Integer.parseInt(text.trim());
-            } catch (NumberFormatException ignored) {
-                return null;
-            }
-        }
-        return null;
     }
 
     private void streamAnswer(AgentRun run, Long messageId, String answer) {
@@ -589,13 +627,18 @@ public class AgentOrchestrator {
         return !execution.offline() && !"PLATFORM".equals(execution.billSource());
     }
 
-    /** 用量按字符数折算 token；平台调用按模型目录的单价与倍率计费，写入失败只告警。 */
+    /** 用量按字符数折算 token；规划调用与回答调用共用同一套计费规则，写入失败只告警。 */
     private void recordUsage(AgentRun run, EffectiveModelResolver.ResolvedModel execution,
-                             QaResult qa, RunContext context, boolean fallback) {
+                             AnswerPayload qa, RunContext context, boolean fallback) {
+        String action = context != null && context.paperId() != null ? "SELECTION_ASK" : "CHAT";
+        recordModelUsage(run, execution, action, estimateTokens(qa.promptChars()),
+                estimateTokens(qa.answer().length()), fallback);
+    }
+
+    private void recordModelUsage(AgentRun run, EffectiveModelResolver.ResolvedModel execution,
+                                  String action, int promptTokens, int completionTokens,
+                                  boolean fallback) {
         try {
-            String action = context != null && context.paperId() != null ? "SELECTION_ASK" : "CHAT";
-            int promptTokens = estimateTokens(qa.promptChars());
-            int completionTokens = estimateTokens(qa.answer().length());
             long inputMicros = execution.inputPriceMicros();
             long outputMicros = execution.outputPriceMicros();
             int multiplierBp = 10_000;
@@ -667,6 +710,51 @@ public class AgentOrchestrator {
         return result;
     }
 
-    private record QaResult(String answer, List<ModelCitation> citations, int promptChars) {
+    /** 证据事件：只给计数、冲突信号与前 10 条关系摘要，不推送完整证据全文 */
+    private void publishEvidence(Long runId, EvidenceBundle bundle) {
+        publish(runId, "evidence_ready", evidencePayload(bundle));
+    }
+
+    private Map<String, Object> evidencePayload(EvidenceBundle bundle) {
+        List<Map<String, Object>> relations = bundle.ofKind(EvidenceItem.Kind.RELATION).stream()
+                .limit(10)
+                .map(item -> map("relationId", item.relationId(),
+                        "type", item.meta().get("relationType"),
+                        "label", item.meta().get("label"),
+                        "sourceId", item.meta().get("sourceId"),
+                        "targetId", item.meta().get("targetId"),
+                        "sourceTitle", item.meta().get("sourceTitle"),
+                        "targetTitle", item.meta().get("targetTitle"),
+                        "confidence", item.score(),
+                        "judgmentType", item.meta().get("judgmentType"),
+                        "paperId", item.paperId(), "pageNumber", item.pageNumber()))
+                .toList();
+        List<Map<String, Object>> conflicts = bundle.conflicts().stream()
+                .map(conflict -> map("pairKey", conflict.pairKey(),
+                        "leftTitle", conflict.leftTitle(), "rightTitle", conflict.rightTitle(),
+                        "leftType", conflict.leftType(), "rightType", conflict.rightType()))
+                .toList();
+        return map(
+                "chunkCount", bundle.count("chunk"),
+                "knowledgeCount", bundle.count("knowledge"),
+                "relationCount", bundle.count("relation"),
+                "relationEvidenceCount", bundle.count("relationEvidence"),
+                "truncated", bundle.truncated(),
+                "budgetExhausted", bundle.budgetExhausted(),
+                "insufficient", bundle.insufficient(),
+                "conflicts", conflicts,
+                "relations", relations);
+    }
+
+    /** 断言事件：正文之后的结论依据，前端按 FACT/SYNTHESIS/INFERENCE 分区展示 */
+    private void publishClaims(Long runId, AnswerPayload payload) {
+        publish(runId, "answer_claims", map("claims", claimsPayload(payload)));
+    }
+
+    private List<Map<String, Object>> claimsPayload(AnswerPayload payload) {
+        return payload.claims().stream()
+                .map(claim -> map("text", claim.text(), "kind", claim.kind(),
+                        "evidenceRefs", claim.evidenceRefs(), "downgraded", claim.downgraded()))
+                .toList();
     }
 }

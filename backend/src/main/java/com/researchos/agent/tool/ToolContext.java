@@ -1,16 +1,23 @@
 package com.researchos.agent.tool;
 
+import com.researchos.agent.evidence.EvidenceItem;
+import com.researchos.knowledge.KnowledgeItem;
 import com.researchos.literature.Paper;
 import com.researchos.retrieval.dto.RetrievalItem;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 工具执行上下文：一次 run 内共享，工具可把检索结果与文献列表回填给编排器，
+ * 工具执行上下文：一次 run 内共享，工具可把检索结果、知识与图谱证据回填给编排器，
  * 避免同一份数据在一次执行中重复查询。
  */
 public class ToolContext {
+
+    private static final int MAX_KNOWLEDGE = 20;
+    private static final int MAX_EVIDENCE = 80;
 
     private final Long runId;
     private final Long projectId;
@@ -20,6 +27,9 @@ public class ToolContext {
     private List<RetrievalItem> retrievalItems = List.of();
     private String retrievalContext = "";
     private List<Paper> papers = List.of();
+    private List<KnowledgeItem> knowledgeItems = List.of();
+    private List<EvidenceItem> evidenceItems = List.of();
+    private boolean toolBudgetExhausted;
 
     public ToolContext(Long runId, Long projectId, Long userId, String roleCode, String query) {
         this.runId = runId;
@@ -71,6 +81,52 @@ public class ToolContext {
 
     public void setPapers(List<Paper> papers) {
         this.papers = papers == null ? List.of() : papers;
+    }
+
+    public List<KnowledgeItem> getKnowledgeItems() {
+        return knowledgeItems;
+    }
+
+    /** 合并工具命中的知识条目，按 ID 去重并限制总量 */
+    public void addKnowledgeItems(List<KnowledgeItem> items) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        LinkedHashMap<Long, KnowledgeItem> merged = new LinkedHashMap<>();
+        knowledgeItems.forEach(item -> merged.put(item.getId(), item));
+        for (KnowledgeItem item : items) {
+            if (item != null && item.getId() != null) {
+                merged.putIfAbsent(item.getId(), item);
+            }
+        }
+        knowledgeItems = merged.values().stream().limit(MAX_KNOWLEDGE).toList();
+    }
+
+    public List<EvidenceItem> getEvidenceItems() {
+        return evidenceItems;
+    }
+
+    /** 追加图谱与关系证据，超过上限后丢弃，避免一次运行证据无界增长 */
+    public void addEvidenceItems(List<EvidenceItem> items) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        List<EvidenceItem> merged = new ArrayList<>(evidenceItems);
+        for (EvidenceItem item : items) {
+            if (item != null && merged.size() < MAX_EVIDENCE) {
+                merged.add(item);
+            }
+        }
+        evidenceItems = List.copyOf(merged);
+    }
+
+    public void setToolBudgetExhausted(boolean toolBudgetExhausted) {
+        this.toolBudgetExhausted = toolBudgetExhausted;
+    }
+
+    /** 工具调用次数或总耗时超出预算时为 true，证据包据此标记 budgetExhausted */
+    public boolean isToolBudgetExhausted() {
+        return toolBudgetExhausted;
     }
 
     /**

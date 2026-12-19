@@ -40,8 +40,9 @@ public final class GraphViewCatalog {
                 "FINDING", "RESEARCH_CONCLUSION", "LIMITATION", "FUTURE_DIRECTION"));
         KNOWLEDGE_TYPES = Collections.unmodifiableMap(knowledge);
 
+        // 旧五视图仅作历史接口兼容保留；OVERVIEW 读取受控六类与历史旧类型的并集，避免旧数据丢失
         Map<GraphViewType, Set<String>> relations = new EnumMap<>(GraphViewType.class);
-        relations.put(GraphViewType.OVERVIEW, KnowledgeRelationTypes.all());
+        relations.put(GraphViewType.OVERVIEW, KnowledgeRelationTypes.readableTypes());
         relations.put(GraphViewType.LITERATURE, Set.of(
                 "RELATED_TO", "RESEARCHES", "CITES", "PART_OF", "SOLVES", "BASED_ON",
                 "EXTENDS", "PREREQUISITE"));
@@ -52,8 +53,8 @@ public final class GraphViewCatalog {
                 "BASED_ON", "IMPROVES", "EXTENDS", "COMBINES", "REPLACES", "USES", "COMPARES",
                 "CONTAINS", "PART_OF", "PREREQUISITE", "APPLIES_TO"));
         relations.put(GraphViewType.CONCLUSION, Set.of(
-                "SUPPORTS", "REFUTES", "VERIFIES", "LIMITS", "DERIVED_FROM", "DERIVES",
-                "CONTRASTS", "CAUSES"));
+                "SUPPORTS", "SUPPORTS_CONCLUSION", "REFUTES", "VERIFIES", "LIMITS",
+                "DERIVED_FROM", "DERIVES", "CONTRASTS", "CAUSES"));
         RELATION_TYPES = Collections.unmodifiableMap(relations);
     }
 

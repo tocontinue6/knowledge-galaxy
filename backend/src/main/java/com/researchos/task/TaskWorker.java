@@ -3,7 +3,7 @@ package com.researchos.task;
 import com.researchos.agent.document.DocumentArtifactService;
 import com.researchos.file.StoredFile;
 import com.researchos.file.mapper.FileMapper;
-import com.researchos.graph.KnowledgeGraphDraftService;
+import com.researchos.papergraph.PaperGraphDraftService;
 import com.researchos.graph.projection.GraphBackfillService;
 import com.researchos.knowledge.KnowledgeExtractionService;
 import com.researchos.links.DocumentLinkService;
@@ -37,7 +37,7 @@ public class TaskWorker {
     private final PdfParsePipeline parsePipeline;
     private final LiteratureAnalysisService analysisService;
     private final KnowledgeExtractionService knowledgeExtractionService;
-    private final KnowledgeGraphDraftService knowledgeGraphDraftService;
+    private final PaperGraphDraftService paperGraphDraftService;
     private final EmbeddingService embeddingService;
     private final DocumentArtifactService documentArtifactService;
     private final DocumentTranslationService translationService;
@@ -50,7 +50,7 @@ public class TaskWorker {
                       PdfParsePipeline parsePipeline,
                       LiteratureAnalysisService analysisService,
                       KnowledgeExtractionService knowledgeExtractionService,
-                      KnowledgeGraphDraftService knowledgeGraphDraftService,
+                      PaperGraphDraftService paperGraphDraftService,
                       EmbeddingService embeddingService,
                       DocumentArtifactService documentArtifactService,
                       DocumentTranslationService translationService,
@@ -63,7 +63,7 @@ public class TaskWorker {
         this.parsePipeline = parsePipeline;
         this.analysisService = analysisService;
         this.knowledgeExtractionService = knowledgeExtractionService;
-        this.knowledgeGraphDraftService = knowledgeGraphDraftService;
+        this.paperGraphDraftService = paperGraphDraftService;
         this.embeddingService = embeddingService;
         this.documentArtifactService = documentArtifactService;
         this.translationService = translationService;
@@ -98,8 +98,10 @@ public class TaskWorker {
                 generateSummary(task);
             } else if ("KNOWLEDGE".equals(task.getTaskType())) {
                 extractKnowledge(task);
+            } else if ("PAPER_GRAPH".equals(task.getTaskType())) {
+                buildPaperGraph(task);
             } else if ("KNOWLEDGE_GRAPH".equals(task.getTaskType())) {
-                buildKnowledgeGraph(task);
+                taskService.markFailed(task.getId(), "旧知识图谱草稿链路已停用，请重新发起单篇论文图谱解析");
             } else if ("EMBEDDING".equals(task.getTaskType())) {
                 generateEmbeddings(task);
             } else if ("TRANSLATE".equals(task.getTaskType())) {
@@ -148,10 +150,11 @@ public class TaskWorker {
     }
 
     /**
-     * 图谱草稿：抽取 → 去重 → 关系生成分阶段执行，阶段结果落库，失败可从未完成阶段重试。
+     * 单篇论文图谱解析：全文理解 → 四板块提取 → 层级组装 → 语义关联 → 证据/结构校验。
+     * 阶段结果写入草稿快照，失败重试从未完成阶段继续。
      */
-    private void buildKnowledgeGraph(TaskRecord task) {
-        knowledgeGraphDraftService.execute(task);
+    private void buildPaperGraph(TaskRecord task) {
+        paperGraphDraftService.execute(task);
     }
 
     /**
@@ -208,14 +211,14 @@ public class TaskWorker {
         taskService.markCompleted(task.getId(), 100);
         notifyParseCompleted(task.getUserId(), file, pages);
 
-        // 解析完成后自动为该论文所在项目生成图谱草稿（失败不影响解析结果）
+        // 解析完成后自动为该论文所在项目发起单篇论文图谱解析（失败不影响解析结果）
         Paper paper = paperMapper.selectOne(new LambdaQueryWrapper<Paper>()
                 .eq(Paper::getFileId, file.getId())
                 .eq(Paper::getDeleted, 0L)
                 .orderByDesc(Paper::getId)
                 .last("LIMIT 1"));
         if (paper != null) {
-            knowledgeGraphDraftService.triggerForProject(task.getProjectId(), paper.getId(),
+            paperGraphDraftService.triggerForProject(task.getProjectId(), paper.getId(),
                     task.getUserId());
         }
     }

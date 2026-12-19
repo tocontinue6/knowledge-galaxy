@@ -4,6 +4,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type {
   AnnotationColor,
   PaperAnnotation,
+  PdfEvidenceFocus,
   PdfTextSelection,
   SelectionToolbarAction,
 } from '@/types/annotation'
@@ -23,12 +24,14 @@ interface Props {
   /** 项目 id：0 表示全局文献，不支持保存为知识 */
   projectId?: number
   annotations?: PaperAnnotation[]
+  evidenceFocus?: PdfEvidenceFocus | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
   initialPage: 1,
   projectId: 0,
   annotations: () => [],
+  evidenceFocus: null,
 })
 
 const emit = defineEmits<{
@@ -37,6 +40,7 @@ const emit = defineEmits<{
   selectAnnotation: [annotation: PaperAnnotation]
   action: [action: SelectionToolbarAction]
   highlight: [color: AnnotationColor]
+  evidenceStatus: [pageNumber: number, status: 'matched' | 'not-found', count: number]
 }>()
 
 /** 页面两侧留白：阅读区越窄文本越紧凑，接近 Zotero 的版面观感 */
@@ -193,6 +197,14 @@ function forwardHighlight(color: AnnotationColor): void {
   emit('highlight', color)
 }
 
+function forwardEvidenceStatus(
+  pageNumber: number,
+  status: 'matched' | 'not-found',
+  count: number,
+): void {
+  emit('evidenceStatus', pageNumber, status, count)
+}
+
 function measure(): void {
   const width = scrollRef.value?.clientWidth ?? 0
   if (width !== containerWidth.value) {
@@ -261,11 +273,13 @@ defineExpose({ scrollToPage })
         :paper-id="paperId"
         :project-id="projectId"
         :annotations="annotations"
+        :evidence-focus="evidenceFocus"
         @selection="forwardSelection"
         @select-annotation="forwardSelectAnnotation"
         @action="forwardAction"
         @highlight="forwardHighlight"
         @rendered="handlePageRendered"
+        @evidence-status="forwardEvidenceStatus"
       />
     </div>
     <p class="flow-tail">— 全文完 · 共 {{ pageCount }} 页 —</p>

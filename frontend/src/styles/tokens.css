@@ -40,6 +40,20 @@
   --color-border-strong: #c8d3ce;
   --color-border-ink: #24302c;
 
+  /* 单篇论文知识图谱：四大一级板块低饱和辅助色，仅用于辅助识别类别 */
+  --graph-board-background: #4a6f96;
+  --graph-board-background-soft: #eef3f9;
+  --graph-board-background-border: #c9d8e8;
+  --graph-board-method: #4f7d68;
+  --graph-board-method-soft: #edf5f0;
+  --graph-board-method-border: #c5dccf;
+  --graph-board-experiment: #a8703f;
+  --graph-board-experiment-soft: #fbf2e8;
+  --graph-board-experiment-border: #ead4bd;
+  --graph-board-limitation: #7a6599;
+  --graph-board-limitation-soft: #f3eff9;
+  --graph-board-limitation-border: #d9cfe8;
+
   /* 字体：中文优先，英文与数字回落到柔和的无衬线 */
   --font-family-base: 'Manrope', 'Inter', 'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
   --font-family-display: 'Noto Serif SC', 'Source Han Serif SC', 'Iowan Old Style', 'Palatino Linotype', 'Songti SC', Georgia, serif;

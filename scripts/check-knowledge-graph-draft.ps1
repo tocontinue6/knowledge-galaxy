@@ -1,4 +1,4 @@
-﻿# 知识图谱草稿链路自检（批次 1 Gate）
+﻿﻿# 知识图谱草稿链路自检（批次 1 Gate）
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-knowledge-graph-draft.ps1
 # 可选：-ProjectId 12 -PaperId 9 -TimeoutSec 300
 
@@ -67,44 +67,22 @@ if ($ProjectId -le 0 -or $PaperId -le 0) {
 Check '定位已解析文献' ($ProjectId -gt 0 -and $PaperId -gt 0) ("projectId={0} paperId={1}" -f $ProjectId, $PaperId)
 if ($ProjectId -le 0 -or $PaperId -le 0) { exit 1 }
 
-# 1) 发起任务 + 项目/论文维度幂等
+# 1) 发起单篇论文图谱解析任务 + 项目/论文/模型维度幂等
 $draft = Send-Json -Method 'POST' -Path "/api/v1/projects/$ProjectId/knowledge/graph/draft" -Token $token -Body @{ paperId = $PaperId }
 $taskId = $draft.Body.data.id
-Check '发起图谱草稿任务' ($draft.Status -eq 200 -and $taskId -and $draft.Body.data.taskType -eq 'KNOWLEDGE_GRAPH') ("status={0} taskId={1} type={2}" -f $draft.Status, $taskId, $draft.Body.data.taskType)
+Check '发起单篇论文图谱解析任务' ($draft.Status -eq 200 -and $taskId -and $draft.Body.data.taskType -eq 'PAPER_GRAPH') ("status={0} taskId={1} type={2}" -f $draft.Status, $taskId, $draft.Body.data.taskType)
 $again = Send-Json -Method 'POST' -Path "/api/v1/projects/$ProjectId/knowledge/graph/draft" -Token $token -Body @{ paperId = $PaperId }
-Check '同项目同论文任务幂等' ($again.Status -eq 200 -and $again.Body.data.id -eq $taskId) ("first={0} second={1}" -f $taskId, $again.Body.data.id)
+Check '同项目同论文同模型任务幂等' ($again.Status -eq 200 -and $again.Body.data.id -eq $taskId) ("first={0} second={1}" -f $taskId, $again.Body.data.id)
 
 $final = Wait-Task -TaskId $taskId -Token $token -WaitSec $TimeoutSec
-Check '草稿任务完成' ($null -ne $final -and $final.status -eq 'COMPLETED') ("status={0} stage={1} error={2}" -f $final.status, $final.currentStage, $final.errorMessage)
+Check '解析任务完成' ($null -ne $final -and $final.status -eq 'COMPLETED' -and $final.currentStage -eq 'COMPLETED') ("status={0} stage={1} error={2}" -f $final.status, $final.currentStage, $final.errorMessage)
 
-# 2) 节点去重标记
-$pending = Send-Json -Method 'GET' -Path "/api/v1/projects/$ProjectId/knowledge?reviewStatus=PENDING&pageNum=1&pageSize=100" -Token $token
-$pendingNodes = @($pending.Body.data.records)
-$withDedup = @($pendingNodes | Where-Object { $_.dedupStatus })
-Check '新节点写入去重标记' ($pendingNodes.Count -ge 1 -and $withDedup.Count -ge 1) ("pending={0} withDedupStatus={1}" -f $pendingNodes.Count, $withDedup.Count)
-
-# 3) 图谱接口：待审核边不被过滤，统计仍只计已确认边
-$graphAll = Send-Json -Method 'GET' -Path "/api/v1/projects/$ProjectId/knowledge/graph?includePendingRelations=true" -Token $token
-$edgesAll = @($graphAll.Body.data.edges)
-$pendingEdges = @($edgesAll | Where-Object { $_.reviewStatus -eq 'PENDING' })
-$approvedEdges = @($edgesAll | Where-Object { $_.reviewStatus -eq 'APPROVED' })
-Check '图谱接口返回待审核关系' ($graphAll.Status -eq 200 -and ([int]$graphAll.Body.data.stats.pendingEdgeCount -eq 0 -or $pendingEdges.Count -gt 0)) ("pendingEdges={0} statsPending={1}" -f $pendingEdges.Count, $graphAll.Body.data.stats.pendingEdgeCount)
-Check '统计边数只计已确认边' ([int]$graphAll.Body.data.stats.edgeCount -eq $approvedEdges.Count) ("statsEdgeCount={0} approved={1}" -f $graphAll.Body.data.stats.edgeCount, $approvedEdges.Count)
-
-$graphApproved = Send-Json -Method 'GET' -Path "/api/v1/projects/$ProjectId/knowledge/graph" -Token $token
-$leaked = @($graphApproved.Body.data.edges | Where-Object { $_.reviewStatus -ne 'APPROVED' })
-Check '默认视图不返回候选边' ($graphApproved.Status -eq 200 -and $leaked.Count -eq 0) ("leaked={0}" -f $leaked.Count)
-
-# 4) 候选边证据完整性
-if ($pendingEdges.Count -gt 0) {
-    $defective = @($pendingEdges | Where-Object {
-            -not $_.paperId -or -not $_.evidenceText -or -not $_.judgmentType -or
-            ((-not $_.evidencePage) -and (-not $_.evidenceChunkId))
-        })
-    Check '候选边均带来源论文与证据定位' ($defective.Count -eq 0) ("pending={0} defective={1}" -f $pendingEdges.Count, $defective.Count)
-    $inferredLow = @($pendingEdges | Where-Object { $_.judgmentType -eq 'INFERRED' -and [double]$_.confidence -lt 0.75 })
-    Check 'INFERRED 边置信度不低于 0.75' ($inferredLow.Count -eq 0) ("inferredLow={0}" -f $inferredLow.Count)
-}
+# 2) 新版草稿写入独立 biz_paper_graph_* 表，可通过 MySQL 核对：
+#    SELECT * FROM biz_paper_graph_draft WHERE task_id = <taskId>;
+#    SELECT * FROM biz_paper_graph_node WHERE draft_id = <draftId>;
+#    SELECT * FROM biz_paper_graph_relation WHERE draft_id = <draftId>;
+#    SELECT * FROM biz_paper_graph_evidence WHERE draft_id = <draftId>;
+Write-Host ("  提示  新版草稿表：biz_paper_graph_draft / node / relation / evidence；taskId={0}" -f $taskId) -ForegroundColor DarkGray
 
 Write-Host ''
 if ($failures -eq 0) { Write-Host '==== 全部通过 ====' -ForegroundColor Green; exit 0 }

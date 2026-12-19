@@ -21,7 +21,7 @@ public class TaskRecord {
     /** 任务创建时的模型档案快照，NULL=平台默认；重试沿用，避免默认变更影响进行中任务 */
     private Long modelProfileId;
     private String status;
-    /** KNOWLEDGE_GRAPH 最后完成的阶段；失败重试时从下一阶段继续 */
+    /** PAPER_GRAPH 最后完成的阶段；失败重试时从下一阶段继续 */
     private String currentStage;
     private Integer progress;
     private Integer retryCount;

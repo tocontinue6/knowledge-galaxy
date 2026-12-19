@@ -32,21 +32,36 @@ class KnowledgeTypesTest {
     }
 
     @Test
-    void relationTypes_shouldSupportNewResearchSemantics() {
-        assertThat(KnowledgeRelationTypes.isValid("CITES")).isTrue();
-        assertThat(KnowledgeRelationTypes.isValid("REFUTES")).isTrue();
-        assertThat(KnowledgeRelationTypes.normalize("improves", KnowledgeRelationTypes.DEFAULT))
-                .isEqualTo("IMPROVES");
-        assertThat(KnowledgeRelationTypes.normalize("unknown", KnowledgeRelationTypes.DEFAULT))
-                .isEqualTo(KnowledgeRelationTypes.DEFAULT);
+    void relationTypes_shouldOnlyAllowControlledSixSemanticsForNewWrites() {
+        assertThat(KnowledgeRelationTypes.normalizeSemantic("supports")).isEqualTo("SUPPORTS");
+        assertThat(KnowledgeRelationTypes.normalizeSemantic("SUPPORTS_CONCLUSION"))
+                .isEqualTo("SUPPORTS_CONCLUSION");
+        assertThat(KnowledgeRelationTypes.normalizeSemantic("EXTENDS")).isNull();
+        assertThat(KnowledgeRelationTypes.normalizeSemantic("CITES")).isNull();
+        assertThat(KnowledgeRelationTypes.normalizeSemantic(null)).isNull();
+        assertThat(KnowledgeRelationTypes.normalizeAiType("uses")).isEqualTo("USES");
+        assertThat(KnowledgeRelationTypes.normalizeAiType("RELATED_TO")).isNull();
+        assertThat(KnowledgeRelationTypes.semanticCodes())
+                .containsExactlyInAnyOrder("SUPPORTS", "USES", "VERIFIES",
+                        "SUPPORTS_CONCLUSION", "IMPROVES", "COMPARES");
     }
 
     @Test
-    void aiSuggestible_shouldRemainRestrictedToPromptTypes() {
-        assertThat(KnowledgeRelationTypes.normalizeAiType("extends")).isEqualTo("EXTENDS");
-        // CITES 属于统一底座支持、但不在 AI 推荐提示词允许范围内的关系
-        assertThat(KnowledgeRelationTypes.normalizeAiType("CITES")).isNull();
-        assertThat(KnowledgeRelationTypes.aiSuggestible()).doesNotContain("RELATED_TO", "CITES");
+    void legacyRelationTypes_shouldRemainReadableWithoutBecomingWritable() {
+        assertThat(KnowledgeRelationTypes.isReadable("PART_OF")).isTrue();
+        assertThat(KnowledgeRelationTypes.isControlledSemantic("PART_OF")).isFalse();
+        assertThat(KnowledgeRelationTypes.labelOf("PART_OF", KnowledgeRelationTypes.MODEL_LEGACY))
+                .isEqualTo("属于");
+        assertThat(KnowledgeRelationTypes.labelOf("SUPPORTS", KnowledgeRelationTypes.MODEL_CONTROLLED))
+                .isEqualTo("支撑");
+        assertThat(KnowledgeRelationTypes.labelOf("SUPPORTS", KnowledgeRelationTypes.MODEL_LEGACY))
+                .isEqualTo("支持");
+        assertThat(KnowledgeRelationTypes.kindOf("SUPPORTS", KnowledgeRelationTypes.MODEL_LEGACY))
+                .isEqualTo("LEGACY");
+        assertThat(KnowledgeRelationTypes.kindOf("SUPPORTS", KnowledgeRelationTypes.MODEL_CONTROLLED))
+                .isEqualTo("SEMANTIC");
+        assertThat(KnowledgeRelationTypes.kindOf("HIERARCHY", KnowledgeRelationTypes.MODEL_LEGACY))
+                .isEqualTo("HIERARCHY");
     }
 
     @Test

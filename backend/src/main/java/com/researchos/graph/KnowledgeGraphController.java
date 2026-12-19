@@ -18,8 +18,8 @@ import com.researchos.graph.dto.KnowledgeRelationCreateRequest;
 import com.researchos.graph.dto.KnowledgeRelationDetailResponse;
 import com.researchos.graph.dto.KnowledgeRelationResponse;
 import com.researchos.graph.dto.KnowledgeRelationUpdateRequest;
-import com.researchos.graph.dto.RelationSuggestResponse;
 import com.researchos.graph.router.GraphQueryRouter;
+import com.researchos.papergraph.PaperGraphDraftService;
 import com.researchos.knowledge.dto.BatchReviewRequest;
 import com.researchos.knowledge.dto.BatchReviewResponse;
 import com.researchos.knowledge.dto.ReviewRequest;
@@ -51,29 +51,29 @@ public class KnowledgeGraphController {
 
     private final KnowledgeGraphService graphService;
     private final KnowledgeGraphVersionService versionService;
-    private final KnowledgeGraphDraftService draftService;
+    private final PaperGraphDraftService paperGraphDraftService;
     private final GraphQueryRouter graphQueryRouter;
     private final TaskService taskService;
 
     public KnowledgeGraphController(KnowledgeGraphService graphService,
                                     KnowledgeGraphVersionService versionService,
-                                    KnowledgeGraphDraftService draftService,
+                                    PaperGraphDraftService paperGraphDraftService,
                                     GraphQueryRouter graphQueryRouter,
                                     TaskService taskService) {
         this.graphService = graphService;
         this.versionService = versionService;
-        this.draftService = draftService;
+        this.paperGraphDraftService = paperGraphDraftService;
         this.graphQueryRouter = graphQueryRouter;
         this.taskService = taskService;
     }
 
-    @Operation(summary = "生成知识图谱草稿（AI 抽取 → 去重 → 候选关系，异步任务）")
+    @Operation(summary = "发起单篇论文知识图谱解析（全文理解 → 四板块提取 → 层级组装 → 语义关联 → 校验，异步任务）")
     @WebLog
     @PostMapping("/projects/{projectId}/knowledge/graph/draft")
     public Result<TaskResponse> createDraft(
             @AuthenticationPrincipal AuthPrincipal principal, @PathVariable Long projectId,
             @Valid @RequestBody GraphDraftRequest request) {
-        return Result.success(taskService.toResponse(draftService.requestDraft(projectId,
+        return Result.success(taskService.toResponse(paperGraphDraftService.requestDraft(projectId,
                 request.paperId(), principal.userId(), principal.roleCode())));
     }
 
@@ -223,15 +223,6 @@ public class KnowledgeGraphController {
             @PathVariable Long projectId,
             @Valid @RequestBody KnowledgeRelationCreateRequest request) {
         return Result.success(graphService.create(projectId, principal.userId(), principal.roleCode(), request));
-    }
-
-    @Operation(summary = "AI 推荐知识关系（候选关系默认待审核）")
-    @WebLog
-    @PostMapping("/projects/{projectId}/knowledge/relations/suggest")
-    public Result<RelationSuggestResponse> suggest(
-            @AuthenticationPrincipal AuthPrincipal principal,
-            @PathVariable Long projectId) {
-        return Result.success(graphService.suggest(projectId, principal.userId(), principal.roleCode()));
     }
 
     @Operation(summary = "导入知识图谱（JSON 节点与关系）")

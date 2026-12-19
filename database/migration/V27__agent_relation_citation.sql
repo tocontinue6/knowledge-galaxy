@@ -4,7 +4,7 @@
 -- ---------------------------------------------------------------------------
 
 ALTER TABLE biz_citation
-    ADD COLUMN relation_id   BIGINT UNSIGNED NULL COMMENT '关系引用时指向 biz_knowledge_relation' AFTER chunk_id,
+    ADD COLUMN relation_id   BIGINT NULL COMMENT '关系引用时指向 biz_knowledge_relation' AFTER chunk_id,
     ADD COLUMN evidence_type VARCHAR(16) NOT NULL DEFAULT 'CHUNK' COMMENT 'CHUNK / RELATION' AFTER relation_id,
     ADD KEY idx_citation_relation (relation_id);
 

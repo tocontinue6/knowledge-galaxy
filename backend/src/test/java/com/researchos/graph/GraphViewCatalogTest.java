@@ -26,7 +26,7 @@ class GraphViewCatalogTest {
         assertThat(GraphViewCatalog.knowledgeTypes(GraphViewType.OVERVIEW))
                 .containsExactlyInAnyOrderElementsOf(KnowledgeTypes.all());
         assertThat(GraphViewCatalog.relationTypes(GraphViewType.OVERVIEW))
-                .containsExactlyInAnyOrderElementsOf(KnowledgeRelationTypes.all());
+                .containsExactlyInAnyOrderElementsOf(KnowledgeRelationTypes.readableTypes());
     }
 
     @Test
@@ -52,7 +52,7 @@ class GraphViewCatalogTest {
 
     @Test
     void everyRelationType_shouldBelongToAtLeastOneProfessionalView() {
-        for (String type : KnowledgeRelationTypes.all()) {
+        for (String type : KnowledgeRelationTypes.readableTypes()) {
             assertThat(GraphViewCatalog.professionalViewsOfRelation(type))
                     .as("关系类型 %s 应至少归属一个专业视图", type)
                     .isNotEmpty();

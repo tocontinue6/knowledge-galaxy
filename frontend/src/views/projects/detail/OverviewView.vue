@@ -92,7 +92,7 @@ watch(() => route.params.id, loadOverview, { immediate: true })
         <div class="quick-links">
           <RouterLink class="quick-link" :to="{ name: 'project-graph', params: { id: projectId } }">
             <span class="quick-title">知识图谱</span>
-            <span class="quick-desc">查看知识节点、关系与待审核候选关系</span>
+            <span class="quick-desc">按单篇论文查看研究背景、方法、实验与局限</span>
           </RouterLink>
           <RouterLink class="quick-link" :to="{ name: 'project-insights', params: { id: projectId } }">
             <span class="quick-title">科研空白</span>

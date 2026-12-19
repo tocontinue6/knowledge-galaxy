@@ -208,25 +208,27 @@ public class TaskService {
     }
 
     /**
-     * 知识图谱草稿任务：AI 抽取后直接生成候选节点与候选关系。
-     * 去重维度是「项目 + 论文」：同一篇文献关联多个项目时，各项目分别建任务、互不复用。
+     * 单篇论文知识图谱解析任务（阶段 3 新链路）：全文理解 → 四板块提取 → 层级组装 → 语义关联 → 校验。
+     * 去重维度是「项目 + 论文 + 模型快照」：同一论文关联多个项目时分别执行，互不复用。
      */
-    public TaskRecord createKnowledgeGraphTask(Long projectId, Long userId, Long paperId) {
-        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
-                .eq(TaskRecord::getTaskType, "KNOWLEDGE_GRAPH")
+    public TaskRecord createPaperGraphTask(Long projectId, Long userId, Long paperId, Long modelProfileId) {
+        LambdaQueryWrapper<TaskRecord> wrapper = new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "PAPER_GRAPH")
                 .eq(TaskRecord::getProjectId, projectId)
                 .eq(TaskRecord::getBusinessId, paperId)
                 .eq(TaskRecord::getDeleted, 0L)
-                .in(TaskRecord::getStatus, ACTIVE_STATUS)
-                .last("LIMIT 1"));
+                .in(TaskRecord::getStatus, ACTIVE_STATUS);
+        applyModelFilter(wrapper, modelProfileId);
+        List<TaskRecord> existing = taskMapper.selectList(wrapper.last("LIMIT 1"));
         if (!existing.isEmpty()) {
             return existing.get(0);
         }
         TaskRecord task = new TaskRecord();
         task.setUserId(userId);
         task.setProjectId(projectId);
-        task.setTaskType("KNOWLEDGE_GRAPH");
+        task.setTaskType("PAPER_GRAPH");
         task.setBusinessId(paperId);
+        task.setModelProfileId(modelProfileId);
         task.setStatus("PENDING");
         task.setProgress(0);
         task.setRetryCount(0);
@@ -234,7 +236,8 @@ public class TaskService {
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
         taskMapper.insert(task);
-        log.info("知识图谱草稿任务已创建 taskId={} projectId={} paperId={}", task.getId(), projectId, paperId);
+        log.info("单篇论文图谱解析任务已创建 taskId={} projectId={} paperId={}",
+                task.getId(), projectId, paperId);
         return task;
     }
 

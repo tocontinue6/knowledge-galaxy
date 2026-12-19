@@ -1,0 +1,3874 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { fetchProjects } from '@/api/project'
+import { fetchPaper, fetchProjectPapers } from '@/api/paper'
+import {
+  approvePaperGraphDraft,
+  fetchLatestPaperGraphDraft,
+  fetchPaperGraphFormal,
+  updatePaperGraphDraftNode,
+  updatePaperGraphDraftRelation,
+  updatePaperGraphFormalNode,
+  updatePaperGraphFormalRelation,
+} from '@/api/paperGraph'
+import { isApiError } from '@/request/error'
+import { usePreferredProject } from '@/composables/usePreferredProject'
+import type { Paper, PaperParseStatus, ProjectPaperItem } from '@/types/paper'
+import type { Project } from '@/types/project'
+import type {
+  PaperGraphDetail,
+  PaperGraphEvidenceItem,
+  PaperGraphNodeItem,
+  PaperGraphRelationItem,
+  PaperGraphSemanticRelationItem,
+} from '@/types/paperGraph'
+import {
+  PAPER_GRAPH_BOARDS,
+  PAPER_GRAPH_SEMANTIC_RELATIONS,
+  getPaperGraphBoardByKey,
+  getPaperGraphRelation,
+  paperGraphBoardKeyFromCode,
+  paperGraphKnowledgeTypeLabel,
+  paperGraphMethodNatureLabel,
+} from '@/utils/paperGraph'
+import {
+  PAPER_GRAPH_DEFAULT_CHILD_LIMIT,
+  buildPaperGraphLayout,
+  emptyPaperGraphLayout,
+  type PaperGraphLayoutMore,
+  type PaperGraphLayoutNode,
+} from '@/utils/paperGraphLayout'
+import { buildChildGroups } from '@/utils/paperGraphDetail'
+import { buildPaperGraphEvidenceReaderTarget } from '@/utils/paperGraphEvidence'
+import {
+  buildPaperGraphRelationLayout,
+  type PaperGraphRelationEdgeLayout,
+} from '@/utils/paperGraphRelationLayout'
+import PaperGraphNodePanel from '@/components/papergraph/PaperGraphNodePanel.vue'
+import PaperGraphRelationPanel from '@/components/papergraph/PaperGraphRelationPanel.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import ErrorState from '@/components/common/ErrorState.vue'
+import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
+
+const PROJECT_PAGE_SIZE = 100
+const PAPER_PAGE_SIZE = 100
+
+const PARSE_STATUS_LABELS: Record<PaperParseStatus, string> = {
+  PENDING: '等待解析',
+  PROCESSING: '解析中',
+  COMPLETED: '已解析',
+  FAILED: '解析失败',
+}
+
+interface GraphSourceOption {
+  value: 'formal' | 'draft'
+  label: string
+  hint: string
+}
+
+interface PanState {
+  pointerId: number
+  startX: number
+  startY: number
+  originX: number
+  originY: number
+  moved: boolean
+}
+
+const route = useRoute()
+const router = useRouter()
+const { selectedProjectId, remember, pickDefault } = usePreferredProject()
+
+const projects = ref<Project[]>([])
+const papers = ref<ProjectPaperItem[]>([])
+const selectedPaperId = ref<number | null>(null)
+const paperDetail = ref<Paper | null>(null)
+const infoCollapsed = ref(false)
+
+const projectsLoading = ref(false)
+const papersLoading = ref(false)
+const paperDetailLoading = ref(false)
+const errorMessage = ref('')
+const paperError = ref('')
+
+// 图谱数据：正式图谱优先，没有正式图谱时展示最新草稿；两者并存且草稿待审核时可切换查看
+const formalGraph = ref<PaperGraphDetail | null>(null)
+const latestDraft = ref<PaperGraphDetail | null>(null)
+const displaySource = ref<'formal' | 'draft'>('formal')
+const graphLoading = ref(false)
+const graphError = ref('')
+const reviewingNodeId = ref<number | null>(null)
+const reviewingRelationId = ref<number | null>(null)
+const approvingDraft = ref(false)
+
+// 画布交互状态
+const viewMode = ref<'hierarchy' | 'relations'>('hierarchy')
+const graphFullscreen = ref(false)
+const selectedNodeId = ref<number | null>(null)
+const selectedRelationId = ref<number | null>(null)
+const relationFallbackNotice = ref('')
+const expandedIds = ref<Set<number>>(new Set())
+const childLimits = ref<Map<number, number>>(new Map())
+const stageRef = ref<HTMLDivElement | null>(null)
+const panX = ref(0)
+const panY = ref(0)
+const zoom = ref(1)
+const cameraAnimated = ref(false)
+const isPanning = ref(false)
+
+let graphRequestSeq = 0
+let pollTimer: number | null = null
+let cameraTimer: number | null = null
+let panState: PanState | null = null
+let suppressStageClick = false
+let hierarchyCamera: { panX: number; panY: number; zoom: number } | null = null
+let previousBodyOverflow: string | null = null
+
+const isProjectContext = computed(() => route.name === 'project-graph')
+
+function readPositiveNumber(value: unknown): number {
+  const raw = Array.isArray(value) ? value[0] : value
+  const parsed = Number(raw ?? 0)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+}
+
+const projectId = computed(() =>
+  isProjectContext.value ? readPositiveNumber(route.params.id) : selectedProjectId.value,
+)
+
+const selectedPaperItem = computed(
+  () => papers.value.find((paper) => paper.paperId === selectedPaperId.value) ?? null,
+)
+
+const paperMeta = computed(() => {
+  const detail = paperDetail.value
+  const item = selectedPaperItem.value
+  const authors = detail?.authors ?? item?.authors ?? []
+  const year = detail?.publicationYear ?? item?.publicationYear ?? null
+  const journal = detail?.journal ?? item?.journal ?? null
+  const parts: string[] = []
+  if (authors.length > 0) {
+    parts.push(authors.length > 2 ? `${authors.slice(0, 2).join('、')} 等` : authors.join('、'))
+  }
+  if (year) {
+    parts.push(String(year))
+  }
+  if (journal) {
+    parts.push(journal)
+  }
+  return parts.join(' · ')
+})
+
+const paperInfoItems = computed<Array<{ label: string; value: string }>>(() => {
+  const detail = paperDetail.value
+  const item = selectedPaperItem.value
+  if (!detail && !item) {
+    return []
+  }
+  const authors = detail?.authors?.length ? detail.authors.join('、') : (item?.authors?.join('、') ?? '')
+  const year = detail?.publicationYear ?? item?.publicationYear ?? null
+  const journal = detail?.journal ?? item?.journal ?? null
+  const doi = detail?.doi ?? item?.doi ?? null
+  const pageCount = detail?.pageCount ?? item?.pageCount ?? null
+  const parseStatus = detail?.parseStatus ?? item?.parseStatus ?? null
+  const rows: Array<{ label: string; value: string }> = []
+  if (authors) rows.push({ label: '作者', value: authors })
+  if (year) rows.push({ label: '年份', value: String(year) })
+  if (journal) rows.push({ label: '期刊 / 会议', value: journal })
+  if (doi) rows.push({ label: 'DOI', value: doi })
+  if (pageCount) rows.push({ label: '页数', value: `${pageCount} 页` })
+  if (parseStatus) rows.push({ label: '解析状态', value: PARSE_STATUS_LABELS[parseStatus] })
+  return rows
+})
+
+const paperAbstract = computed(() => paperDetail.value?.abstractText ?? '')
+
+const showProjectLoading = computed(
+  () => !isProjectContext.value && projectsLoading.value && !errorMessage.value,
+)
+const showNoProjects = computed(
+  () =>
+    !isProjectContext.value &&
+    !projectsLoading.value &&
+    !errorMessage.value &&
+    projects.value.length === 0,
+)
+const showNoPapers = computed(
+  () => !papersLoading.value && !paperError.value && papers.value.length === 0,
+)
+const showUnparsedPaper = computed(() => {
+  const item = selectedPaperItem.value
+  return !papersLoading.value && !paperError.value && item !== null && item.parseStatus !== 'COMPLETED'
+})
+const showWorkspace = computed(() => {
+  const item = selectedPaperItem.value
+  return !papersLoading.value && !paperError.value && item !== null && item.parseStatus === 'COMPLETED'
+})
+
+watch(showWorkspace, (visible) => {
+  if (!visible && graphFullscreen.value) {
+    exitGraphFullscreen()
+  }
+})
+
+// ------------------------------------------------------------------ 图谱数据选择与派生
+
+const currentGraph = computed<PaperGraphDetail | null>(() => {
+  if (displaySource.value === 'draft' && latestDraft.value) {
+    return latestDraft.value
+  }
+  return formalGraph.value ?? latestDraft.value
+})
+
+const canApproveDraft = computed(() => {
+  const graph = currentGraph.value
+  return (
+    graph !== null &&
+    graph.scope === 'DRAFT' &&
+    graph.status === 'DRAFT' &&
+    graph.draftId !== null
+  )
+})
+
+const pendingReviewCount = computed(() => {
+  const graph = currentGraph.value
+  if (!graph) {
+    return 0
+  }
+  return (
+    graph.nodes.filter((item) => item.needsConfirmation).length +
+    graph.relations.filter((item) => item.needsConfirmation).length +
+    graph.evidence.filter((item) => item.needsConfirmation).length
+  )
+})
+
+const sourceOptions = computed<GraphSourceOption[]>(() => {
+  const options: GraphSourceOption[] = []
+  if (formalGraph.value) {
+    options.push({
+      value: 'formal',
+      label: '正式图谱',
+      hint: `修订 ${formalGraph.value.revision ?? 1}`,
+    })
+  }
+  if (latestDraft.value && latestDraft.value.scope === 'DRAFT' && latestDraft.value.status === 'DRAFT') {
+    options.push({
+      value: 'draft',
+      label: '解析草稿',
+      hint: latestDraft.value.editedByUser ? '人工编辑 · 待审核' : '待审核',
+    })
+  }
+  return options
+})
+
+const graphGenerating = computed(
+  () => formalGraph.value === null && latestDraft.value?.status === 'GENERATING',
+)
+const graphFailed = computed(
+  () => formalGraph.value === null && latestDraft.value?.status === 'FAILED',
+)
+const graphReady = computed(
+  () =>
+    currentGraph.value !== null &&
+    !graphLoading.value &&
+    !graphError.value &&
+    !graphGenerating.value &&
+    !graphFailed.value,
+)
+
+const graphSourceLabel = computed(() => {
+  const graph = currentGraph.value
+  if (!graph) {
+    return ''
+  }
+  if (graph.scope === 'FORMAL') {
+    return `正式图谱 · 修订 ${graph.revision ?? 1}`
+  }
+  if (graph.status === 'GENERATING') {
+    return '解析草稿 · 生成中'
+  }
+  if (graph.status === 'FAILED') {
+    return '解析草稿 · 生成失败'
+  }
+  if (graph.status === 'APPROVED') {
+    return '解析草稿 · 已通过审核'
+  }
+  return graph.editedByUser ? '解析草稿 · 人工编辑' : '解析草稿 · 待审核'
+})
+
+const graphNodes = computed<PaperGraphNodeItem[]>(() => currentGraph.value?.nodes ?? [])
+
+const nodeById = computed(() => {
+  const map = new Map<number, PaperGraphNodeItem>()
+  for (const node of graphNodes.value) {
+    map.set(node.id, node)
+  }
+  return map
+})
+
+const childrenByParent = computed(() => {
+  const map = new Map<number, PaperGraphNodeItem[]>()
+  const sorted = [...graphNodes.value].sort((left, right) => {
+    const orderDiff = (left.sortOrder ?? 0) - (right.sortOrder ?? 0)
+    return orderDiff !== 0 ? orderDiff : left.id - right.id
+  })
+  for (const node of sorted) {
+    if (node.parentId === null || node.parentId === undefined) {
+      continue
+    }
+    const siblings = map.get(node.parentId) ?? []
+    siblings.push(node)
+    map.set(node.parentId, siblings)
+  }
+  return map
+})
+
+const layout = computed(() => {
+  if (!currentGraph.value) {
+    return emptyPaperGraphLayout()
+  }
+  return buildPaperGraphLayout(graphNodes.value, expandedIds.value, childLimits.value)
+})
+
+const relationLayout = computed(() =>
+  buildPaperGraphRelationLayout(currentGraph.value, selectedNodeId.value),
+)
+
+const activeLayout = computed(() =>
+  viewMode.value === 'relations' ? relationLayout.value : layout.value,
+)
+
+const graphHasNodes = computed(() => layout.value.nodes.length > 0)
+
+const selectedNode = computed<PaperGraphNodeItem | null>(() =>
+  selectedNodeId.value === null ? null : (nodeById.value.get(selectedNodeId.value) ?? null),
+)
+
+const selectedAncestorIds = computed<Set<number>>(() => {
+  const ids = new Set<number>()
+  let current = selectedNode.value
+  while (current) {
+    ids.add(current.id)
+    current = current.parentId === null ? null : (nodeById.value.get(current.parentId) ?? null)
+  }
+  return ids
+})
+
+const selectedSemanticRelations = computed<PaperGraphSemanticRelationItem[]>(() => {
+  const selected = selectedNode.value
+  if (!selected) {
+    return []
+  }
+  const list: PaperGraphSemanticRelationItem[] = []
+  for (const relation of currentGraph.value?.relations ?? []) {
+    if (
+      relation.relationKind !== 'SEMANTIC' ||
+      (relation.sourceNodeId !== selected.id && relation.targetNodeId !== selected.id)
+    ) {
+      continue
+    }
+    const definition = getPaperGraphRelation(relation.relationType)
+    const outgoing = relation.sourceNodeId === selected.id
+    const otherId = outgoing ? relation.targetNodeId : relation.sourceNodeId
+    const other = nodeById.value.get(otherId)
+    list.push({
+      id: relation.id,
+      label: relation.label || definition?.label || relation.relationType,
+      description: relation.description || definition?.description || '',
+      direction: definition?.directed === false ? 'both' : outgoing ? 'out' : 'in',
+      otherId,
+      otherTitle: other?.title ?? `节点 #${otherId}`,
+      evidenceNature: relation.evidenceNature ?? '',
+    })
+  }
+  return list
+})
+
+const relatedNodeIds = computed<Set<number>>(() => {
+  const selected = selectedNode.value
+  if (!selected) {
+    return new Set()
+  }
+  if (selected.knowledgeType === 'PAPER') {
+    return new Set(graphNodes.value.map((node) => node.id))
+  }
+  const ids = new Set<number>(selectedAncestorIds.value)
+  for (const child of childrenByParent.value.get(selected.id) ?? []) {
+    ids.add(child.id)
+  }
+  for (const relation of selectedSemanticRelations.value) {
+    ids.add(relation.otherId)
+  }
+  return ids
+})
+
+const activeEdgeIds = computed<Set<string>>(() => {
+  const selected = selectedNode.value
+  if (!selected) {
+    return new Set()
+  }
+  const ancestors = selectedAncestorIds.value
+  const ids = new Set<string>()
+  for (const edge of layout.value.edges) {
+    if (edge.sourceId === selected.id || edge.targetId === selected.id) {
+      ids.add(edge.id)
+    } else if (ancestors.has(edge.sourceId) && ancestors.has(edge.targetId)) {
+      ids.add(edge.id)
+    }
+  }
+  return ids
+})
+
+const selectedChildren = computed<PaperGraphNodeItem[]>(() => {
+  const selected = selectedNode.value
+  if (!selected) {
+    return []
+  }
+  return childrenByParent.value.get(selected.id) ?? []
+})
+
+const selectedChildGroups = computed(() => buildChildGroups(selectedChildren.value))
+
+const selectedNodeEvidences = computed<PaperGraphEvidenceItem[]>(() => {
+  const selected = selectedNode.value
+  if (!selected) {
+    return []
+  }
+  return (currentGraph.value?.evidence ?? []).filter((item) => item.nodeId === selected.id)
+})
+
+const selectedRelation = computed<PaperGraphRelationItem | null>(() => {
+  if (selectedRelationId.value === null) {
+    return null
+  }
+  return (
+    currentGraph.value?.relations.find(
+      (relation) =>
+        relation.id === selectedRelationId.value && relation.relationKind === 'SEMANTIC',
+    ) ?? null
+  )
+})
+
+const selectedRelationSourceNode = computed<PaperGraphNodeItem | null>(() => {
+  const relation = selectedRelation.value
+  if (!relation) {
+    return null
+  }
+  return nodeById.value.get(relation.sourceNodeId) ?? null
+})
+
+const selectedRelationTargetNode = computed<PaperGraphNodeItem | null>(() => {
+  const relation = selectedRelation.value
+  if (!relation) {
+    return null
+  }
+  return nodeById.value.get(relation.targetNodeId) ?? null
+})
+
+const selectedRelationEvidences = computed<PaperGraphEvidenceItem[]>(() => {
+  const relation = selectedRelation.value
+  if (!relation) {
+    return []
+  }
+  return (currentGraph.value?.evidence ?? []).filter((item) => item.relationId === relation.id)
+})
+
+const relationConnectedNodes = computed<
+  Array<{ nodeId: number; title: string; count: number }>
+>(() => {
+  const counts = new Map<number, number>()
+  for (const relation of currentGraph.value?.relations ?? []) {
+    if (relation.relationKind !== 'SEMANTIC') {
+      continue
+    }
+    counts.set(relation.sourceNodeId, (counts.get(relation.sourceNodeId) ?? 0) + 1)
+    counts.set(relation.targetNodeId, (counts.get(relation.targetNodeId) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .map(([nodeId, count]) => ({
+      nodeId,
+      title: nodeById.value.get(nodeId)?.title ?? `节点 #${nodeId}`,
+      count,
+    }))
+    .filter((item) => nodeById.value.has(item.nodeId))
+    .sort((left, right) => {
+      if (left.count !== right.count) {
+        return right.count - left.count
+      }
+      return left.nodeId - right.nodeId
+    })
+    .slice(0, 8)
+})
+
+const panelEyebrow = computed(() => {
+  const selected = selectedNode.value
+  if (!selected) {
+    return '图谱阅读提示'
+  }
+  if (selected.knowledgeType === 'PAPER') {
+    return '当前论文'
+  }
+  if (selected.knowledgeType === 'BOARD') {
+    return '一级板块'
+  }
+  return '知识节点'
+})
+
+const canExpandSelected = computed(() => {
+  const selected = selectedNode.value
+  if (!selected) {
+    return false
+  }
+  const children = childrenByParent.value.get(selected.id) ?? []
+  if (children.length === 0) {
+    return false
+  }
+  if (!expandedIds.value.has(selected.id)) {
+    return true
+  }
+  const limit = childLimits.value.get(selected.id) ?? PAPER_GRAPH_DEFAULT_CHILD_LIMIT
+  return limit < children.length
+})
+
+const canCollapseSelected = computed(() => {
+  const selected = selectedNode.value
+  if (!selected || !expandedIds.value.has(selected.id)) {
+    return false
+  }
+  return (childrenByParent.value.get(selected.id)?.length ?? 0) > 0
+})
+
+const zoomPercent = computed(() => Math.round(zoom.value * 100))
+
+const worldStyle = computed(() => ({
+  width: `${activeLayout.value.width}px`,
+  height: `${activeLayout.value.height}px`,
+  transform: `translate3d(${panX.value}px, ${panY.value}px, 0) scale(${zoom.value})`,
+}))
+
+const worldViewBox = computed(
+  () =>
+    `0 0 ${Math.max(activeLayout.value.width, 1)} ${Math.max(activeLayout.value.height, 1)}`,
+)
+
+// ------------------------------------------------------------------ 展示辅助
+
+function resolveErrorMessage(error: unknown, fallback: string): string {
+  return isApiError(error) && error.message ? error.message : fallback
+}
+
+function paperOptionLabel(paper: ProjectPaperItem): string {
+  if (paper.parseStatus === 'COMPLETED') {
+    return paper.title
+  }
+  return `${paper.title}（${PARSE_STATUS_LABELS[paper.parseStatus]}）`
+}
+
+function nodeTypeLabel(node: PaperGraphNodeItem): string {
+  if (node.knowledgeType === 'PAPER') {
+    return '当前论文'
+  }
+  if (node.knowledgeType === 'BOARD') {
+    return '一级板块'
+  }
+  return paperGraphKnowledgeTypeLabel(node.knowledgeType)
+}
+
+function boardFallbackSummary(node: PaperGraphNodeItem): string {
+  const key = paperGraphBoardKeyFromCode(node.board)
+  return key ? (getPaperGraphBoardByKey(key)?.summary ?? '') : ''
+}
+
+function nodeToneClass(node: PaperGraphNodeItem): string {
+  const key = paperGraphBoardKeyFromCode(node.board)
+  return key ? `tone-${key}` : ''
+}
+
+function nodeClasses(item: PaperGraphLayoutNode): Record<string, boolean> {
+  const node = item.node
+  const boardKey = paperGraphBoardKeyFromCode(node.board)
+  const isPaper = node.knowledgeType === 'PAPER'
+  const isBoard = node.knowledgeType === 'BOARD'
+  return {
+    'is-paper': isPaper,
+    'is-board': isBoard,
+    'is-knowledge': !isPaper && !isBoard,
+    [`depth-${Math.min(item.depth, 3)}`]: true,
+    [`tone-${boardKey ?? ''}`]: boardKey !== null,
+    'is-selected': selectedNodeId.value === node.id,
+    'is-related': relatedNodeIds.value.has(node.id) && selectedNodeId.value !== node.id,
+    'is-dimmed': selectedNodeId.value !== null && !relatedNodeIds.value.has(node.id),
+    'is-relation-endpoint':
+      selectedRelation.value !== null &&
+      (selectedRelation.value.sourceNodeId === node.id ||
+        selectedRelation.value.targetNodeId === node.id),
+    'is-expanded': item.expanded,
+    'is-pending': node.needsConfirmation,
+    'is-ai': node.claimNature === 'AI_ANALYSIS',
+  }
+}
+
+function nodeStyle(item: PaperGraphLayoutNode): Record<string, string> {
+  return {
+    width: `${item.width}px`,
+    height: `${item.height}px`,
+    transform: `translate3d(${item.x - item.width / 2}px, ${item.y - item.height / 2}px, 0)`,
+  }
+}
+
+function moreStyle(item: PaperGraphLayoutMore): Record<string, string> {
+  return {
+    width: `${item.width}px`,
+    height: `${item.height}px`,
+    transform: `translate3d(${item.x - item.width / 2}px, ${item.y - item.height / 2}px, 0)`,
+  }
+}
+
+function relationEdgeLabelStyle(edge: PaperGraphRelationEdgeLayout): Record<string, string> {
+  return {
+    left: `${edge.labelX}px`,
+    top: `${edge.labelY}px`,
+  }
+}
+
+function relationEdgeMarker(edge: PaperGraphRelationEdgeLayout): string | undefined {
+  if (!edge.directed) {
+    return undefined
+  }
+  return selectedRelationId.value === edge.relationId
+    ? 'url(#relation-arrow-active)'
+    : 'url(#relation-arrow)'
+}
+
+function relationNodeSub(item: PaperGraphLayoutNode): string {
+  if (item.node.methodNature) {
+    return paperGraphMethodNatureLabel(item.node.methodNature)
+  }
+  if (item.node.id === relationLayout.value.centerId) {
+    return '关联中心'
+  }
+  return '一度关联'
+}
+
+// ------------------------------------------------------------------ 图谱加载
+
+function clearPollTimer(): void {
+  if (pollTimer !== null) {
+    window.clearTimeout(pollTimer)
+    pollTimer = null
+  }
+}
+
+function clearCameraTimer(): void {
+  if (cameraTimer !== null) {
+    window.clearTimeout(cameraTimer)
+    cameraTimer = null
+  }
+}
+
+function graphKey(graph: PaperGraphDetail | null): string {
+  if (!graph) {
+    return ''
+  }
+  return [
+    graph.scope,
+    graph.formalId ?? '',
+    graph.draftId ?? '',
+    graph.status,
+    graph.revision ?? '',
+    graph.updatedAt ?? '',
+  ].join('|')
+}
+
+function resetGraphViewState(graph: PaperGraphDetail | null): void {
+  viewMode.value = 'hierarchy'
+  selectedRelationId.value = null
+  relationFallbackNotice.value = ''
+  hierarchyCamera = null
+  if (!graph || graph.nodes.length === 0) {
+    expandedIds.value = new Set()
+    childLimits.value = new Map()
+    selectedNodeId.value = null
+    return
+  }
+  const root =
+    graph.nodes.find((node) => node.knowledgeType === 'PAPER') ??
+    graph.nodes.find((node) => node.parentId === null) ??
+    null
+  const parentIdsWithChildren = new Set<number>()
+  for (const node of graph.nodes) {
+    if (node.parentId !== null && node.parentId !== undefined) {
+      parentIdsWithChildren.add(node.parentId)
+    }
+  }
+  const boardIds = graph.nodes
+    .filter((node) => node.knowledgeType === 'BOARD' && parentIdsWithChildren.has(node.id))
+    .map((node) => node.id)
+  expandedIds.value = new Set(boardIds)
+  childLimits.value = new Map(boardIds.map((id) => [id, PAPER_GRAPH_DEFAULT_CHILD_LIMIT]))
+  selectedNodeId.value = root?.id ?? null
+}
+
+function clearGraphData(): void {
+  graphRequestSeq += 1
+  clearPollTimer()
+  formalGraph.value = null
+  latestDraft.value = null
+  displaySource.value = 'formal'
+  graphLoading.value = false
+  graphError.value = ''
+  resetGraphViewState(null)
+}
+
+function scheduleDraftPolling(targetProjectId: number, targetPaperId: number): void {
+  clearPollTimer()
+  if (latestDraft.value?.status !== 'GENERATING') {
+    return
+  }
+  pollTimer = window.setTimeout(() => {
+    if (projectId.value === targetProjectId && selectedPaperId.value === targetPaperId) {
+      void loadPaperGraph(targetProjectId, targetPaperId, true)
+    }
+  }, 4000)
+}
+
+async function loadPaperGraph(
+  targetProjectId: number,
+  targetPaperId: number,
+  silent = false,
+): Promise<void> {
+  clearPollTimer()
+  if (targetProjectId <= 0 || targetPaperId <= 0) {
+    clearGraphData()
+    return
+  }
+  const seq = ++graphRequestSeq
+  const previousKey = graphKey(currentGraph.value)
+  if (!silent) {
+    graphLoading.value = true
+  }
+  graphError.value = ''
+  try {
+    const [formal, draft] = await Promise.all([
+      fetchPaperGraphFormal(targetProjectId, targetPaperId),
+      fetchLatestPaperGraphDraft(targetProjectId, targetPaperId),
+    ])
+    if (
+      seq !== graphRequestSeq ||
+      projectId.value !== targetProjectId ||
+      selectedPaperId.value !== targetPaperId
+    ) {
+      return
+    }
+    formalGraph.value = formal
+    latestDraft.value = draft
+    if (!formal) {
+      displaySource.value = 'draft'
+    } else if (displaySource.value === 'draft' && (!draft || draft.status !== 'DRAFT')) {
+      displaySource.value = 'formal'
+    }
+    if (displaySource.value === 'draft' && !latestDraft.value) {
+      displaySource.value = 'formal'
+    }
+    const nextKey = graphKey(currentGraph.value)
+    const shouldFit = previousKey !== nextKey
+    if (shouldFit) {
+      resetGraphViewState(currentGraph.value)
+      graphLoading.value = false
+    }
+    scheduleDraftPolling(targetProjectId, targetPaperId)
+    if (shouldFit) {
+      await nextTick()
+      if (seq === graphRequestSeq) {
+        fitGraph()
+      }
+    }
+  } catch (error) {
+    if (
+      seq !== graphRequestSeq ||
+      projectId.value !== targetProjectId ||
+      selectedPaperId.value !== targetPaperId
+    ) {
+      return
+    }
+    if (!silent) {
+      formalGraph.value = null
+      latestDraft.value = null
+      graphError.value = resolveErrorMessage(error, '论文知识图谱加载失败，请稍后重试')
+      resetGraphViewState(null)
+    }
+  } finally {
+    if (seq === graphRequestSeq) {
+      graphLoading.value = false
+    }
+  }
+}
+
+function reloadCurrentGraph(): void {
+  if (projectId.value > 0 && selectedPaperId.value) {
+    void loadPaperGraph(projectId.value, selectedPaperId.value)
+  }
+}
+
+function switchSource(source: 'formal' | 'draft'): void {
+  if (displaySource.value === source) {
+    return
+  }
+  displaySource.value = source
+  resetGraphViewState(currentGraph.value)
+  void nextTick(() => fitGraph())
+}
+
+async function confirmNode(nodeId: number): Promise<void> {
+  const graph = currentGraph.value
+  if (!graph || reviewingNodeId.value !== null) {
+    return
+  }
+  const node = graph.nodes.find((item) => item.id === nodeId)
+  if (!node || !node.needsConfirmation) {
+    return
+  }
+  reviewingNodeId.value = nodeId
+  try {
+    if (graph.scope === 'DRAFT') {
+      if (graph.draftId === null) {
+        throw new Error('当前草稿缺少草稿标识')
+      }
+      await updatePaperGraphDraftNode(projectId.value, graph.draftId, nodeId, {
+        needsConfirmation: false,
+      })
+    } else {
+      await updatePaperGraphFormalNode(projectId.value, graph.paperId, nodeId, {
+        needsConfirmation: false,
+      })
+    }
+    node.needsConfirmation = false
+    ElMessage.success(
+      graph.scope === 'DRAFT' ? '已确认该节点，草稿修改已保存' : '已确认该节点并自动保存',
+    )
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '节点确认失败，请稍后重试'))
+  } finally {
+    reviewingNodeId.value = null
+  }
+}
+
+async function confirmRelation(relationId: number): Promise<void> {
+  const graph = currentGraph.value
+  if (!graph || reviewingRelationId.value !== null) {
+    return
+  }
+  const relation = graph.relations.find(
+    (item) => item.id === relationId && item.relationKind === 'SEMANTIC',
+  )
+  if (!relation || !relation.needsConfirmation) {
+    return
+  }
+  reviewingRelationId.value = relationId
+  try {
+    if (graph.scope === 'DRAFT') {
+      if (graph.draftId === null) {
+        throw new Error('当前草稿缺少草稿标识')
+      }
+      await updatePaperGraphDraftRelation(projectId.value, graph.draftId, relationId, {
+        needsConfirmation: false,
+      })
+    } else {
+      await updatePaperGraphFormalRelation(projectId.value, graph.paperId, relationId, {
+        needsConfirmation: false,
+      })
+    }
+    relation.needsConfirmation = false
+    ElMessage.success(
+      graph.scope === 'DRAFT' ? '已确认该语义关联，草稿修改已保存' : '已确认该语义关联并自动保存',
+    )
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '语义关联确认失败，请稍后重试'))
+  } finally {
+    reviewingRelationId.value = null
+  }
+}
+
+async function handleApproveDraft(): Promise<void> {
+  const graph = currentGraph.value
+  if (!graph || !canApproveDraft.value || graph.draftId === null || approvingDraft.value) {
+    return
+  }
+  const pendingCount = pendingReviewCount.value
+  const message =
+    pendingCount > 0
+      ? `当前仍有 ${pendingCount} 项标记为「待确认」。审核通过后，当前草稿将生成正式图谱。`
+      : '审核通过后，当前草稿将生成正式图谱，草稿不会进入检索。'
+  try {
+    await ElMessageBox.confirm(message, '整图审核通过', {
+      confirmButtonText: '确认通过',
+      cancelButtonText: '取消',
+      type: pendingCount > 0 ? 'warning' : 'info',
+    })
+  } catch {
+    return
+  }
+  approvingDraft.value = true
+  try {
+    const targetProjectId = projectId.value
+    const targetPaperId = graph.paperId
+    const draftId = graph.draftId
+    await approvePaperGraphDraft(targetProjectId, draftId)
+    displaySource.value = 'formal'
+    ElMessage.success('整图审核通过，已生成正式图谱')
+    await loadPaperGraph(targetProjectId, targetPaperId, true)
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '整图审核失败，请检查图谱校验结果后重试'))
+  } finally {
+    approvingDraft.value = false
+  }
+}
+
+// ------------------------------------------------------------------ 画布相机与交互
+
+function animateCamera(): void {
+  cameraAnimated.value = true
+  clearCameraTimer()
+  cameraTimer = window.setTimeout(() => {
+    cameraAnimated.value = false
+    cameraTimer = null
+  }, 260)
+}
+
+function clampValue(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max)
+}
+
+function applyZoom(nextZoom: number, anchorX: number, anchorY: number): void {
+  const clamped = clampValue(nextZoom, 0.25, 2.4)
+  if (Math.abs(clamped - zoom.value) < 0.0001) {
+    return
+  }
+  const worldX = (anchorX - panX.value) / zoom.value
+  const worldY = (anchorY - panY.value) / zoom.value
+  zoom.value = clamped
+  panX.value = anchorX - worldX * clamped
+  panY.value = anchorY - worldY * clamped
+}
+
+function fitGraph(): void {
+  const stage = stageRef.value
+  const currentLayout = activeLayout.value
+  if (!stage || currentLayout.nodes.length === 0 || currentLayout.width <= 0) {
+    return
+  }
+  const rect = stage.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) {
+    return
+  }
+  const padding = 32
+  const availableWidth = Math.max(rect.width - padding * 2, 200)
+  const availableHeight = Math.max(rect.height - padding * 2, 200)
+  const scale = clampValue(
+    Math.min(availableWidth / currentLayout.width, availableHeight / currentLayout.height),
+    0.25,
+    1.12,
+  )
+  zoom.value = scale
+  panX.value = (rect.width - currentLayout.width * scale) / 2
+  panY.value = (rect.height - currentLayout.height * scale) / 2
+  animateCamera()
+}
+
+function zoomBy(factor: number): void {
+  const stage = stageRef.value
+  if (!stage) {
+    return
+  }
+  const rect = stage.getBoundingClientRect()
+  applyZoom(zoom.value * factor, rect.width / 2, rect.height / 2)
+  animateCamera()
+}
+
+function locateRoot(): void {
+  const rootItem = layout.value.nodes.find((item) => item.node.id === layout.value.rootId)
+  const stage = stageRef.value
+  if (!rootItem || !stage) {
+    return
+  }
+  selectedRelationId.value = null
+  selectedNodeId.value = rootItem.node.id
+  const rect = stage.getBoundingClientRect()
+  const nextZoom = clampValue(Math.max(zoom.value, 0.9), 0.25, 2.4)
+  zoom.value = nextZoom
+  panX.value = rect.width / 2 - rootItem.x * nextZoom
+  panY.value = rect.height / 2 - rootItem.y * nextZoom
+  animateCamera()
+}
+
+function locateRelationCenter(): void {
+  const stage = stageRef.value
+  const currentLayout = relationLayout.value
+  if (!stage || currentLayout.centerId === null) {
+    return
+  }
+  const centerItem = currentLayout.nodes.find((item) => item.node.id === currentLayout.centerId)
+  if (!centerItem) {
+    return
+  }
+  const rect = stage.getBoundingClientRect()
+  const nextZoom = clampValue(Math.max(zoom.value, 0.9), 0.25, 2.4)
+  zoom.value = nextZoom
+  panX.value = rect.width / 2 - centerItem.x * nextZoom
+  panY.value = rect.height / 2 - centerItem.y * nextZoom
+  animateCamera()
+}
+
+function toggleGraphFullscreen(): void {
+  if (graphFullscreen.value) {
+    exitGraphFullscreen()
+    return
+  }
+  previousBodyOverflow = document.body.style.overflow
+  document.body.style.overflow = 'hidden'
+  graphFullscreen.value = true
+  void nextTick(() => fitGraph())
+}
+
+function exitGraphFullscreen(): void {
+  if (!graphFullscreen.value) {
+    return
+  }
+  graphFullscreen.value = false
+  document.body.style.overflow = previousBodyOverflow ?? ''
+  previousBodyOverflow = null
+  void nextTick(() => fitGraph())
+}
+
+function handleFullscreenKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && graphFullscreen.value) {
+    event.preventDefault()
+    exitGraphFullscreen()
+  }
+}
+
+function onStageWheel(event: WheelEvent): void {
+  const stage = stageRef.value
+  if (!stage || !currentGraph.value) {
+    return
+  }
+  const rect = stage.getBoundingClientRect()
+  const pointerX = event.clientX - rect.left
+  const pointerY = event.clientY - rect.top
+  const factor = Math.exp(-event.deltaY * 0.0012)
+  applyZoom(zoom.value * factor, pointerX, pointerY)
+  cameraAnimated.value = false
+}
+
+function onStagePointerDown(event: PointerEvent): void {
+  if (event.button !== 0) {
+    return
+  }
+  if (!(event.target instanceof Element)) {
+    return
+  }
+  if (
+    event.target.closest(
+      '[data-graph-node], [data-graph-more], [data-graph-control], [data-relation-edge], [data-relation-label]',
+    )
+  ) {
+    return
+  }
+  const stage = stageRef.value
+  if (!stage) {
+    return
+  }
+  panState = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    originX: panX.value,
+    originY: panY.value,
+    moved: false,
+  }
+  isPanning.value = true
+  suppressStageClick = false
+  cameraAnimated.value = false
+  stage.setPointerCapture(event.pointerId)
+}
+
+function onStagePointerMove(event: PointerEvent): void {
+  if (!panState || event.pointerId !== panState.pointerId) {
+    return
+  }
+  const deltaX = event.clientX - panState.startX
+  const deltaY = event.clientY - panState.startY
+  if (Math.hypot(deltaX, deltaY) > 4) {
+    panState.moved = true
+  }
+  if (panState.moved) {
+    panX.value = panState.originX + deltaX
+    panY.value = panState.originY + deltaY
+  }
+}
+
+function onStagePointerUp(event: PointerEvent): void {
+  if (!panState || event.pointerId !== panState.pointerId) {
+    return
+  }
+  if (panState.moved) {
+    suppressStageClick = true
+  }
+  const stage = stageRef.value
+  if (stage && stage.hasPointerCapture(event.pointerId)) {
+    stage.releasePointerCapture(event.pointerId)
+  }
+  panState = null
+  isPanning.value = false
+}
+
+function onStageClick(event: MouseEvent): void {
+  if (suppressStageClick) {
+    suppressStageClick = false
+    return
+  }
+  if (!(event.target instanceof Element)) {
+    return
+  }
+  if (
+    event.target.closest(
+      '[data-graph-node], [data-graph-more], [data-graph-control], [data-relation-edge], [data-relation-label]',
+    )
+  ) {
+    return
+  }
+  if (viewMode.value === 'relations') {
+    selectedRelationId.value = null
+    return
+  }
+  clearSelection()
+}
+
+function selectNode(nodeId: number): void {
+  if (nodeById.value.has(nodeId)) {
+    selectedRelationId.value = null
+    selectedNodeId.value = nodeId
+  }
+}
+
+function clearSelection(): void {
+  selectedRelationId.value = null
+  selectedNodeId.value = null
+}
+
+function toggleNode(nodeId: number): void {
+  const next = new Set(expandedIds.value)
+  if (next.has(nodeId)) {
+    next.delete(nodeId)
+  } else {
+    next.add(nodeId)
+    const children = childrenByParent.value.get(nodeId) ?? []
+    if (children.length > 0 && !childLimits.value.has(nodeId)) {
+      const limits = new Map(childLimits.value)
+      limits.set(nodeId, PAPER_GRAPH_DEFAULT_CHILD_LIMIT)
+      childLimits.value = limits
+    }
+  }
+  expandedIds.value = next
+}
+
+function showMore(parentId: number): void {
+  const children = childrenByParent.value.get(parentId) ?? []
+  const limits = new Map(childLimits.value)
+  const current = limits.get(parentId) ?? PAPER_GRAPH_DEFAULT_CHILD_LIMIT
+  limits.set(parentId, Math.min(children.length, current + PAPER_GRAPH_DEFAULT_CHILD_LIMIT))
+  childLimits.value = limits
+}
+
+function expandSelectedBranch(): void {
+  const selected = selectedNode.value
+  if (!selected) {
+    return
+  }
+  const children = childrenByParent.value.get(selected.id) ?? []
+  if (children.length === 0) {
+    return
+  }
+  const nextExpanded = new Set(expandedIds.value)
+  nextExpanded.add(selected.id)
+  expandedIds.value = nextExpanded
+  const limits = new Map(childLimits.value)
+  limits.set(selected.id, children.length)
+  childLimits.value = limits
+}
+
+function collapseSelectedBranch(): void {
+  const selected = selectedNode.value
+  if (!selected || !expandedIds.value.has(selected.id)) {
+    return
+  }
+  const next = new Set(expandedIds.value)
+  next.delete(selected.id)
+  expandedIds.value = next
+}
+
+function revealAndSelect(nodeId: number): void {
+  const target = nodeById.value.get(nodeId)
+  if (!target) {
+    return
+  }
+  const nextExpanded = new Set(expandedIds.value)
+  const nextLimits = new Map(childLimits.value)
+  let child: PaperGraphNodeItem = target
+  let parent = child.parentId === null ? undefined : nodeById.value.get(child.parentId)
+  while (parent) {
+    nextExpanded.add(parent.id)
+    const siblings = childrenByParent.value.get(parent.id) ?? []
+    const index = siblings.findIndex((item) => item.id === child.id)
+    if (index >= 0) {
+      const currentLimit = nextLimits.get(parent.id) ?? PAPER_GRAPH_DEFAULT_CHILD_LIMIT
+      if (index + 1 > currentLimit) {
+        nextLimits.set(parent.id, index + 1)
+      }
+    }
+    child = parent
+    parent = child.parentId === null ? undefined : nodeById.value.get(child.parentId)
+  }
+  expandedIds.value = nextExpanded
+  childLimits.value = nextLimits
+  selectedRelationId.value = null
+  selectedNodeId.value = nodeId
+}
+
+function hasIncidentSemanticRelation(nodeId: number | null): boolean {
+  if (nodeId === null) {
+    return false
+  }
+  return (currentGraph.value?.relations ?? []).some(
+    (relation) =>
+      relation.relationKind === 'SEMANTIC' &&
+      (relation.sourceNodeId === nodeId || relation.targetNodeId === nodeId),
+  )
+}
+
+function switchViewMode(mode: 'hierarchy' | 'relations'): void {
+  if (viewMode.value === mode) {
+    return
+  }
+  if (mode === 'relations') {
+    hierarchyCamera = { panX: panX.value, panY: panY.value, zoom: zoom.value }
+    viewMode.value = 'relations'
+    selectedRelationId.value = null
+    relationFallbackNotice.value = ''
+    if (!hasIncidentSemanticRelation(selectedNodeId.value)) {
+      const fallback = relationConnectedNodes.value[0]
+      if (fallback) {
+        relationFallbackNotice.value = `当前选中节点暂无一重要语义关联，已聚焦到关联节点「${fallback.title}」。`
+        revealAndSelect(fallback.nodeId)
+      }
+    }
+    void nextTick(() => {
+      if (viewMode.value === 'relations') {
+        fitGraph()
+      }
+    })
+    return
+  }
+  viewMode.value = 'hierarchy'
+  selectedRelationId.value = null
+  relationFallbackNotice.value = ''
+  const restored = hierarchyCamera
+  hierarchyCamera = null
+  void nextTick(() => {
+    if (viewMode.value !== 'hierarchy') {
+      return
+    }
+    if (restored) {
+      zoom.value = restored.zoom
+      panX.value = restored.panX
+      panY.value = restored.panY
+      animateCamera()
+    } else {
+      fitGraph()
+    }
+  })
+}
+
+function selectRelation(relationId: number): void {
+  const relation = currentGraph.value?.relations.find(
+    (item) => item.id === relationId && item.relationKind === 'SEMANTIC',
+  )
+  if (!relation) {
+    return
+  }
+  selectedRelationId.value = relationId
+}
+
+function focusRelationNode(nodeId: number): void {
+  selectedRelationId.value = null
+  relationFallbackNotice.value = ''
+  revealAndSelect(nodeId)
+  if (viewMode.value === 'relations') {
+    void nextTick(() => fitGraph())
+  }
+}
+
+function selectRelationNode(nodeId: number): void {
+  if (nodeId === selectedNodeId.value) {
+    selectedRelationId.value = null
+    return
+  }
+  focusRelationNode(nodeId)
+}
+
+function openEvidenceLocation(evidence: PaperGraphEvidenceItem): void {
+  const paperId = selectedPaperId.value
+  if (!paperId) {
+    return
+  }
+  const target = buildPaperGraphEvidenceReaderTarget(evidence, paperId, projectId.value)
+  if (!target) {
+    return
+  }
+  void router.push(target)
+}
+
+// ------------------------------------------------------------------ 论文与项目加载
+
+async function loadProjects(): Promise<void> {
+  projectsLoading.value = true
+  errorMessage.value = ''
+  try {
+    const result = await fetchProjects({ pageNum: 1, pageSize: PROJECT_PAGE_SIZE })
+    projects.value = result.records
+    if (result.records.length === 0) {
+      selectedProjectId.value = 0
+      return
+    }
+    const queryProjectId = readPositiveNumber(route.query.projectId)
+    if (queryProjectId > 0 && result.records.some((project) => project.id === queryProjectId)) {
+      selectedProjectId.value = queryProjectId
+      return
+    }
+    selectedProjectId.value = await pickDefault(result.records)
+  } catch (error) {
+    projects.value = []
+    errorMessage.value = resolveErrorMessage(error, '项目列表加载失败，请稍后重试')
+  } finally {
+    projectsLoading.value = false
+  }
+}
+
+async function loadPaperDetail(paperId: number): Promise<void> {
+  paperDetailLoading.value = true
+  try {
+    const detail = await fetchPaper(paperId)
+    if (selectedPaperId.value === paperId) {
+      paperDetail.value = detail
+    }
+  } catch {
+    if (selectedPaperId.value === paperId) {
+      paperDetail.value = null
+    }
+  } finally {
+    if (selectedPaperId.value === paperId) {
+      paperDetailLoading.value = false
+    }
+  }
+}
+
+async function loadPapers(targetProjectId: number): Promise<void> {
+  papersLoading.value = true
+  paperError.value = ''
+  try {
+    const result = await fetchProjectPapers(targetProjectId, {
+      pageNum: 1,
+      pageSize: PAPER_PAGE_SIZE,
+    })
+    if (projectId.value !== targetProjectId) {
+      return
+    }
+    papers.value = result.records
+    if (result.records.length === 0) {
+      selectedPaperId.value = null
+      return
+    }
+    const queryPaperId = readPositiveNumber(route.query.paperId)
+    const matched = result.records.find((paper) => paper.paperId === queryPaperId)
+    const completed = result.records.find((paper) => paper.parseStatus === 'COMPLETED')
+    const nextPaperId = matched?.paperId ?? completed?.paperId ?? result.records[0].paperId
+    if (selectedPaperId.value === nextPaperId) {
+      void loadPaperDetail(nextPaperId)
+      const item = result.records.find((paper) => paper.paperId === nextPaperId)
+      if (item?.parseStatus === 'COMPLETED') {
+        void loadPaperGraph(targetProjectId, nextPaperId)
+      } else {
+        clearGraphData()
+      }
+    } else {
+      selectedPaperId.value = nextPaperId
+    }
+  } catch (error) {
+    if (projectId.value !== targetProjectId) {
+      return
+    }
+    papers.value = []
+    paperError.value = resolveErrorMessage(error, '项目文献加载失败，请稍后重试')
+    selectedPaperId.value = null
+  } finally {
+    if (projectId.value === targetProjectId) {
+      papersLoading.value = false
+    }
+  }
+}
+
+function reloadPapers(): void {
+  if (projectId.value > 0) {
+    void loadPapers(projectId.value)
+  }
+}
+
+watch(
+  projectId,
+  (value) => {
+    clearGraphData()
+    if (value <= 0) {
+      papers.value = []
+      selectedPaperId.value = null
+      papersLoading.value = false
+      paperError.value = ''
+      return
+    }
+    if (!isProjectContext.value) {
+      remember(value)
+    }
+    void loadPapers(value)
+  },
+  { immediate: true },
+)
+
+watch(selectedPaperId, (value) => {
+  paperDetail.value = null
+  if (!value) {
+    paperDetailLoading.value = false
+    clearGraphData()
+    return
+  }
+  void loadPaperDetail(value)
+  if (selectedPaperItem.value?.parseStatus === 'COMPLETED') {
+    void loadPaperGraph(projectId.value, value)
+  } else {
+    clearGraphData()
+  }
+})
+
+watch(
+  () => route.query.projectId,
+  (value) => {
+    if (isProjectContext.value) {
+      return
+    }
+    const nextProjectId = readPositiveNumber(value)
+    if (
+      nextProjectId > 0 &&
+      nextProjectId !== selectedProjectId.value &&
+      projects.value.some((project) => project.id === nextProjectId)
+    ) {
+      selectedProjectId.value = nextProjectId
+    }
+  },
+)
+
+watch(
+  () => route.query.paperId,
+  (value) => {
+    const nextPaperId = readPositiveNumber(value)
+    if (
+      nextPaperId > 0 &&
+      nextPaperId !== selectedPaperId.value &&
+      papers.value.some((paper) => paper.paperId === nextPaperId)
+    ) {
+      selectedPaperId.value = nextPaperId
+    }
+  },
+)
+
+onMounted(() => {
+  window.addEventListener('keydown', handleFullscreenKeydown)
+  if (!isProjectContext.value) {
+    void loadProjects()
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleFullscreenKeydown)
+  if (graphFullscreen.value) {
+    document.body.style.overflow = previousBodyOverflow ?? ''
+    previousBodyOverflow = null
+    graphFullscreen.value = false
+  }
+  clearPollTimer()
+  clearCameraTimer()
+})
+</script>
+
+<template>
+  <section class="paper-graph-page">
+    <header class="page-header">
+      <div class="header-text">
+        <p class="eyebrow">Paper Knowledge Graph</p>
+        <h2 class="page-title">知识图谱</h2>
+        <p class="page-desc">
+          以单篇研究论文为中心，按研究背景、研究方法、实验结果、不足与局限四大板块组织知识结构。
+        </p>
+      </div>
+      <div class="header-actions">
+        <el-select
+          v-if="!isProjectContext"
+          v-model="selectedProjectId"
+          class="project-select"
+          placeholder="选择项目"
+          filterable
+          :loading="projectsLoading"
+        >
+          <el-option
+            v-for="project in projects"
+            :key="project.id"
+            :value="project.id"
+            :label="project.name"
+          />
+        </el-select>
+        <el-select
+          v-model="selectedPaperId"
+          class="paper-select"
+          placeholder="选择当前论文"
+          filterable
+          :loading="papersLoading"
+          :disabled="papers.length === 0"
+        >
+          <el-option
+            v-for="paper in papers"
+            :key="paper.paperId"
+            :value="paper.paperId"
+            :label="paperOptionLabel(paper)"
+          />
+        </el-select>
+      </div>
+    </header>
+
+    <div v-if="showProjectLoading || papersLoading" class="state-card">
+      <LoadingSkeleton :rows="5" />
+    </div>
+    <div v-else-if="errorMessage" class="state-card">
+      <ErrorState :message="errorMessage" @retry="loadProjects" />
+    </div>
+    <div v-else-if="paperError" class="state-card">
+      <ErrorState :message="paperError" @retry="reloadPapers" />
+    </div>
+    <div v-else-if="showNoProjects" class="state-card">
+      <EmptyState
+        title="暂无项目"
+        description="创建项目并上传文献后，即可按论文查看单篇知识图谱"
+      />
+    </div>
+    <div v-else-if="showNoPapers" class="state-card">
+      <EmptyState
+        title="本项目暂无文献"
+        description="请先在项目文献中上传并解析 PDF，再回到这里查看单篇论文知识图谱"
+      />
+    </div>
+    <div v-else-if="showUnparsedPaper" class="state-card">
+      <EmptyState
+        title="文献尚未解析完成"
+        description="等待文献解析完成后，才能以该论文为中心构建单篇知识图谱"
+      />
+    </div>
+
+    <div v-else-if="showWorkspace" class="workspace-body">
+      <div class="canvas-card" :class="{ 'is-fullscreen': graphFullscreen }">
+        <div class="canvas-head">
+          <div class="canvas-head-main">
+            <div class="view-mode-switch" role="tablist" aria-label="图谱视图">
+              <button
+                type="button"
+                role="tab"
+                class="view-mode-btn"
+                :class="{ 'is-active': viewMode === 'hierarchy' }"
+                :aria-selected="viewMode === 'hierarchy'"
+                @click="switchViewMode('hierarchy')"
+              >
+                层级视图
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="view-mode-btn"
+                :class="{ 'is-active': viewMode === 'relations' }"
+                :aria-selected="viewMode === 'relations'"
+                @click="switchViewMode('relations')"
+              >
+                关系探索视图
+              </button>
+            </div>
+            <span class="canvas-eyebrow">
+              {{ viewMode === 'hierarchy' ? '论文知识结构' : '选中节点的一度重要关联' }}
+            </span>
+            <span
+              v-if="currentGraph"
+              class="source-tag"
+              :class="currentGraph.scope === 'FORMAL' ? 'is-formal' : 'is-draft'"
+            >
+              {{ graphSourceLabel }}
+            </span>
+          </div>
+          <div class="canvas-head-side">
+            <div
+              v-if="sourceOptions.length > 1"
+              class="source-switch"
+              role="tablist"
+              aria-label="图谱来源"
+            >
+              <button
+                v-for="option in sourceOptions"
+                :key="option.value"
+                type="button"
+                role="tab"
+                class="source-switch-btn"
+                :class="{ 'is-active': displaySource === option.value }"
+                :aria-selected="displaySource === option.value"
+                @click="switchSource(option.value)"
+              >
+                {{ option.label }}
+                <span class="source-switch-hint">{{ option.hint }}</span>
+              </button>
+            </div>
+            <span v-if="graphReady && currentGraph" class="graph-stat">
+              {{ currentGraph.nodeCount }} 节点 · {{ currentGraph.relationCount }} 关系 · {{ currentGraph.evidenceCount }} 证据
+            </span>
+            <button
+              v-if="canApproveDraft"
+              type="button"
+              class="approve-graph-btn"
+              :disabled="approvingDraft"
+              @click="handleApproveDraft"
+            >
+              {{ approvingDraft ? '审核中…' : '审核通过并生成正式图谱' }}
+            </button>
+          </div>
+        </div>
+
+        <div class="canvas-body">
+          <div v-if="graphLoading" class="graph-state">
+            <LoadingSkeleton :rows="5" />
+          </div>
+          <div v-else-if="graphError" class="graph-state">
+            <ErrorState :message="graphError" @retry="reloadCurrentGraph" />
+          </div>
+          <div v-else-if="graphGenerating" class="graph-state">
+            <LoadingSkeleton :rows="4" />
+            <p class="graph-state-note">正在生成论文知识图谱草稿，请稍候…</p>
+          </div>
+          <div v-else-if="graphFailed" class="graph-state">
+            <EmptyState
+              title="知识图谱草稿生成失败"
+              description="本次解析未生成可用图谱，请稍后重新解析或重新加载。"
+            >
+              <el-button size="small" @click="reloadCurrentGraph">重新加载</el-button>
+            </EmptyState>
+          </div>
+          <div v-else-if="!currentGraph" class="graph-state">
+            <EmptyState
+              title="尚未生成知识图谱"
+              description="该论文尚未生成单篇知识图谱草稿；文献解析完成后会自动触发整图解析，也可稍后重新加载。"
+            >
+              <el-button size="small" @click="reloadCurrentGraph">重新加载</el-button>
+            </EmptyState>
+          </div>
+          <div v-else-if="!graphHasNodes" class="graph-state">
+            <EmptyState
+              title="图谱暂无节点"
+              description="当前图谱草稿尚未包含可用知识节点，请稍后重新加载或检查解析结果。"
+            >
+              <el-button size="small" @click="reloadCurrentGraph">重新加载</el-button>
+            </EmptyState>
+          </div>
+
+          <div
+            v-else
+            ref="stageRef"
+            class="graph-stage"
+            :class="{ 'is-panning': isPanning }"
+            @pointerdown="onStagePointerDown"
+            @pointermove="onStagePointerMove"
+            @pointerup="onStagePointerUp"
+            @pointercancel="onStagePointerUp"
+            @wheel.prevent="onStageWheel"
+            @click="onStageClick"
+          >
+            <div class="graph-world" :class="{ 'is-animated': cameraAnimated }" :style="worldStyle">
+              <template v-if="viewMode === 'hierarchy'">
+                <svg
+                  class="graph-edges"
+                  :width="layout.width"
+                  :height="layout.height"
+                  :viewBox="worldViewBox"
+                  aria-hidden="true"
+                >
+                <path
+                  v-for="edge in layout.edges"
+                  :key="edge.id"
+                  class="graph-edge"
+                  :class="{ 'is-active': activeEdgeIds.has(edge.id) }"
+                  :d="edge.path"
+                />
+              </svg>
+
+              <div
+                v-for="item in layout.nodes"
+                :key="`node-${item.node.id}`"
+                class="graph-node"
+                :class="nodeClasses(item)"
+                :style="nodeStyle(item)"
+                role="button"
+                tabindex="0"
+                :aria-label="`${nodeTypeLabel(item.node)}：${item.node.title}`"
+                :title="item.node.title"
+                data-graph-node
+                @click.stop="selectNode(item.node.id)"
+                @keydown.enter.prevent="selectNode(item.node.id)"
+                @keydown.space.prevent="selectNode(item.node.id)"
+              >
+                <template v-if="item.node.knowledgeType === 'PAPER'">
+                  <span class="node-kicker">当前论文</span>
+                  <span class="node-title">{{ item.node.title }}</span>
+                  <span v-if="paperMeta" class="node-meta">{{ paperMeta }}</span>
+                </template>
+
+                <template v-else-if="item.node.knowledgeType === 'BOARD'">
+                  <div class="node-head">
+                    <span class="node-type">一级板块</span>
+                    <span v-if="item.node.needsConfirmation" class="mini-badge is-pending">待确认</span>
+                  </div>
+                  <span class="node-title">{{ item.node.title }}</span>
+                  <div class="node-foot">
+                    <span class="node-sub">
+                      {{ item.totalChildren > 0 ? `${item.totalChildren} 个知识节点` : '暂无知识节点' }}
+                    </span>
+                    <button
+                      v-if="item.hasChildren"
+                      type="button"
+                      class="node-toggle"
+                      :aria-label="item.expanded ? '折叠分支' : '展开分支'"
+                      :aria-expanded="item.expanded"
+                      @click.stop="toggleNode(item.node.id)"
+                    >
+                      <svg
+                        class="toggle-icon"
+                        :class="{ 'is-open': item.expanded }"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M4 6l4 4 4-4"
+                          stroke="currentColor"
+                          stroke-width="1.5"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+                </template>
+
+                <template v-else>
+                  <div class="node-head">
+                    <span class="node-type">{{ nodeTypeLabel(item.node) }}</span>
+                    <span class="node-badges">
+                      <span v-if="item.node.claimNature === 'AI_ANALYSIS'" class="mini-badge is-ai">AI 分析</span>
+                      <span v-if="item.node.needsConfirmation" class="mini-badge is-pending">待确认</span>
+                    </span>
+                  </div>
+                  <span class="node-title">{{ item.node.title }}</span>
+                  <div class="node-foot">
+                    <span class="node-sub">
+                      {{
+                        item.node.methodNature
+                          ? paperGraphMethodNatureLabel(item.node.methodNature)
+                          : item.totalChildren > 0
+                            ? `${item.totalChildren} 个子节点`
+                            : ''
+                      }}
+                    </span>
+                    <button
+                      v-if="item.hasChildren"
+                      type="button"
+                      class="node-toggle"
+                      :aria-label="item.expanded ? '折叠分支' : '展开分支'"
+                      :aria-expanded="item.expanded"
+                      @click.stop="toggleNode(item.node.id)"
+                    >
+                      <svg
+                        class="toggle-icon"
+                        :class="{ 'is-open': item.expanded }"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M4 6l4 4 4-4"
+                          stroke="currentColor"
+                          stroke-width="1.5"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+                </template>
+              </div>
+
+              <button
+                v-for="item in layout.moreItems"
+                :key="`more-${item.parentId}`"
+                type="button"
+                class="graph-more"
+                :style="moreStyle(item)"
+                data-graph-more
+                @click.stop="showMore(item.parentId)"
+              >
+                显示更多 +{{ item.hiddenCount }}
+              </button>
+              </template>
+
+              <template v-else>
+                <svg
+                  class="relation-edges"
+                  :width="relationLayout.width"
+                  :height="relationLayout.height"
+                  :viewBox="worldViewBox"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <marker
+                      id="relation-arrow"
+                      viewBox="0 0 10 10"
+                      refX="8"
+                      refY="5"
+                      markerWidth="7"
+                      markerHeight="7"
+                      orient="auto-start-reverse"
+                    >
+                      <path d="M 0 1 L 9 5 L 0 9 z" class="relation-arrow-head" />
+                    </marker>
+                    <marker
+                      id="relation-arrow-active"
+                      viewBox="0 0 10 10"
+                      refX="8"
+                      refY="5"
+                      markerWidth="7"
+                      markerHeight="7"
+                      orient="auto-start-reverse"
+                    >
+                      <path d="M 0 1 L 9 5 L 0 9 z" class="relation-arrow-head is-active" />
+                    </marker>
+                  </defs>
+                  <g v-for="edge in relationLayout.edges" :key="edge.id">
+                    <path
+                      class="relation-edge-hit"
+                      :d="edge.path"
+                      data-relation-edge
+                      @pointerdown.stop
+                      @click.stop="selectRelation(edge.relationId)"
+                    />
+                    <path
+                      class="relation-edge"
+                      :class="{ 'is-active': selectedRelationId === edge.relationId }"
+                      :d="edge.path"
+                      :marker-end="relationEdgeMarker(edge)"
+                    />
+                  </g>
+                </svg>
+
+                <button
+                  v-for="edge in relationLayout.edges"
+                  :key="`relation-label-${edge.id}`"
+                  type="button"
+                  class="relation-edge-label"
+                  :class="{ 'is-active': selectedRelationId === edge.relationId }"
+                  :style="relationEdgeLabelStyle(edge)"
+                  :title="edge.description || edge.label"
+                  data-relation-label
+                  @pointerdown.stop
+                  @click.stop="selectRelation(edge.relationId)"
+                >
+                  {{ edge.label }}
+                </button>
+
+                <div
+                  v-for="item in relationLayout.nodes"
+                  :key="`relation-node-${item.node.id}`"
+                  class="graph-node"
+                  :class="nodeClasses(item)"
+                  :style="nodeStyle(item)"
+                  role="button"
+                  tabindex="0"
+                  :aria-label="`${nodeTypeLabel(item.node)}：${item.node.title}`"
+                  :title="item.node.title"
+                  data-graph-node
+                  @click.stop="selectRelationNode(item.node.id)"
+                  @keydown.enter.prevent="selectRelationNode(item.node.id)"
+                  @keydown.space.prevent="selectRelationNode(item.node.id)"
+                >
+                  <template v-if="item.node.knowledgeType === 'PAPER'">
+                    <span class="node-kicker">当前论文</span>
+                    <span class="node-title">{{ item.node.title }}</span>
+                    <span v-if="paperMeta" class="node-meta">{{ paperMeta }}</span>
+                  </template>
+                  <template v-else-if="item.node.knowledgeType === 'BOARD'">
+                    <div class="node-head">
+                      <span class="node-type">一级板块</span>
+                      <span v-if="item.node.needsConfirmation" class="mini-badge is-pending">待确认</span>
+                    </div>
+                    <span class="node-title">{{ item.node.title }}</span>
+                    <div class="node-foot">
+                      <span class="node-sub">{{ relationNodeSub(item) }}</span>
+                    </div>
+                  </template>
+                  <template v-else>
+                    <div class="node-head">
+                      <span class="node-type">{{ nodeTypeLabel(item.node) }}</span>
+                      <span class="node-badges">
+                        <span v-if="item.node.claimNature === 'AI_ANALYSIS'" class="mini-badge is-ai">AI 分析</span>
+                        <span v-if="item.node.needsConfirmation" class="mini-badge is-pending">待确认</span>
+                      </span>
+                    </div>
+                    <span class="node-title">{{ item.node.title }}</span>
+                    <div class="node-foot">
+                      <span class="node-sub">{{ relationNodeSub(item) }}</span>
+                    </div>
+                  </template>
+                </div>
+              </template>
+            </div>
+
+            <div
+              v-if="viewMode === 'relations' && relationFallbackNotice"
+              class="relation-focus-note"
+              aria-live="polite"
+            >
+              {{ relationFallbackNotice }}
+            </div>
+
+            <div
+              v-if="viewMode === 'relations' && relationLayout.edges.length === 0"
+              class="relation-empty"
+              data-graph-control
+            >
+              <p class="relation-empty-title">当前选中节点没有一度重要语义关联</p>
+              <p v-if="relationConnectedNodes.length" class="relation-empty-desc">
+                可选择图中其他节点，或从下列有关联的节点开始探索：
+              </p>
+              <p v-else class="relation-empty-desc">当前图谱尚未包含可探索的重要语义关联。</p>
+              <div v-if="relationConnectedNodes.length" class="relation-suggestions">
+                <button
+                  v-for="item in relationConnectedNodes"
+                  :key="item.nodeId"
+                  type="button"
+                  class="relation-suggestion"
+                  @click.stop="focusRelationNode(item.nodeId)"
+                >
+                  {{ item.title }}
+                  <span class="relation-suggestion-count">{{ item.count }} 条关联</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="graph-legend" data-graph-control aria-label="图谱图例">
+              <span v-for="board in PAPER_GRAPH_BOARDS" :key="board.key" class="legend-entry">
+                <span class="legend-dot" :class="`tone-${board.key}`"></span>{{ board.label }}
+              </span>
+              <span class="legend-divider" aria-hidden="true"></span>
+              <template v-if="viewMode === 'hierarchy'">
+                <span class="legend-entry">
+                  <span class="legend-line" aria-hidden="true"></span>层级归属
+                </span>
+              </template>
+              <template v-else>
+                <span class="legend-entry">
+                  <span class="legend-line is-semantic" aria-hidden="true"></span>有向语义关联
+                </span>
+                <span class="legend-entry">
+                  <span class="legend-line is-undirected" aria-hidden="true"></span>比较（无向）
+                </span>
+              </template>
+              <span class="legend-entry">
+                <span class="legend-pending" aria-hidden="true"></span>待确认
+              </span>
+              <span class="legend-entry">
+                <span class="legend-ai" aria-hidden="true">AI</span>AI 分析
+              </span>
+            </div>
+
+            <div class="graph-toolbar" data-graph-control role="toolbar" aria-label="图谱画布控制">
+              <button
+                type="button"
+                class="toolbar-btn"
+                :class="{ 'is-active': graphFullscreen }"
+                :title="graphFullscreen ? '退出整页展示' : '整页展示图谱'"
+                :aria-label="graphFullscreen ? '退出整页展示' : '整页展示图谱'"
+                :aria-pressed="graphFullscreen"
+                @click="toggleGraphFullscreen"
+              >
+                <svg
+                  v-if="!graphFullscreen"
+                  class="toolbar-icon"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <svg
+                  v-else
+                  class="toolbar-icon"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5l4-4M6.5 9.5l-4 4"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
+              <span class="toolbar-divider" aria-hidden="true"></span>
+              <template v-if="viewMode === 'hierarchy'">
+              <button
+                type="button"
+                class="toolbar-btn"
+                title="展开当前分支"
+                aria-label="展开当前分支"
+                :disabled="!canExpandSelected"
+                @click="expandSelectedBranch"
+              >
+                <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M4 7l4 4 4-4M8 11V3"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="toolbar-btn"
+                title="折叠当前分支"
+                aria-label="折叠当前分支"
+                :disabled="!canCollapseSelected"
+                @click="collapseSelectedBranch"
+              >
+                <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M4 9l4-4 4 4M8 5v8"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
+              <span class="toolbar-divider" aria-hidden="true"></span>
+              <button
+                type="button"
+                class="toolbar-btn"
+                title="定位到中心论文"
+                aria-label="定位到中心论文"
+                @click="locateRoot"
+              >
+                <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4" />
+                  <path
+                    d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </button>
+              </template>
+              <template v-else>
+                <button
+                  type="button"
+                  class="toolbar-btn"
+                  title="定位当前关联中心"
+                  aria-label="定位当前关联中心"
+                  @click="locateRelationCenter"
+                >
+                  <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4" />
+                    <path
+                      d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3"
+                      stroke="currentColor"
+                      stroke-width="1.4"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </button>
+              </template>
+              <span class="toolbar-divider" aria-hidden="true"></span>
+              <button
+                type="button"
+                class="toolbar-btn"
+                title="放大"
+                aria-label="放大"
+                @click="zoomBy(1.2)"
+              >
+                <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M8 3.5v9M3.5 8h9"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </button>
+              <span class="zoom-readout" title="当前缩放比例">{{ zoomPercent }}%</span>
+              <button
+                type="button"
+                class="toolbar-btn"
+                title="缩小"
+                aria-label="缩小"
+                @click="zoomBy(1 / 1.2)"
+              >
+                <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M3.5 8h9"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="toolbar-btn"
+                title="适应画布"
+                aria-label="适应画布"
+                @click="fitGraph"
+              >
+                <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="detail-panel">
+        <div class="panel-head">
+          <span class="panel-eyebrow">{{ selectedRelation ? '语义关联' : panelEyebrow }}</span>
+          <button type="button" class="panel-collapse" @click="infoCollapsed = true">收起</button>
+        </div>
+
+        <PaperGraphRelationPanel
+          v-if="selectedRelation"
+          :relation="selectedRelation"
+          :source-node="selectedRelationSourceNode"
+          :target-node="selectedRelationTargetNode"
+          :evidences="selectedRelationEvidences"
+          :reviewing="reviewingRelationId === selectedRelation.id"
+          @select-node="focusRelationNode"
+          @close="selectedRelationId = null"
+          @locate-evidence="openEvidenceLocation"
+          @confirm-relation="confirmRelation"
+        />
+
+        <template v-else-if="selectedNode && selectedNode.knowledgeType === 'PAPER'">
+          <h3 class="panel-title">{{ selectedNode.title }}</h3>
+          <p class="panel-desc">当前论文是整张图谱的中心节点，向外连接四个一级板块。</p>
+          <p v-if="paperDetailLoading" class="panel-hint">论文详细信息加载中…</p>
+          <dl v-if="paperInfoItems.length" class="panel-meta">
+            <div v-for="info in paperInfoItems" :key="info.label">
+              <dt>{{ info.label }}</dt>
+              <dd>{{ info.value }}</dd>
+            </div>
+          </dl>
+          <div v-if="paperAbstract" class="panel-section">
+            <p class="panel-section-title">摘要</p>
+            <p class="panel-abstract">{{ paperAbstract }}</p>
+          </div>
+          <div v-if="currentGraph" class="panel-section">
+            <p class="panel-section-title">图谱概览</p>
+            <ul class="panel-facts">
+              <li><span>知识节点</span><strong>{{ currentGraph.nodeCount - 5 > 0 ? currentGraph.nodeCount - 5 : currentGraph.nodeCount }}</strong></li>
+              <li><span>语义关联</span><strong>{{ currentGraph.relations.filter((item) => item.relationKind === 'SEMANTIC').length }}</strong></li>
+              <li><span>原文证据</span><strong>{{ currentGraph.evidenceCount }}</strong></li>
+            </ul>
+          </div>
+          <div class="panel-section">
+            <p class="panel-section-title">阅读提示</p>
+            <ul class="tips-list">
+              <li>点击节点查看简要介绍、重要关联与原文证据。</li>
+              <li>节点右下角箭头可展开或折叠该分支，展开更多可分批显示。</li>
+              <li>画布上方可切换层级视图与关系探索视图；关系探索仅展示选中节点的一度重要关联，点击关系可查看说明与证据。</li>
+              <li>拖拽画布平移，滚轮缩放，右下角工具栏可展开分支、定位与适应画布。</li>
+            </ul>
+          </div>
+        </template>
+
+        <template v-else-if="selectedNode && selectedNode.knowledgeType === 'BOARD'">
+          <div class="panel-title-row">
+            <h3 class="panel-title" :class="nodeToneClass(selectedNode)">{{ selectedNode.title }}</h3>
+            <span class="panel-tag">一级板块</span>
+          </div>
+          <p class="panel-desc">
+            {{ selectedNode.summary || selectedNode.content || boardFallbackSummary(selectedNode) }}
+          </p>
+          <div v-if="selectedNode.needsConfirmation" class="panel-pending">
+            <span class="mini-badge is-pending">待确认</span>
+            <span class="pending-text">该板块仍有待人工确认的内容，请结合原文核实。</span>
+            <button
+              type="button"
+              class="confirm-btn"
+              :disabled="reviewingNodeId === selectedNode.id"
+              @click="confirmNode(selectedNode.id)"
+            >
+              {{ reviewingNodeId === selectedNode.id ? '确认中…' : '确认无误' }}
+            </button>
+          </div>
+          <div v-if="selectedChildren.length" class="panel-section">
+            <p class="panel-section-title">板块知识（{{ selectedChildren.length }}）</p>
+            <div v-for="group in selectedChildGroups" :key="group.key" class="child-group">
+              <p class="child-group-title">{{ group.label }}（{{ group.items.length }}）</p>
+              <ul class="child-list">
+                <li v-for="child in group.items" :key="child.id">
+                  <button type="button" class="child-link" @click="revealAndSelect(child.id)">
+                    <span class="child-dot" :class="nodeToneClass(child)"></span>
+                    <span class="child-title">{{ child.title }}</span>
+                    <span v-if="child.needsConfirmation" class="mini-badge is-pending">待确认</span>
+                    <span v-else-if="child.claimNature === 'AI_ANALYSIS'" class="mini-badge is-ai">AI</span>
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </div>
+          <p v-else class="panel-hint">该板块下暂无具体知识节点。</p>
+          <div v-if="selectedChildren.length" class="panel-section">
+            <p class="panel-section-title">分支操作</p>
+            <button type="button" class="panel-action" @click="toggleNode(selectedNode.id)">
+              {{ expandedIds.has(selectedNode.id) ? '折叠该板块分支' : '展开该板块分支' }}
+            </button>
+          </div>
+        </template>
+
+        <PaperGraphNodePanel
+          v-else-if="selectedNode"
+          :key="selectedNode.id"
+          :node="selectedNode"
+          :graph="currentGraph"
+          :evidences="selectedNodeEvidences"
+          :relations="selectedSemanticRelations"
+          :expanded="expandedIds.has(selectedNode.id)"
+          :has-children="selectedChildren.length > 0"
+          :reviewing="reviewingNodeId === selectedNode.id"
+          @select-node="revealAndSelect"
+          @toggle-branch="toggleNode"
+          @locate-evidence="openEvidenceLocation"
+          @confirm-node="confirmNode"
+        />
+
+        <template v-else>
+          <h3 class="panel-title">图谱阅读提示</h3>
+          <p class="panel-desc">
+            以论文为中心，按四个一级板块组织研究逻辑；点击画布中的节点查看简要说明、重要关联与原文证据。
+          </p>
+          <div class="panel-section">
+            <p class="panel-section-title">四大板块</p>
+            <ul class="board-legends">
+              <li v-for="board in PAPER_GRAPH_BOARDS" :key="board.key">
+                <span class="board-legend-dot" :class="`tone-${board.key}`"></span>
+                <span class="board-legend-text">
+                  <strong>{{ board.label }}</strong>
+                  <small>{{ board.summary }}</small>
+                </span>
+              </li>
+            </ul>
+          </div>
+          <div class="panel-section">
+            <p class="panel-section-title">语义关联（受控六类）</p>
+            <ul class="board-legends">
+              <li v-for="relation in PAPER_GRAPH_SEMANTIC_RELATIONS" :key="relation.code">
+                <span class="relation-legend-dot" aria-hidden="true"></span>
+                <span class="board-legend-text">
+                  <strong>{{ relation.label }}</strong>
+                  <small>{{ relation.description }}</small>
+                </span>
+              </li>
+            </ul>
+          </div>
+          <div class="panel-section">
+            <p class="panel-section-title">节点状态</p>
+            <ul class="tips-list">
+              <li>待确认：虚线边框与“待确认”标记，表示仍需人工核实。</li>
+              <li>AI 分析：节点或内容为 AI 综合推断，需结合原文证据审阅。</li>
+              <li>层级视图仅展示层级归属连线；重要语义关联在节点简要信息中查看。</li>
+            </ul>
+          </div>
+        </template>
+      </aside>
+
+      <button
+        v-if="infoCollapsed"
+        type="button"
+        class="panel-expand"
+        @click="infoCollapsed = false"
+      >
+        展开详情
+      </button>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.paper-graph-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--layout-header-height) - var(--layout-content-padding) * 2);
+  min-height: 560px;
+}
+
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+
+.eyebrow {
+  margin: 0 0 var(--space-1);
+  font-family: var(--font-family-mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+}
+
+.page-title {
+  margin: 0 0 var(--space-1);
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+}
+
+.page-desc {
+  max-width: 640px;
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-tertiary);
+}
+
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.project-select {
+  width: 200px;
+}
+
+.paper-select {
+  width: 280px;
+}
+
+.state-card {
+  padding: var(--space-6);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.workspace-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  gap: var(--space-4);
+  min-height: 0;
+}
+
+.canvas-card {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.canvas-card.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  width: 100vw;
+  height: 100vh;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.canvas-card.is-fullscreen .canvas-body {
+  flex: 1;
+  min-height: 0;
+}
+
+.canvas-card.is-fullscreen .graph-stage {
+  min-height: 0;
+}
+
+.canvas-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.canvas-head-main,
+.canvas-head-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.canvas-eyebrow {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+}
+
+.source-tag {
+  padding: 1px 8px;
+  font-size: var(--font-size-2xs);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.source-tag.is-formal {
+  color: var(--color-success);
+  background-color: var(--color-primary-light-9);
+  border-color: var(--color-success);
+}
+
+.source-tag.is-draft {
+  color: var(--color-warning);
+  background-color: var(--color-bg-subtle);
+  border-color: var(--color-warning);
+}
+
+.source-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.source-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 4px var(--space-2);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.source-switch-btn.is-active {
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.source-switch-btn:hover {
+  color: var(--color-primary);
+}
+
+.view-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.view-mode-btn {
+  padding: 4px var(--space-3);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.view-mode-btn:hover {
+  color: var(--color-primary);
+}
+
+.view-mode-btn.is-active {
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.source-switch-hint {
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.graph-stat {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+}
+
+.approve-graph-btn {
+  padding: 5px 12px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-inverse);
+  cursor: pointer;
+  background-color: var(--color-primary);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.approve-graph-btn:hover:not(:disabled) {
+  background-color: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+}
+
+.approve-graph-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.canvas-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.graph-state {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-6);
+  overflow-y: auto;
+}
+
+.graph-state-note {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-tertiary);
+  text-align: center;
+}
+
+.graph-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  background-color: var(--color-bg-surface);
+  background-image: radial-gradient(circle, var(--color-border) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.graph-stage.is-panning {
+  cursor: grabbing;
+}
+
+.graph-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.graph-world.is-animated {
+  transition: transform var(--duration-slow) var(--ease-out);
+}
+
+.graph-edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.graph-edge {
+  fill: none;
+  stroke: var(--color-border-strong);
+  stroke-width: 1.3;
+  vector-effect: non-scaling-stroke;
+  transition:
+    stroke var(--duration-fast) var(--ease-standard),
+    stroke-width var(--duration-fast) var(--ease-standard);
+}
+
+.graph-edge.is-active {
+  stroke: var(--color-primary);
+  stroke-width: 1.8;
+}
+
+.relation-edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.relation-edge {
+  fill: none;
+  stroke: var(--color-border-strong);
+  stroke-width: 1.4;
+  pointer-events: none;
+  vector-effect: non-scaling-stroke;
+  transition:
+    stroke var(--duration-fast) var(--ease-standard),
+    stroke-width var(--duration-fast) var(--ease-standard);
+}
+
+.relation-edge.is-active {
+  stroke: var(--color-primary);
+  stroke-width: 2;
+}
+
+.relation-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 18;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.relation-arrow-head {
+  fill: var(--color-border-strong);
+}
+
+.relation-arrow-head.is-active {
+  fill: var(--color-primary);
+}
+
+.relation-edge-label {
+  position: absolute;
+  z-index: 3;
+  padding: 2px 8px;
+  font-family: inherit;
+  font-size: var(--font-size-2xs);
+  line-height: 18px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-xs);
+  transform: translate(-50%, -50%);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.relation-edge-label:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary-light-5);
+}
+
+.relation-edge-label.is-active {
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-light-5);
+}
+
+.relation-focus-note {
+  position: absolute;
+  top: var(--space-3);
+  left: 50%;
+  z-index: 4;
+  max-width: calc(100% - 32px);
+  padding: 4px 12px;
+  font-size: var(--font-size-2xs);
+  line-height: 18px;
+  color: var(--color-text-secondary);
+  text-align: center;
+  pointer-events: none;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-xs);
+  transform: translateX(-50%);
+}
+
+.relation-empty {
+  position: absolute;
+  bottom: 78px;
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(520px, calc(100% - 48px));
+  padding: var(--space-3) var(--space-4);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  transform: translateX(-50%);
+}
+
+.relation-empty-title {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+.relation-empty-desc {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-base);
+  color: var(--color-text-secondary);
+}
+
+.relation-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.relation-suggestion {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 3px var(--space-2);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.relation-suggestion:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary-light-5);
+}
+
+.relation-suggestion-count {
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.graph-node {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 8px 10px;
+  overflow: hidden;
+  font-family: inherit;
+  text-align: left;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  animation: graph-node-in var(--duration-base) var(--ease-out);
+  transition:
+    transform var(--duration-slow) var(--ease-out),
+    opacity var(--duration-base) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+@keyframes graph-node-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.graph-node:hover {
+  z-index: 2;
+  border-color: var(--color-primary-light-3);
+  box-shadow: var(--shadow-sm);
+}
+
+.graph-node.is-paper {
+  z-index: 2;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  background-color: var(--color-bg-surface);
+  border-color: var(--color-primary-light-5);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-md);
+}
+
+.graph-node.is-paper.is-selected {
+  border-color: var(--color-primary);
+  box-shadow:
+    0 0 0 3px var(--color-primary-soft),
+    var(--shadow-md);
+}
+
+.graph-node.is-board {
+  padding: 9px 12px;
+  background-color: var(--board-soft);
+  border-color: var(--board-border);
+}
+
+.graph-node.is-board.is-selected {
+  border-color: var(--board-tone);
+  box-shadow:
+    0 0 0 3px var(--board-soft),
+    var(--shadow-md);
+}
+
+.graph-node.is-knowledge {
+  background-color: var(--color-bg-surface);
+  border-color: var(--board-border);
+}
+
+.graph-node.is-knowledge.is-selected {
+  border-color: var(--color-primary);
+  box-shadow:
+    0 0 0 3px var(--color-primary-soft),
+    var(--shadow-md);
+}
+
+.graph-node.is-pending {
+  border-style: dashed;
+}
+
+.graph-node.is-knowledge.is-pending {
+  border-color: var(--color-warning);
+}
+
+.graph-node.is-selected {
+  z-index: 3;
+}
+
+.graph-node.is-related {
+  border-color: var(--color-primary-light-5);
+}
+
+.graph-node.is-relation-endpoint {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary-soft);
+}
+
+.graph-node.is-dimmed {
+  opacity: 0.45;
+}
+
+.graph-node.is-dimmed:hover {
+  opacity: 0.8;
+}
+
+.node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  min-height: 14px;
+}
+
+.node-type {
+  overflow: hidden;
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.04em;
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.graph-node.is-board .node-type {
+  color: var(--board-tone);
+}
+
+.node-badges {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+}
+
+.mini-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 0 5px;
+  font-size: var(--font-size-2xs);
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.mini-badge.is-pending {
+  color: var(--color-warning);
+  background-color: var(--color-bg-surface);
+  border-color: var(--color-warning);
+}
+
+.mini-badge.is-ai {
+  color: var(--color-info);
+  background-color: var(--color-primary-light-9);
+  border-color: var(--color-border-strong);
+}
+
+.node-kicker {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.12em;
+  color: var(--color-primary);
+}
+
+.node-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-snug);
+  color: var(--color-text-primary);
+  word-break: break-word;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.graph-node.depth-2 .node-title,
+.graph-node.depth-3 .node-title {
+  font-size: var(--font-size-xs);
+}
+
+.graph-node.is-board .node-title {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+}
+
+.graph-node.is-paper .node-title {
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+}
+
+.node-meta {
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  min-height: 18px;
+  margin-top: auto;
+}
+
+.node-sub {
+  overflow: hidden;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.node-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.node-toggle:hover {
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-light-3);
+}
+
+.toggle-icon {
+  width: 12px;
+  height: 12px;
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.toggle-icon.is-open {
+  transform: rotate(180deg);
+}
+
+.graph-more {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-2);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  transition:
+    transform var(--duration-slow) var(--ease-out),
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.graph-more:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary-light-3);
+}
+
+.graph-legend {
+  position: absolute;
+  bottom: var(--space-4);
+  left: var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  max-width: calc(100% - 120px);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+}
+
+.legend-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background-color: var(--board-tone);
+  border-radius: 50%;
+}
+
+.legend-divider {
+  width: 1px;
+  height: 14px;
+  background-color: var(--color-border);
+}
+
+.legend-line {
+  display: inline-block;
+  width: 18px;
+  height: 0;
+  border-top: 1.5px solid var(--color-border-strong);
+}
+
+.legend-line.is-semantic {
+  border-top-color: var(--color-primary-light-3);
+}
+
+.legend-line.is-undirected {
+  border-top-style: dashed;
+}
+
+.legend-pending {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  border: 1px dashed var(--color-warning);
+  border-radius: var(--radius-sm);
+}
+
+.legend-ai {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  font-size: var(--font-size-2xs);
+  line-height: 16px;
+  color: var(--color-info);
+  background-color: var(--color-primary-light-9);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+}
+
+.graph-toolbar {
+  position: absolute;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--space-1);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.toolbar-btn:hover:not(:disabled) {
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+}
+
+.toolbar-btn.is-active {
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+}
+
+.toolbar-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
+
+.toolbar-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.toolbar-divider {
+  width: 20px;
+  height: 1px;
+  margin: 2px 0;
+  background-color: var(--color-border);
+}
+
+.zoom-readout {
+  padding: 1px 0;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.detail-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 330px;
+  padding: var(--space-5);
+  overflow-y: auto;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.panel-eyebrow {
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+}
+
+.panel-collapse {
+  padding: 0;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.panel-collapse:hover {
+  color: var(--color-primary);
+}
+
+.panel-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.panel-title {
+  margin: 0;
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-snug);
+  color: var(--color-text-primary);
+  word-break: break-word;
+}
+
+.panel-title[class*='tone-'] {
+  color: var(--board-tone);
+}
+
+.panel-tag {
+  flex: none;
+  padding: 1px 8px;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-secondary);
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.panel-desc {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
+  color: var(--color-text-secondary);
+}
+
+.panel-hint {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-base);
+  color: var(--color-text-tertiary);
+}
+
+.panel-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.panel-chip {
+  padding: 1px 8px;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-secondary);
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.panel-chip.is-ai {
+  color: var(--color-info);
+  background-color: var(--color-primary-light-9);
+  border-color: var(--color-border-strong);
+}
+
+.panel-pending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-base);
+  color: var(--color-warning);
+  background-color: var(--color-bg-subtle);
+  border: 1px dashed var(--color-warning);
+  border-radius: var(--radius-md);
+}
+
+.pending-text {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.confirm-btn {
+  flex: none;
+  padding: 3px 10px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-primary);
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-primary-light-5);
+  border-radius: var(--radius-md);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.confirm-btn:hover:not(:disabled) {
+  background-color: var(--color-primary-soft);
+}
+
+.confirm-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.panel-summary {
+  margin: 0;
+  padding: var(--space-3);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+}
+
+.panel-content {
+  max-height: 220px;
+  margin: 0;
+  overflow-y: auto;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
+  color: var(--color-text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.panel-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  background-color: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+}
+
+.panel-meta div {
+  display: flex;
+  gap: var(--space-3);
+  font-size: var(--font-size-xs);
+}
+
+.panel-meta dt {
+  flex: none;
+  width: 72px;
+  color: var(--color-text-tertiary);
+}
+
+.panel-meta dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-text-primary);
+  word-break: break-word;
+}
+
+.panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.panel-section-title {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.04em;
+  color: var(--color-text-tertiary);
+}
+
+.panel-abstract {
+  max-height: 160px;
+  margin: 0;
+  overflow-y: auto;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-base);
+  color: var(--color-text-secondary);
+}
+
+.panel-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.panel-facts li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2);
+  background-color: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+}
+
+.panel-facts span {
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.panel-facts strong {
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+}
+
+.panel-action {
+  align-self: flex-start;
+  padding: 5px 12px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.panel-action:hover {
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-light-5);
+}
+
+.child-list,
+.relation-list,
+.evidence-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.child-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.child-group-title {
+  margin: 0;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.child-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+  text-align: left;
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.child-link:hover {
+  background-color: var(--color-bg-hover);
+  border-color: var(--color-primary-light-5);
+}
+
+.child-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background-color: var(--board-tone);
+  border-radius: 50%;
+}
+
+.child-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.relation-list li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.relation-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.relation-type {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+}
+
+.relation-dir,
+.relation-nature {
+  padding: 0 6px;
+  font-size: var(--font-size-2xs);
+  line-height: 16px;
+  color: var(--color-text-tertiary);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.relation-target {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.relation-target:hover {
+  color: var(--color-primary);
+}
+
+.relation-desc {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-base);
+  color: var(--color-text-secondary);
+}
+
+.evidence-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.evidence-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.evidence-nature {
+  padding: 0 6px;
+  font-size: var(--font-size-2xs);
+  line-height: 16px;
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-light-7);
+  border-radius: var(--radius-pill);
+}
+
+.evidence-nature.is-inferred {
+  color: var(--color-info);
+  background-color: var(--color-bg-subtle);
+  border-color: var(--color-border-strong);
+}
+
+.evidence-location {
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.evidence-text {
+  margin: 0;
+  padding-left: var(--space-2);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-base);
+  color: var(--color-text-secondary);
+  border-left: 2px solid var(--color-border-strong);
+  word-break: break-word;
+}
+
+.evidence-reasoning {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-base);
+  color: var(--color-text-secondary);
+}
+
+.evidence-level {
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.section-list,
+.tips-list,
+.board-legends {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tips-list li {
+  position: relative;
+  padding-left: var(--space-3);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-base);
+  color: var(--color-text-secondary);
+}
+
+.tips-list li::before {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  width: 4px;
+  height: 4px;
+  content: '';
+  background-color: var(--color-primary-light-5);
+  border-radius: 50%;
+}
+
+.board-legends li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.board-legend-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  background-color: var(--board-tone);
+  border-radius: 50%;
+}
+
+.relation-legend-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  background-color: var(--color-primary-light-3);
+  border-radius: 50%;
+}
+
+.board-legend-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.board-legend-text strong {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+.board-legend-text small {
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--color-text-tertiary);
+}
+
+.panel-expand {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+  padding: 5px 12px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.panel-expand:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary-light-5);
+}
+
+.tone-background {
+  --board-tone: var(--graph-board-background);
+  --board-soft: var(--graph-board-background-soft);
+  --board-border: var(--graph-board-background-border);
+}
+
+.tone-method {
+  --board-tone: var(--graph-board-method);
+  --board-soft: var(--graph-board-method-soft);
+  --board-border: var(--graph-board-method-border);
+}
+
+.tone-experiment {
+  --board-tone: var(--graph-board-experiment);
+  --board-soft: var(--graph-board-experiment-soft);
+  --board-border: var(--graph-board-experiment-border);
+}
+
+.tone-limitation {
+  --board-tone: var(--graph-board-limitation);
+  --board-soft: var(--graph-board-limitation-soft);
+  --board-border: var(--graph-board-limitation-border);
+}
+
+@media (max-width: 1100px) {
+  .paper-graph-page {
+    height: auto;
+    min-height: 0;
+  }
+
+  .page-header {
+    flex-direction: column;
+  }
+
+  .header-actions {
+    justify-content: flex-start;
+  }
+
+  .workspace-body {
+    flex-direction: column;
+  }
+
+  .canvas-card {
+    min-height: 560px;
+  }
+
+  .canvas-body {
+    min-height: 460px;
+  }
+
+  .detail-panel {
+    width: 100%;
+  }
+
+  .graph-legend {
+    max-width: calc(100% - 100px);
+  }
+}
+</style>

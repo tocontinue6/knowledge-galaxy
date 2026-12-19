@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { TextLayer } from 'pdfjs-dist'
 import { ElMessage } from 'element-plus'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
@@ -7,6 +7,7 @@ import type {
   AnnotationColor,
   NormalizedRect,
   PaperAnnotation,
+  PdfEvidenceFocus,
   PdfTextSelection,
   SelectionToolbarAction,
 } from '@/types/annotation'
@@ -32,9 +33,15 @@ interface Props {
   /** 项目 id：从项目文献进入时才能保存为知识，0 表示全局文献 */
   projectId?: number
   annotations?: PaperAnnotation[]
+  /** 图谱证据定位：仅在文本层真实匹配到摘录时高亮 */
+  evidenceFocus?: PdfEvidenceFocus | null
 }
 
-const props = withDefaults(defineProps<Props>(), { annotations: () => [], projectId: 0 })
+const props = withDefaults(defineProps<Props>(), {
+  annotations: () => [],
+  projectId: 0,
+  evidenceFocus: null,
+})
 
 const emit = defineEmits<{
   selection: [selection: PdfTextSelection]
@@ -42,6 +49,7 @@ const emit = defineEmits<{
   action: [action: SelectionToolbarAction]
   highlight: [color: AnnotationColor]
   rendered: [pageNumber: number, height: number]
+  evidenceStatus: [pageNumber: number, status: 'matched' | 'not-found', count: number]
 }>()
 
 /** 高清屏最多按 2 倍像素渲染，兼顾清晰度与显存占用 */
@@ -57,6 +65,7 @@ const textLayerRef = ref<HTMLDivElement | null>(null)
 const rendered = ref(false)
 const rendering = ref(false)
 const renderError = ref('')
+const evidenceRects = ref<NormalizedRect[]>([])
 
 const selectionVisible = ref(false)
 const selectionLeft = ref(0)
@@ -490,6 +499,7 @@ async function renderPage(): Promise<void> {
     rendering.value = false
     rendered.value = true
     emit('rendered', props.pageNumber, viewport.height)
+    applyEvidenceHighlight()
   } catch (error) {
     if (isRenderCancelled(error) || token !== renderToken) {
       return
@@ -507,6 +517,7 @@ function resetAndRender(): void {
   rendered.value = false
   rendering.value = false
   renderError.value = ''
+  evidenceRects.value = []
   window.clearTimeout(translateTimer)
   closeTranslate()
   if (textLayerRef.value) {
@@ -618,11 +629,167 @@ function handleSelectAnnotation(annotation: PaperAnnotation): void {
   emit('selectAnnotation', annotation)
 }
 
+interface EvidenceTextChar {
+  node: Text
+  offset: number
+  length: number
+}
+
+const EVIDENCE_IGNORABLE_CHAR = /[\s\u00ad\u200b-\u200d\u2060\ufeff]/u
+const EVIDENCE_SKIPPED_PUNCTUATION = /[-'"`’‘‛′“”″‟„‐‑‒–—―−﹣－]/u
+
+/**
+ * 证据与 PDF 文本统一规范化：
+ * - NFKC 合并连字（如 ﬁ → fi）和全角字符
+ * - 小写化，避免句首或连字符后大小写差异
+ * - 去除空白、零宽字符、软连字符、引号/撇号及各类连字符，还原 PDF 换行或分栏断词
+ */
+function normalizeEvidenceChar(char: string): string {
+  let output = ''
+  for (const normalizedChar of char.normalize('NFKC').toLowerCase()) {
+    if (
+      EVIDENCE_IGNORABLE_CHAR.test(normalizedChar) ||
+      EVIDENCE_SKIPPED_PUNCTUATION.test(normalizedChar)
+    ) {
+      continue
+    }
+    output += normalizedChar
+  }
+  return output
+}
+
+function normalizeEvidenceText(input: string): string {
+  let output = ''
+  for (const char of input) {
+    output += normalizeEvidenceChar(char)
+  }
+  return output
+}
+
+function buildEvidenceTextIndex(layer: HTMLElement): { text: string; chars: EvidenceTextChar[] } {
+  const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT)
+  let text = ''
+  const chars: EvidenceTextChar[] = []
+  let current = walker.nextNode()
+  while (current) {
+    if (current.nodeType === Node.TEXT_NODE) {
+      const node = current as Text
+      const raw = node.data
+      let index = 0
+      while (index < raw.length) {
+        const code = raw.codePointAt(index) ?? 0
+        const char = String.fromCodePoint(code)
+        const length = char.length
+        const normalized = normalizeEvidenceChar(char)
+        for (let unit = 0; unit < normalized.length; unit += 1) {
+          text += normalized.charAt(unit)
+          chars.push({ node, offset: index, length })
+        }
+        index += length
+      }
+    }
+    current = walker.nextNode()
+  }
+  return { text, chars }
+}
+
+function normalizedRectsFromRange(range: Range, pageElement: HTMLElement): NormalizedRect[] {
+  const pageRect = pageElement.getBoundingClientRect()
+  if (pageRect.width <= 0 || pageRect.height <= 0) {
+    return []
+  }
+  const rects: NormalizedRect[] = []
+  for (const clientRect of Array.from(range.getClientRects())) {
+    if (clientRect.width <= 1 || clientRect.height <= 1) {
+      continue
+    }
+    const left = clamp01((clientRect.left - pageRect.left) / pageRect.width)
+    const top = clamp01((clientRect.top - pageRect.top) / pageRect.height)
+    const right = clamp01((clientRect.right - pageRect.left) / pageRect.width)
+    const bottom = clamp01((clientRect.bottom - pageRect.top) / pageRect.height)
+    const width = Number((right - left).toFixed(5))
+    const height = Number((bottom - top).toFixed(5))
+    if (width <= 0 || height <= 0) {
+      continue
+    }
+    rects.push({ x: Number(left.toFixed(5)), y: Number(top.toFixed(5)), width, height })
+  }
+  return rects
+}
+
+/**
+ * 仅在文本层中按「去空白后的原文」真实匹配到证据摘录时生成高亮。
+ * 匹配不到时清空高亮并上报 not-found，由阅读器明确提示人工核对，绝不伪造区域。
+ */
+function applyEvidenceHighlight(): void {
+  const focus = props.evidenceFocus
+  if (!focus || focus.pageNumber !== props.pageNumber) {
+    evidenceRects.value = []
+    return
+  }
+  const pageElement = pageRef.value
+  const layer = textLayerRef.value
+  if (!rendered.value || !pageElement || !layer) {
+    return
+  }
+  const needle = normalizeEvidenceText(focus.text)
+  if (!needle) {
+    evidenceRects.value = []
+    emit('evidenceStatus', props.pageNumber, 'not-found', 0)
+    return
+  }
+  const index = buildEvidenceTextIndex(layer)
+  const matchIndex = index.text.indexOf(needle)
+  if (matchIndex < 0) {
+    evidenceRects.value = []
+    emit('evidenceStatus', props.pageNumber, 'not-found', 0)
+    return
+  }
+  const start = index.chars[matchIndex]
+  const end = index.chars[matchIndex + needle.length - 1]
+  const range = document.createRange()
+  range.setStart(start.node, start.offset)
+  range.setEnd(end.node, end.offset + end.length)
+  const rects = normalizedRectsFromRange(range, pageElement)
+  evidenceRects.value = rects
+  emit('evidenceStatus', props.pageNumber, rects.length > 0 ? 'matched' : 'not-found', rects.length)
+  if (rects.length > 0) {
+    void nextTick(() => {
+      const firstHighlight = rootRef.value?.querySelector('.pdf-evidence-highlight')
+      if (firstHighlight instanceof HTMLElement) {
+        firstHighlight.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      }
+    })
+  }
+}
+
+function evidenceRectStyle(rect: NormalizedRect): Record<string, string> {
+  return {
+    left: `${rect.x * 100}%`,
+    top: `${rect.y * 100}%`,
+    width: `${rect.width * 100}%`,
+    height: `${rect.height * 100}%`,
+  }
+}
+
 watch(
   () => [props.doc, props.width],
   () => {
     if (rendered.value || rendering.value) {
       resetAndRender()
+    }
+  },
+)
+
+watch(
+  () => props.evidenceFocus?.token ?? '',
+  () => {
+    if (!props.evidenceFocus || props.evidenceFocus.pageNumber !== props.pageNumber) {
+      evidenceRects.value = []
+      return
+    }
+    if (rendered.value) {
+      void nextTick(() => applyEvidenceHighlight())
     }
   },
 )
@@ -685,6 +852,14 @@ onBeforeUnmount(() => {
         />
       </div>
       <div ref="textLayerRef" class="pdf-text-layer" />
+      <div v-if="evidenceRects.length" class="pdf-evidence-layer" aria-hidden="true">
+        <div
+          v-for="(rect, index) in evidenceRects"
+          :key="`evidence-${index}`"
+          class="pdf-evidence-highlight"
+          :style="evidenceRectStyle(rect)"
+        />
+      </div>
       <div v-if="!rendered" class="page-placeholder">
         <span class="page-placeholder-num">{{ pageNumber }}</span>
       </div>
@@ -768,6 +943,20 @@ onBeforeUnmount(() => {
  * calc(var(--scale-factor) * Npx) 决定，这里只提供绝对定位与透明文字等基础样式，
  * 不再覆盖 font-size / transform，避免文字层与画布错位。
  */
+.pdf-evidence-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.pdf-evidence-highlight {
+  position: absolute;
+  background-color: rgba(250, 204, 21, 0.34);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(202, 138, 4, 0.55);
+}
+
 .pdf-text-layer {
   position: absolute;
   inset: 0;

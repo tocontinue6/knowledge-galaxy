@@ -51,6 +51,15 @@ export interface PdfTextSelection {
   rects: NormalizedRect[]
 }
 
+/** 阅读器定位到的图谱证据：只在文本层真实匹配时生成高亮 */
+export interface PdfEvidenceFocus {
+  pageNumber: number
+  text: string
+  token: string
+  sourceKind?: string
+  nature?: string
+}
+
 /** 批注视图，字段与后端 AnnotationResponse 一一对应 */
 export interface PaperAnnotation {
   id: number

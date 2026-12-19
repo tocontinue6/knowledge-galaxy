@@ -3,13 +3,19 @@ const TASK_TYPE_LABELS: Record<string, string> = {
   PARSE: '解析 PDF',
   SUMMARY: '生成摘要',
   KNOWLEDGE: '提取知识',
-  KNOWLEDGE_GRAPH: '生成图谱草稿',
+  PAPER_GRAPH: '生成单篇论文图谱',
+  KNOWLEDGE_GRAPH: '生成图谱草稿（旧）',
   EMBEDDING: '生成向量',
   COMPARE: '文献比较',
 }
 
-/** 图谱草稿任务阶段，与后端 KnowledgeGraphDraftService 一致 */
+/** 单篇论文图谱解析阶段，与后端 PaperGraphDraftService 一致；旧阶段保留用于历史任务展示 */
 const TASK_STAGE_LABELS: Record<string, string> = {
+  UNDERSTAND: '全文理解',
+  EXTRACT: '四板块提取',
+  ASSEMBLE: '层级组装',
+  RELATE: '重要关系识别',
+  VALIDATE: '证据与结构校验',
   EXTRACTING: '抽取知识',
   DEDUPING: '知识去重',
   RELATING: '生成关系',

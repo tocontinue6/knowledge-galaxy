@@ -13,7 +13,7 @@ import { isApiError } from '@/request/error'
 import type { KnowledgeItem, KnowledgeSource } from '@/types/knowledge'
 import type { CorrectionHistoryItem } from '@/types/correction'
 import type { KnowledgeRelation } from '@/types/graph'
-import { RELATION_TYPE_LABELS } from '@/types/graph'
+import { getPaperGraphRelation } from '@/utils/paperGraph'
 import { fetchKnowledgeRelations } from '@/api/graph'
 import { knowledgeTypeLabel, sourceTypeLabel } from '@/utils/knowledge'
 import StateWrapper from '@/components/common/StateWrapper.vue'
@@ -138,7 +138,11 @@ function openSourcePage(source: KnowledgeSource): void {
 }
 
 function relationLabel(relation: KnowledgeRelation): string {
-  return RELATION_TYPE_LABELS[relation.relationType] ?? relation.relationType
+  return (
+    relation.relationTypeLabel ||
+    getPaperGraphRelation(relation.relationType)?.label ||
+    relation.relationType
+  )
 }
 
 function relationCounterpart(relation: KnowledgeRelation): string {
@@ -151,15 +155,17 @@ function openGraph(): void {
   if (!item.value) {
     return
   }
+  const paperId = item.value.sources[0]?.paperId ?? 0
+  const query = paperId > 0 ? { paperId: String(paperId) } : {}
   if (projectId.value > 0) {
     void router.push({
       name: 'project-graph',
       params: { id: projectId.value },
-      query: { node: String(item.value.id) },
+      query,
     })
     return
   }
-  void router.push({ name: 'knowledge-graph', query: { node: String(item.value.id) } })
+  void router.push({ name: 'knowledge-graph', query })
 }
 
 function openRelatedKnowledge(relation: KnowledgeRelation): void {
@@ -304,7 +310,7 @@ async function openHistory(): Promise<void> {
             </div>
           </template>
           <p v-if="relations.length === 0" class="source-empty">
-            暂无关联关系，可在知识图谱中手工创建，或让 AI 推荐候选关系后审核。
+            暂无关联关系；单篇论文知识图谱生成后，重要语义关联会在图谱中展示。
           </p>
           <div v-else class="relation-list">
             <button

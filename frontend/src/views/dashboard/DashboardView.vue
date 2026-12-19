@@ -66,7 +66,7 @@ const lastReadingPercent = computed(() => {
 
 const quickLinks = [
   { label: '项目管理', description: '进入项目查看与管理项目文献', to: '/projects', icon: 'projects' as const },
-  { label: '知识图谱', description: '查看知识节点与关系网络', to: '/graph', icon: 'graph' as const },
+  { label: '知识图谱', description: '按单篇论文查看四大板块知识结构', to: '/graph', icon: 'graph' as const },
   { label: '科研空白', description: '基于证据发现研究方向', to: '/insights', icon: 'insight' as const },
   { label: '科研助手', description: '带引用证据的项目问答', to: '/assistant', icon: 'assistant' as const },
 ]

@@ -20,6 +20,10 @@ public class KnowledgeRelation {
     private Long sourceKnowledgeId;
     private Long targetKnowledgeId;
     private String relationType;
+    /** 关系模型：CONTROLLED=新版受控语义关联，LEGACY=旧多图谱关系（仅兼容保留） */
+    private String relationModel;
+    /** 关系类别：HIERARCHY / SEMANTIC / LEGACY（旧记录） */
+    private String relationKind;
     private String label;
     private String description;
     private String sourceType;
@@ -83,6 +87,22 @@ public class KnowledgeRelation {
 
     public void setRelationType(String relationType) {
         this.relationType = relationType;
+    }
+
+    public String getRelationModel() {
+        return relationModel;
+    }
+
+    public void setRelationModel(String relationModel) {
+        this.relationModel = relationModel;
+    }
+
+    public String getRelationKind() {
+        return relationKind;
+    }
+
+    public void setRelationKind(String relationKind) {
+        this.relationKind = relationKind;
     }
 
     public String getLabel() {

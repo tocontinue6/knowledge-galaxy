@@ -344,7 +344,15 @@ public class KnowledgeGraphVersionService {
             relation.setProjectId(projectId);
             relation.setSourceKnowledgeId(source);
             relation.setTargetKnowledgeId(targetId);
-            relation.setRelationType(truncate(stringValue(edge.get("relationType")), 32));
+            String relationType = truncate(stringValue(edge.get("relationType")), 32);
+            String relationModel = stringValue(edge.get("relationModel"));
+            if (!KnowledgeRelationTypes.MODEL_CONTROLLED.equalsIgnoreCase(relationModel)) {
+                // 旧版本快照没有关系模型字段，恢复时按旧记录隔离标记，不强行转为受控六类
+                relationModel = KnowledgeRelationTypes.MODEL_LEGACY;
+            }
+            relation.setRelationType(relationType);
+            relation.setRelationModel(relationModel);
+            relation.setRelationKind(KnowledgeRelationTypes.kindOf(relationType, relationModel));
             relation.setLabel(truncate(stringValue(edge.get("label")), 255));
             relation.setSourceType("GRAPH_RESTORE");
             relation.setReviewStatus(REVIEW_APPROVED);
@@ -437,6 +445,8 @@ public class KnowledgeGraphVersionService {
             edge.put("sourceId", relation.getSourceKnowledgeId());
             edge.put("targetId", relation.getTargetKnowledgeId());
             edge.put("relationType", relation.getRelationType());
+            edge.put("relationModel", relation.getRelationModel());
+            edge.put("relationKind", relation.getRelationKind());
             edge.put("label", relation.getLabel());
             edge.put("description", relation.getDescription());
             edge.put("paperId", relation.getPaperId());

@@ -716,14 +716,20 @@ function handleJump(citation: CitationItem): void {
     const relation = evidenceView.value?.relations.find(
       (item) => item.relationId === citation.relationId,
     )
-    if (relation?.sourceId) {
+    const paperId = relation?.paperId ?? citation.paperId ?? 0
+    if (paperId > 0) {
       void router.push({
         name: 'knowledge-graph',
-        query: { node: String(relation.sourceId), view: 'overview' },
+        query: {
+          paperId: String(paperId),
+          ...(currentRun.value?.projectId
+            ? { projectId: String(currentRun.value.projectId) }
+            : {}),
+        },
       })
       return
     }
-    ElMessage.info('该关系暂无可定位节点')
+    ElMessage.info('该关系暂无可定位的论文')
     return
   }
   if (citation.paperId && citation.paragraphIndex) {
@@ -748,15 +754,20 @@ function handleJump(citation: CitationItem): void {
   }
 }
 
-/** 图谱证据卡片跳转：优先定位起点实体 */
+/** 图谱证据卡片跳转：打开该关系来源论文的单篇知识图谱工作区 */
 function handleEvidenceOpen(relation: GraphRelationEvidence): void {
-  if (!relation.sourceId) {
-    ElMessage.info('该关系暂无可定位节点')
+  if (!relation.paperId) {
+    ElMessage.info('该关系暂无可定位的论文')
     return
   }
   void router.push({
     name: 'knowledge-graph',
-    query: { node: String(relation.sourceId), view: 'overview' },
+    query: {
+      paperId: String(relation.paperId),
+      ...(currentRun.value?.projectId
+        ? { projectId: String(currentRun.value.projectId) }
+        : {}),
+    },
   })
 }
 

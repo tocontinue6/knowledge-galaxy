@@ -110,7 +110,7 @@ export const routes: RouteRecordRaw[] = [
       {
         path: 'graph',
         name: 'knowledge-graph',
-        component: () => import('@/views/knowledge/KnowledgeGraphView.vue'),
+        component: () => import('@/views/knowledge/PaperKnowledgeGraphView.vue'),
         meta: { title: '知识图谱' },
       },
       {
@@ -339,7 +339,7 @@ export const routes: RouteRecordRaw[] = [
       {
         path: 'graph',
         name: 'project-graph',
-        component: () => import('@/views/knowledge/KnowledgeGraphView.vue'),
+        component: () => import('@/views/knowledge/PaperKnowledgeGraphView.vue'),
         meta: { title: '项目知识图谱', requiresProject: true },
       },
       {

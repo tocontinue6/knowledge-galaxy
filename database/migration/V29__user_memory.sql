@@ -6,8 +6,8 @@
 
 CREATE TABLE biz_user_memory (
     id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    user_id         BIGINT UNSIGNED NOT NULL,
-    project_id      BIGINT UNSIGNED NULL COMMENT 'NULL=全局记忆；非空=项目记忆',
+    user_id         BIGINT          NOT NULL,
+    project_id      BIGINT          NULL COMMENT 'NULL=全局记忆；非空=项目记忆',
     memory_type     VARCHAR(32)     NOT NULL
         COMMENT 'ANSWER_PREFERENCE / RESEARCH_PREFERENCE / BEHAVIOR_RULE / PROJECT_CONTEXT',
     scope           VARCHAR(16)     NOT NULL DEFAULT 'GLOBAL' COMMENT 'GLOBAL / PROJECT / TASK_TYPE',
@@ -33,8 +33,8 @@ CREATE TABLE biz_user_memory (
 
 CREATE TABLE biz_memory_candidate (
     id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    user_id        BIGINT UNSIGNED NOT NULL,
-    project_id     BIGINT UNSIGNED NULL,
+    user_id        BIGINT          NOT NULL,
+    project_id     BIGINT          NULL,
     memory_type    VARCHAR(32)     NOT NULL,
     scope          VARCHAR(16)     NOT NULL DEFAULT 'GLOBAL',
     task_type      VARCHAR(32)     NULL,
@@ -60,7 +60,7 @@ CREATE TABLE biz_memory_candidate (
 
 CREATE TABLE biz_memory_feedback (
     id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    user_id        BIGINT UNSIGNED NOT NULL,
+    user_id        BIGINT          NOT NULL,
     memory_id      BIGINT UNSIGNED NULL COMMENT '个人记忆 ID',
     candidate_id   BIGINT UNSIGNED NULL COMMENT '候选记忆 ID',
     action         VARCHAR(16)     NOT NULL COMMENT 'CONFIRM / EDIT / REJECT / DISABLE / ENABLE / DELETE / USE',

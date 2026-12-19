@@ -1,7 +1,11 @@
 package com.researchos.model;
 
+import com.researchos.common.util.JsonUtils;
+
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -26,14 +30,32 @@ public class MockModelClient implements ModelClient {
         if (systemPrompt != null && systemPrompt.contains("paperSelection")) {
             return selectionText(userPrompt);
         }
-        if (systemPrompt != null && systemPrompt.contains("knowledgeRelations")) {
-            return relationsJson(userPrompt);
+        if (systemPrompt != null && systemPrompt.contains("paperGraphUnderstand")) {
+            return paperGraphUnderstandJson(userPrompt);
+        }
+        if (systemPrompt != null && systemPrompt.contains("paperGraphBackground")) {
+            return paperGraphBackgroundJson(userPrompt);
+        }
+        if (systemPrompt != null && systemPrompt.contains("paperGraphMethod")) {
+            return paperGraphMethodJson(userPrompt);
+        }
+        if (systemPrompt != null && systemPrompt.contains("paperGraphExperiment")) {
+            return paperGraphExperimentJson(userPrompt);
+        }
+        if (systemPrompt != null && systemPrompt.contains("paperGraphLimitation")) {
+            return paperGraphLimitationJson(userPrompt);
+        }
+        if (systemPrompt != null && systemPrompt.contains("paperGraphAssemble")) {
+            return paperGraphAssembleJson(userPrompt);
+        }
+        if (systemPrompt != null && systemPrompt.contains("paperGraphRelations")) {
+            return paperGraphRelationsJson(userPrompt);
+        }
+        if (systemPrompt != null && systemPrompt.contains("paperGraphValidate")) {
+            return paperGraphValidateJson();
         }
         if (systemPrompt != null && systemPrompt.contains("researchGaps")) {
             return researchGapsJson(userPrompt);
-        }
-        if (systemPrompt != null && systemPrompt.contains("learningPath")) {
-            return learningPathJson(userPrompt);
         }
         if (systemPrompt != null && systemPrompt.contains("citationIntent")) {
             return citationIntentJson(userPrompt);
@@ -90,40 +112,479 @@ public class MockModelClient implements ModelClient {
         };
     }
 
-    /**
-     * 关系推荐：从输入清单里取前两个不同 ID，保证离线模式也能产生可审核的候选关系。
-     */
-    private String relationsJson(String userPrompt) {
-        List<Long> ids = new ArrayList<>();
-        if (userPrompt != null) {
-            Matcher matcher = ID_PATTERN.matcher(userPrompt);
-            while (matcher.find() && ids.size() < 2) {
-                long id = Long.parseLong(matcher.group(1));
-                if (!ids.contains(id)) {
-                    ids.add(id);
-                }
-            }
-        }
-        if (ids.size() < 2) {
-            return "{\"relations\":[]}";
-        }
+    // ------------------------------------------------------------------ 单篇论文知识图谱新版 prompt 组（阶段 3）
+
+    private String paperGraphUnderstandJson(String userPrompt) {
         return """
                 {
-                  "relations": [
+                  "researchField": "离线模拟研究领域",
+                  "researchProblem": "离线模式：论文研究问题待接入真实模型后生成",
+                  "overallLogic": "离线模式：论文围绕研究问题展开，采用相应方法并通过实验验证，最后总结局限与未来方向。",
+                  "backgroundSummary": "离线模式：研究背景概括",
+                  "methodSummary": "离线模式：研究方法概括",
+                  "experimentSummary": "离线模式：实验设计概括",
+                  "limitationSummary": "离线模式：局限概括",
+                  "coreEntities": [],
+                  "sectionMap": [],
+                  "coverage": {
+                    "hasBackground": true,
+                    "hasMethod": true,
+                    "hasExperiment": true,
+                    "hasLimitation": true
+                  }
+                }
+                """;
+    }
+
+    private String paperGraphBackgroundJson(String userPrompt) {
+        String snippet = extractPaperSnippet(userPrompt);
+        return """
+                {
+                  "nodes": [
                     {
-                      "sourceId": %d,
-                      "targetId": %d,
-                      "relationType": "EXTENDS",
-                      "label": "离线模式：方法扩展",
-                      "description": "离线模式候选关系，接入真实模型后会基于知识内容给出关系判断与依据。",
-                      "evidenceType": "INFERRED",
-                      "sourcePaperId": null,
-                      "confidence": 0.72,
-                      "evidenceText": "离线模式证据片段"
+                      "key": "bg_1",
+                      "knowledgeType": "PROBLEM",
+                      "title": "离线模式：研究问题与挑战",
+                      "summary": "离线模式生成的背景节点，接入真实模型后会基于论文原文提取。",
+                      "content": "离线模式占位内容：接入真实模型后将依据论文引言与问题陈述提取研究背景、问题挑战与研究动机。",
+                      "parentKey": null,
+                      "claimNature": "AUTHOR_EXPLICIT",
+                      "attributes": {"category": "问题挑战"},
+                      "confidence": 0.75,
+                      "needsConfirmation": false,
+                      "evidence": [
+                        {
+                          "evidenceNature": "DIRECT",
+                          "sourceKind": "PARAGRAPH",
+                          "pageNumber": null,
+                          "section": null,
+                          "evidenceText": "%s",
+                          "reasoning": null
+                        }
+                      ]
                     }
                   ]
                 }
-                """.formatted(ids.get(0), ids.get(1));
+                """.formatted(jsonEscape(snippet));
+    }
+
+    private String paperGraphMethodJson(String userPrompt) {
+        String snippet = extractPaperSnippet(userPrompt);
+        return """
+                {
+                  "nodes": [
+                    {
+                      "key": "m_1",
+                      "knowledgeType": "MODEL",
+                      "title": "离线模式：整体研究方法",
+                      "summary": "离线模式生成的方法节点。",
+                      "content": "离线模式占位内容：接入真实模型后将依据论文方法章节提取方法、模型、算法与改进点。",
+                      "parentKey": null,
+                      "claimNature": "AUTHOR_EXPLICIT",
+                      "methodNature": "ORIGINAL",
+                      "attributes": {
+                        "inputs": "论文输入",
+                        "outputs": "论文输出",
+                        "composition": [{"moduleKey": "m_2", "role": "核心模块"}],
+                        "workflow": [{"order": 1, "step": "核心处理", "moduleKey": "m_2", "description": "核心模块处理流程"}]
+                      },
+                      "confidence": 0.8,
+                      "needsConfirmation": false,
+                      "evidence": [
+                        {
+                          "evidenceNature": "DIRECT",
+                          "sourceKind": "PARAGRAPH",
+                          "pageNumber": null,
+                          "section": null,
+                          "evidenceText": "%s",
+                          "reasoning": null
+                        }
+                      ]
+                    },
+                    {
+                      "key": "m_2",
+                      "knowledgeType": "MODEL_MODULE",
+                      "title": "离线模式：核心模块",
+                      "summary": "离线模式生成的模型内部模块。",
+                      "content": "离线模式占位内容：描述核心模块的作用、输入输出与在流程中的位置。",
+                      "parentKey": "m_1",
+                      "claimNature": "AUTHOR_EXPLICIT",
+                      "methodNature": "ADOPTED",
+                      "attributes": {
+                        "role": "核心模块作用",
+                        "inputs": "模块输入",
+                        "outputs": "模块输出"
+                      },
+                      "confidence": 0.75,
+                      "needsConfirmation": false,
+                      "evidence": [
+                        {
+                          "evidenceNature": "DIRECT",
+                          "sourceKind": "PARAGRAPH",
+                          "pageNumber": null,
+                          "section": null,
+                          "evidenceText": "%s",
+                          "reasoning": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """.formatted(jsonEscape(snippet), jsonEscape(snippet));
+    }
+
+    private String paperGraphExperimentJson(String userPrompt) {
+        String snippet = extractPaperSnippet(userPrompt);
+        List<String> methodKeys = new ArrayList<>();
+        Matcher matcher = Pattern.compile("key=(m_[a-zA-Z0-9_]+)").matcher(userPrompt == null ? "" : userPrompt);
+        while (matcher.find() && methodKeys.size() < 3) {
+            if (!methodKeys.contains(matcher.group(1))) {
+                methodKeys.add(matcher.group(1));
+            }
+        }
+        String methodKeyJson = methodKeys.isEmpty()
+                ? "[]"
+                : "[\"" + String.join("\",\"", methodKeys) + "\"]";
+        return """
+                {
+                  "nodes": [
+                    {
+                      "key": "e_ds_1",
+                      "knowledgeType": "DATASET",
+                      "title": "离线模式：实验数据集",
+                      "summary": "离线模式生成的共享数据集节点。",
+                      "content": "离线模式占位内容：接入真实模型后将依据论文实验章节提取数据集来源、规模与划分。",
+                      "parentKey": null,
+                      "claimNature": "AUTHOR_EXPLICIT",
+                      "attributes": {},
+                      "confidence": 0.72,
+                      "needsConfirmation": false,
+                      "evidence": [
+                        {
+                          "evidenceNature": "DIRECT",
+                          "sourceKind": "PARAGRAPH",
+                          "pageNumber": null,
+                          "section": null,
+                          "evidenceText": "%s",
+                          "reasoning": null
+                        }
+                      ]
+                    },
+                    {
+                      "key": "e_metric_1",
+                      "knowledgeType": "METRIC",
+                      "title": "离线模式：评价指标",
+                      "summary": "离线模式生成的评价指标节点。",
+                      "content": "离线模式占位内容：接入真实模型后将依据论文实验章节提取评价指标及其定义。",
+                      "parentKey": null,
+                      "claimNature": "AUTHOR_EXPLICIT",
+                      "attributes": {},
+                      "confidence": 0.72,
+                      "needsConfirmation": false,
+                      "evidence": [
+                        {
+                          "evidenceNature": "DIRECT",
+                          "sourceKind": "PARAGRAPH",
+                          "pageNumber": null,
+                          "section": null,
+                          "evidenceText": "%s",
+                          "reasoning": null
+                        }
+                      ]
+                    },
+                    {
+                      "key": "e_1",
+                      "knowledgeType": "EXPERIMENT",
+                      "title": "离线模式：具体实验记录",
+                      "summary": "离线模式生成的实验记录节点。",
+                      "content": "离线模式占位内容：接入真实模型后将按具体实验记录实验目的、设置、数据集、指标、方法、结果数值。",
+                      "parentKey": null,
+                      "claimNature": "AUTHOR_EXPLICIT",
+                      "attributes": {
+                        "experimentType": "离线模式未明确",
+                        "purpose": "离线模式占位实验目的",
+                        "setup": "离线模式占位实验设置",
+                        "datasetKeys": ["e_ds_1"],
+                        "metricKeys": ["e_metric_1"],
+                        "methodKeys": %s,
+                        "results": [
+                          {
+                            "datasetKey": "e_ds_1",
+                            "metricKey": "e_metric_1",
+                            "method": "离线模式方法",
+                            "value": null,
+                            "baseline": null,
+                            "comparison": "离线模式未提供真实数值，接入真实模型后按原文填写",
+                            "evidencePage": null
+                          }
+                        ],
+                        "findings": "离线模式实验发现占位"
+                      },
+                      "confidence": 0.78,
+                      "needsConfirmation": false,
+                      "evidence": [
+                        {
+                          "evidenceNature": "DIRECT",
+                          "sourceKind": "PARAGRAPH",
+                          "pageNumber": null,
+                          "section": null,
+                          "evidenceText": "%s",
+                          "reasoning": null
+                        }
+                      ]
+                    },
+                    {
+                      "key": "e_finding_1",
+                      "knowledgeType": "FINDING",
+                      "title": "离线模式：实验发现",
+                      "summary": "对实验结果的解释占位。",
+                      "content": "离线模式占位内容：区分实验记录与对结果的解释，接入真实模型后按原文生成。",
+                      "parentKey": "e_1",
+                      "claimNature": "AUTHOR_EXPLICIT",
+                      "attributes": {},
+                      "confidence": 0.72,
+                      "needsConfirmation": false,
+                      "evidence": [
+                        {
+                          "evidenceNature": "DIRECT",
+                          "sourceKind": "PARAGRAPH",
+                          "pageNumber": null,
+                          "section": null,
+                          "evidenceText": "%s",
+                          "reasoning": null
+                        }
+                      ]
+                    },
+                    {
+                      "key": "e_conclusion_1",
+                      "knowledgeType": "CONCLUSION",
+                      "title": "离线模式：研究结论",
+                      "summary": "作者研究结论占位。",
+                      "content": "离线模式占位内容：区分实验发现与研究结论，接入真实模型后按原文生成。",
+                      "parentKey": null,
+                      "claimNature": "AUTHOR_EXPLICIT",
+                      "attributes": {},
+                      "confidence": 0.72,
+                      "needsConfirmation": false,
+                      "evidence": [
+                        {
+                          "evidenceNature": "DIRECT",
+                          "sourceKind": "PARAGRAPH",
+                          "pageNumber": null,
+                          "section": null,
+                          "evidenceText": "%s",
+                          "reasoning": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """.formatted(jsonEscape(snippet), jsonEscape(snippet), methodKeyJson,
+                jsonEscape(snippet), jsonEscape(snippet), jsonEscape(snippet));
+    }
+
+    private String paperGraphLimitationJson(String userPrompt) {
+        String snippet = extractPaperSnippet(userPrompt);
+        return """
+                {
+                  "nodes": [
+                    {
+                      "key": "lim_1",
+                      "knowledgeType": "LIMITATION",
+                      "title": "离线模式：作者明确指出的局限",
+                      "summary": "离线模式占位作者局限。",
+                      "content": "离线模式占位内容：接入真实模型后将仅在作者明确讨论局限时输出，并绑定原文直接证据。",
+                      "parentKey": null,
+                      "claimNature": "AUTHOR_EXPLICIT",
+                      "attributes": {"category": "适用范围", "analysisBasis": null},
+                      "confidence": 0.7,
+                      "needsConfirmation": false,
+                      "evidence": [
+                        {
+                          "evidenceNature": "DIRECT",
+                          "sourceKind": "PARAGRAPH",
+                          "pageNumber": null,
+                          "section": null,
+                          "evidenceText": "%s",
+                          "reasoning": null,
+                          "evidenceLevel": null
+                        }
+                      ]
+                    },
+                    {
+                      "key": "lim_2",
+                      "knowledgeType": "LIMITATION",
+                      "title": "AI 分析：离线模式泛化验证提示",
+                      "summary": "离线模式占位 AI 分析。",
+                      "content": "离线模式分析占位：论文实验覆盖范围有限，泛化能力需进一步验证；接入真实模型后会给出具体依据。",
+                      "parentKey": null,
+                      "claimNature": "AI_ANALYSIS",
+                      "attributes": {"category": "泛化能力风险", "analysisBasis": "离线模式占位分析依据"},
+                      "confidence": 0.62,
+                      "needsConfirmation": false,
+                      "evidence": [
+                        {
+                          "evidenceNature": "INFERRED",
+                          "sourceKind": "PARAGRAPH",
+                          "pageNumber": null,
+                          "section": null,
+                          "evidenceText": "%s",
+                          "reasoning": "基于论文实验覆盖范围的占位推理，接入真实模型后给出真实依据",
+                          "evidenceLevel": "TO_VERIFY"
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """.formatted(jsonEscape(snippet), jsonEscape(snippet));
+    }
+
+    private String paperGraphAssembleJson(String userPrompt) {
+        Map<String, Object> payload = extractPayload(userPrompt);
+        List<Map<String, Object>> nodes = new ArrayList<>();
+        if (payload != null && payload.get("nodes") instanceof List<?> list) {
+            for (Object element : list) {
+                if (!(element instanceof Map<?, ?> raw)) {
+                    continue;
+                }
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("key", raw.get("key"));
+                item.put("board", raw.get("board"));
+                item.put("parentKey", raw.get("parentKey"));
+                nodes.add(item);
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("nodes", nodes);
+        result.put("merges", new ArrayList<>());
+        return JsonUtils.toJson(result);
+    }
+
+    private String paperGraphRelationsJson(String userPrompt) {
+        Map<String, Object> payload = extractPayload(userPrompt);
+        if (payload == null || !(payload.get("nodes") instanceof List<?> list)) {
+            return "{\"relations\":[]}";
+        }
+        Map<String, String> keyToType = new LinkedHashMap<>();
+        Map<String, String> keyToSnippet = new LinkedHashMap<>();
+        for (Object element : list) {
+            if (element instanceof Map<?, ?> raw) {
+                String key = raw.get("key") == null ? null : String.valueOf(raw.get("key"));
+                String type = raw.get("knowledgeType") == null ? "" : String.valueOf(raw.get("knowledgeType"));
+                if (key == null) {
+                    continue;
+                }
+                keyToType.put(key, type);
+                Object snippet = raw.get("evidenceSnippet");
+                if (snippet != null) {
+                    keyToSnippet.put(key, String.valueOf(snippet));
+                }
+            }
+        }
+        String experimentKey = null;
+        String methodKey = null;
+        String methodBoardKey = null;
+        for (Map.Entry<String, String> entry : keyToType.entrySet()) {
+            if ("EXPERIMENT".equals(entry.getValue()) && experimentKey == null) {
+                experimentKey = entry.getKey();
+            }
+            if (("MODEL".equals(entry.getValue()) || "METHOD".equals(entry.getValue())
+                    || "ALGORITHM".equals(entry.getValue())) && methodKey == null) {
+                methodKey = entry.getKey();
+            }
+            if (methodBoardKey == null && keyToType.containsKey(entry.getKey())) {
+                methodBoardKey = entry.getKey();
+            }
+        }
+        if (experimentKey == null || methodKey == null || experimentKey.equals(methodKey)) {
+            return "{\"relations\":[]}";
+        }
+        String snippet = keyToSnippet.getOrDefault(experimentKey, keyToSnippet.get(methodKey));
+        if (snippet == null || snippet.isBlank()) {
+            snippet = keyToSnippet.values().stream().filter(text -> text != null && !text.isBlank())
+                    .findFirst().orElse(null);
+        }
+        if (snippet == null) {
+            return "{\"relations\":[]}";
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        Map<String, Object> relation = new LinkedHashMap<>();
+        relation.put("sourceKey", experimentKey);
+        relation.put("targetKey", methodKey);
+        relation.put("relationType", "VERIFIES");
+        relation.put("description", "离线模式占位关系：实验用于验证方法模型，接入真实模型后会基于原文给出具体依据。");
+        relation.put("evidenceNature", "DIRECT");
+        relation.put("confidence", 0.72);
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        evidence.put("evidenceNature", "DIRECT");
+        evidence.put("sourceKind", "PARAGRAPH");
+        evidence.put("pageNumber", null);
+        evidence.put("section", null);
+        evidence.put("evidenceText", snippet);
+        evidence.put("reasoning", null);
+        relation.put("evidence", List.of(evidence));
+        result.put("relations", List.of(relation));
+        return JsonUtils.toJson(result);
+    }
+
+    private String paperGraphValidateJson() {
+        return """
+                {
+                  "valid": true,
+                  "issues": [],
+                  "summary": "离线模式：未发现需要拦截的结构或证据问题"
+                }
+                """;
+    }
+
+    private Map<String, Object> extractPayload(String userPrompt) {
+        if (userPrompt == null) {
+            return null;
+        }
+        int start = userPrompt.indexOf("已提取节点清单");
+        int jsonStart = start >= 0 ? userPrompt.indexOf('{', start) : userPrompt.indexOf('{');
+        if (jsonStart < 0) {
+            jsonStart = userPrompt.indexOf('{');
+        }
+        int end = userPrompt.lastIndexOf('}');
+        if (jsonStart < 0 || end <= jsonStart) {
+            return null;
+        }
+        Map<?, ?> parsed = JsonUtils.fromJson(userPrompt.substring(jsonStart, end + 1), Map.class);
+        if (parsed == null) {
+            return null;
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        parsed.forEach((key, value) -> result.put(String.valueOf(key), value));
+        return result;
+    }
+
+    /** 从用户提示的论文正文中取一段真实连续片段，保证离线模式证据能在原文块中命中 */
+    private String extractPaperSnippet(String userPrompt) {
+        if (userPrompt == null) {
+            return "离线模式证据片段";
+        }
+        boolean afterBody = false;
+        for (String rawLine : userPrompt.split("\n")) {
+            String line = rawLine.trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (!afterBody) {
+                if (line.startsWith("正文") || line.startsWith("以下为当前论文正文") || line.startsWith("论文片段")) {
+                    afterBody = true;
+                }
+                continue;
+            }
+            if (line.startsWith("[第") || line.startsWith("【章节") || line.startsWith("以下为当前论文正文")
+                    || line.startsWith("请") || line.startsWith("已提取") || line.startsWith("全文理解")) {
+                continue;
+            }
+            if (line.length() >= 12) {
+                return line.length() > 60 ? line.substring(0, 60) : line;
+            }
+        }
+        return "离线模式证据片段";
     }
 
     /**
@@ -179,40 +640,6 @@ public class MockModelClient implements ModelClient {
                   ]
                 }
                 """;
-    }
-
-    /**
-     * 学习路径：从用户提示中抽取知识节点，按出现顺序生成 3-4 个步骤，
-     * 保证离线模式也能验证"生成-归档-展示"全链路。
-     */
-    private String learningPathJson(String userPrompt) {
-        List<Long> ids = new ArrayList<>();
-        List<String> titles = new ArrayList<>();
-        Matcher matcher = Pattern.compile("knowledgeId=(\\d+) \\| 标题=([^|\\n]+)")
-                .matcher(userPrompt == null ? "" : userPrompt);
-        while (matcher.find() && ids.size() < 4) {
-            ids.add(Long.parseLong(matcher.group(1)));
-            titles.add(matcher.group(2).trim());
-        }
-        if (ids.isEmpty()) {
-            return "{\"goal\":\"离线模式：暂无可用知识节点\",\"steps\":[],\"suggestion\":\"请先审核知识后再生成\"}";
-        }
-        StringBuilder steps = new StringBuilder();
-        for (int index = 0; index < ids.size(); index++) {
-            if (index > 0) {
-                steps.append(',');
-            }
-            steps.append("""
-                    {"knowledgeId":%d,"title":"%s","reason":"离线模式：按知识依赖顺序建议先掌握该节点","action":"阅读并梳理核心概念"}
-                    """.formatted(ids.get(index), jsonEscape(titles.get(index))));
-        }
-        return """
-                {
-                  "goal": "离线模式：围绕项目知识图谱的基础学习路径",
-                  "steps": [%s],
-                  "suggestion": "离线模式建议：完成上述节点后，沿知识图谱关系继续扩展到相邻知识区域；接入真实模型后会给出更具体的学习安排。"
-                }
-                """.formatted(steps);
     }
 
     private String jsonEscape(String value) {

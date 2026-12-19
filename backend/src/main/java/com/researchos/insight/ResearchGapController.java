@@ -48,7 +48,7 @@ public class ResearchGapController {
         return Result.success(gapService.list(projectId, principal.userId(), principal.roleCode(), status));
     }
 
-    @Operation(summary = "运行科研空白分析（基于已审核知识与文献摘要）")
+    @Operation(summary = "运行科研空白分析（基于正式论文图谱、已审核知识与文献摘要）")
     @WebLog
     @PostMapping("/projects/{projectId}/research-gaps/analyze")
     public Result<List<ResearchGapResponse>> analyze(

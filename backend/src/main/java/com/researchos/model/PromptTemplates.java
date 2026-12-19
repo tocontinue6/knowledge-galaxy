@@ -15,29 +15,39 @@ public class PromptTemplates {
     private final String summaryTemplate;
     private final String compareTemplate;
     private final String knowledgeTemplate;
-    private final String dedupTemplate;
     private final String qaTemplate;
-    private final String relationsTemplate;
     private final String researchGapTemplate;
     private final String selectionTemplate;
-    private final String learningPathTemplate;
     private final String citationIntentTemplate;
     private final String translateTemplate;
     private final String plannerTemplate;
+    private final String paperGraphUnderstandTemplate;
+    private final String paperGraphBackgroundTemplate;
+    private final String paperGraphMethodTemplate;
+    private final String paperGraphExperimentTemplate;
+    private final String paperGraphLimitationTemplate;
+    private final String paperGraphAssembleTemplate;
+    private final String paperGraphRelationsTemplate;
+    private final String paperGraphValidateTemplate;
 
     public PromptTemplates() {
         this.summaryTemplate = load("prompts/literature-summary.md");
         this.compareTemplate = load("prompts/compare.md");
         this.knowledgeTemplate = load("prompts/knowledge-extract.md");
-        this.dedupTemplate = load("prompts/knowledge-dedup.md");
         this.qaTemplate = load("prompts/qa-system.md");
-        this.relationsTemplate = load("prompts/knowledge-relations.md");
         this.researchGapTemplate = load("prompts/research-gap.md");
         this.selectionTemplate = load("prompts/paper-selection.md");
-        this.learningPathTemplate = load("prompts/learning-path.md");
         this.citationIntentTemplate = load("prompts/citation-intent.md");
         this.translateTemplate = load("prompts/paper-translate.md");
         this.plannerTemplate = load("prompts/agent-planner.md");
+        this.paperGraphUnderstandTemplate = load("prompts/paper-graph-understand.md");
+        this.paperGraphBackgroundTemplate = load("prompts/paper-graph-background.md");
+        this.paperGraphMethodTemplate = load("prompts/paper-graph-method.md");
+        this.paperGraphExperimentTemplate = load("prompts/paper-graph-experiment.md");
+        this.paperGraphLimitationTemplate = load("prompts/paper-graph-limitation.md");
+        this.paperGraphAssembleTemplate = load("prompts/paper-graph-assemble.md");
+        this.paperGraphRelationsTemplate = load("prompts/paper-graph-relations.md");
+        this.paperGraphValidateTemplate = load("prompts/paper-graph-validate.md");
     }
 
     public String summary() {
@@ -48,21 +58,13 @@ public class PromptTemplates {
         return compareTemplate;
     }
 
+    /** 知识库原子知识抽取（既有知识库能力保留） */
     public String knowledge() {
         return knowledgeTemplate;
     }
 
-    /** 知识去重判定，输出 JSON */
-    public String dedup() {
-        return dedupTemplate;
-    }
-
     public String qa() {
         return qaTemplate;
-    }
-
-    public String relations() {
-        return relationsTemplate;
     }
 
     public String researchGap() {
@@ -72,11 +74,6 @@ public class PromptTemplates {
     /** 阅读器选中文本处理（解释 / 总结 / 翻译 / 追问），输出纯文本 */
     public String selection() {
         return selectionTemplate;
-    }
-
-    /** 基于知识图谱的学习/研究探索路径，输出 JSON */
-    public String learningPath() {
-        return learningPathTemplate;
     }
 
     /** 参考文献引用意图分析，输出 JSON */
@@ -92,6 +89,48 @@ public class PromptTemplates {
     /** 工具计划器，输出严格 JSON 计划 */
     public String planner() {
         return plannerTemplate;
+    }
+
+    // ---- 单篇论文知识图谱新版 prompt 组（阶段 3） ----
+
+    /** 全文理解：通读当前目标论文，建立整体研究逻辑 */
+    public String paperGraphUnderstand() {
+        return paperGraphUnderstandTemplate;
+    }
+
+    /** 研究背景板块提取 */
+    public String paperGraphBackground() {
+        return paperGraphBackgroundTemplate;
+    }
+
+    /** 研究方法板块提取（方法性质与内部结构） */
+    public String paperGraphMethod() {
+        return paperGraphMethodTemplate;
+    }
+
+    /** 实验结果板块提取（实验记录/发现/结论分层） */
+    public String paperGraphExperiment() {
+        return paperGraphExperimentTemplate;
+    }
+
+    /** 不足与局限提取（作者明确指出 vs AI 分析） */
+    public String paperGraphLimitation() {
+        return paperGraphLimitationTemplate;
+    }
+
+    /** 层级组装：中心论文 → 四个一级板块 → 具体知识 */
+    public String paperGraphAssemble() {
+        return paperGraphAssembleTemplate;
+    }
+
+    /** 重要语义关联识别：仅受控六类且有证据 */
+    public String paperGraphRelations() {
+        return paperGraphRelationsTemplate;
+    }
+
+    /** 证据/结构校验 */
+    public String paperGraphValidate() {
+        return paperGraphValidateTemplate;
     }
 
     private String load(String path) {

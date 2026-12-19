@@ -15,6 +15,7 @@ import type {
   AnnotationColor,
   AssistAction,
   PaperAnnotation,
+  PdfEvidenceFocus,
   PdfTextSelection,
   SelectionToolbarAction,
 } from '@/types/annotation'
@@ -68,6 +69,110 @@ const initialParagraph = computed(() => {
   const raw = route.query.paragraph
   const value = Number(Array.isArray(raw) ? raw[0] : raw)
   return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
+})
+
+function queryText(raw: unknown): string {
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' ? value : ''
+}
+
+/** 图谱证据定位请求：页码、摘录、证据性质与待确认标记来自路由 query */
+const evidenceQuoteText = computed(() => queryText(route.query.quote).trim())
+const evidencePending = computed(() => queryText(route.query.pending) === '1')
+const evidenceNature = computed(() => queryText(route.query.nature) || 'DIRECT')
+const evidenceSourceKind = computed(() => queryText(route.query.sourceKind) || 'PARAGRAPH')
+const hasEvidenceRequest = computed(() =>
+  Boolean(
+    queryText(route.query.evidence) ||
+      evidenceQuoteText.value ||
+      evidencePending.value ||
+      queryText(route.query.nature) ||
+      queryText(route.query.sourceKind),
+  ),
+)
+const evidenceToken = computed(
+  () =>
+    `${queryText(route.query.evidence)}:${initialPage.value}:${evidenceQuoteText.value}:${evidencePending.value ? 'pending' : 'active'}`,
+)
+const evidenceFocus = computed<PdfEvidenceFocus | null>(() => {
+  if (!hasEvidenceRequest.value || evidencePending.value || !evidenceQuoteText.value) {
+    return null
+  }
+  return {
+    pageNumber: initialPage.value,
+    text: evidenceQuoteText.value,
+    token: evidenceToken.value,
+    sourceKind: evidenceSourceKind.value,
+    nature: evidenceNature.value,
+  }
+})
+const evidenceStatus = ref<'idle' | 'matched' | 'not-found'>('idle')
+const evidenceBannerDismissed = ref(false)
+
+watch(evidenceToken, () => {
+  evidenceStatus.value = 'idle'
+  evidenceBannerDismissed.value = false
+})
+
+function handleEvidenceStatus(
+  page: number,
+  status: 'matched' | 'not-found',
+): void {
+  if (page !== initialPage.value) {
+    return
+  }
+  evidenceStatus.value = status
+}
+
+const evidenceBanner = computed<{
+  tone: 'info' | 'success' | 'warning'
+  text: string
+} | null>(() => {
+  if (!hasEvidenceRequest.value || evidenceBannerDismissed.value) {
+    return null
+  }
+  const pageLabel = `第 ${initialPage.value} 页`
+  if (evidencePending.value) {
+    return {
+      tone: 'warning',
+      text: `该证据仍标记为待确认，已定位到${pageLabel}，未自动生成高亮，请人工核对。`,
+    }
+  }
+  if (!evidenceQuoteText.value) {
+    return {
+      tone: 'info',
+      text: `已定位到${pageLabel}；该证据未提供可匹配原文摘录，未生成高亮。`,
+    }
+  }
+  if (pdfSkipped.value) {
+    return {
+      tone: 'warning',
+      text: `已定位到${pageLabel}；当前文献未提供可渲染 PDF，无法生成原文高亮。`,
+    }
+  }
+  if (evidenceStatus.value === 'matched') {
+    return evidenceNature.value === 'INFERRED'
+      ? {
+          tone: 'info',
+          text: `已定位到${pageLabel}并高亮支撑原文；该证据为推理证据，推理依据请结合图谱详情核对。`,
+        }
+      : {
+          tone: 'success',
+          text: `已定位到${pageLabel}并高亮原文证据。`,
+        }
+  }
+  if (evidenceStatus.value === 'not-found') {
+    return {
+      tone: 'warning',
+      text: `已定位到${pageLabel}，但未能在 PDF 文本层精确匹配证据原文，未生成高亮，请人工核对。`,
+    }
+  }
+  return {
+    tone: 'info',
+    text: pdfLoading.value
+      ? `正在加载 PDF 并定位到${pageLabel}…`
+      : `正在定位到${pageLabel}并匹配证据原文…`,
+  }
 })
 
 const paper = shallowRef<Paper | null>(null)
@@ -706,6 +811,23 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
+      <div
+        v-if="evidenceBanner"
+        class="reader-evidence-banner"
+        :class="`is-${evidenceBanner.tone}`"
+        role="status"
+      >
+        <span class="evidence-banner-text">{{ evidenceBanner.text }}</span>
+        <button
+          type="button"
+          class="evidence-banner-close"
+          aria-label="关闭证据定位提示"
+          @click="evidenceBannerDismissed = true"
+        >
+          ×
+        </button>
+      </div>
+
       <div class="reader-stage">
         <transition name="outline-slide">
           <aside v-if="outlineVisible" class="reader-outline">
@@ -813,11 +935,13 @@ onBeforeUnmount(() => {
             :paper-id="paperId"
             :project-id="projectId"
             :annotations="annotations"
+            :evidence-focus="evidenceFocus"
             @page-change="handlePageChange"
             @selection="handleSelection"
             @select-annotation="focusAnnotation"
             @action="handleSelectionAction"
             @highlight="handleHighlight"
+            @evidence-status="handleEvidenceStatus"
           />
           <div v-else-if="pdfLoading" class="canvas-placeholder">
             <LoadingSkeleton :rows="6" />
@@ -953,6 +1077,54 @@ onBeforeUnmount(() => {
   padding: 0 var(--space-4);
   background-color: #fbfaf6;
   border-bottom: 1px solid rgba(28, 32, 38, 0.08);
+}
+
+.reader-evidence-banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 7px var(--space-4);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: #2d4c6e;
+  background-color: #eef4fb;
+  border-bottom: 1px solid rgba(45, 76, 110, 0.14);
+}
+
+.reader-evidence-banner.is-success {
+  color: #245c31;
+  background-color: #eef7f0;
+  border-bottom-color: rgba(36, 92, 49, 0.14);
+}
+
+.reader-evidence-banner.is-warning {
+  color: #7a4b08;
+  background-color: #fbf4e4;
+  border-bottom-color: rgba(122, 75, 8, 0.16);
+}
+
+.evidence-banner-text {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.evidence-banner-close {
+  flex: none;
+  padding: 0 4px;
+  font-family: inherit;
+  font-size: var(--font-size-base);
+  line-height: 1;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: none;
+  opacity: 0.65;
+}
+
+.evidence-banner-close:hover {
+  opacity: 1;
 }
 
 .topbar-identity {

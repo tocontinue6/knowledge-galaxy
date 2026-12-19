@@ -1,0 +1,95 @@
+import { http } from '@/request/http'
+import type {
+  PaperGraphDetail,
+  PaperGraphNodeItem,
+  PaperGraphRelationItem,
+} from '@/types/paperGraph'
+
+export interface PaperGraphConfirmPayload {
+  needsConfirmation: boolean
+}
+
+/** 当前论文最新单篇图谱草稿详情；尚未生成草稿时返回 null */
+export function fetchLatestPaperGraphDraft(
+  projectId: number,
+  paperId: number,
+): Promise<PaperGraphDetail | null> {
+  return http.get<PaperGraphDetail | null>(
+    `/v1/projects/${projectId}/paper-graph/papers/${paperId}/drafts/latest`,
+  )
+}
+
+/** 当前论文正式图谱详情；整图审核通过前返回 null */
+export function fetchPaperGraphFormal(
+  projectId: number,
+  paperId: number,
+): Promise<PaperGraphDetail | null> {
+  return http.get<PaperGraphDetail | null>(
+    `/v1/projects/${projectId}/paper-graph/papers/${paperId}/formal`,
+  )
+}
+
+/** 确认或取消草稿节点待确认状态，未传字段保持原值 */
+export function updatePaperGraphDraftNode(
+  projectId: number,
+  draftId: number,
+  nodeId: number,
+  payload: PaperGraphConfirmPayload,
+): Promise<PaperGraphNodeItem> {
+  return http.put<PaperGraphNodeItem>(
+    `/v1/projects/${projectId}/paper-graph/drafts/${draftId}/nodes/${nodeId}`,
+    payload,
+  )
+}
+
+/** 确认或取消正式图谱节点待确认状态，自动保存并记录修改 */
+export function updatePaperGraphFormalNode(
+  projectId: number,
+  paperId: number,
+  nodeId: number,
+  payload: PaperGraphConfirmPayload,
+): Promise<PaperGraphNodeItem> {
+  return http.put<PaperGraphNodeItem>(
+    `/v1/projects/${projectId}/paper-graph/papers/${paperId}/formal/nodes/${nodeId}`,
+    payload,
+  )
+}
+
+/** 确认或取消草稿语义关联待确认状态，未传字段保持原值 */
+export function updatePaperGraphDraftRelation(
+  projectId: number,
+  draftId: number,
+  relationId: number,
+  payload: PaperGraphConfirmPayload,
+): Promise<PaperGraphRelationItem> {
+  return http.put<PaperGraphRelationItem>(
+    `/v1/projects/${projectId}/paper-graph/drafts/${draftId}/relations/${relationId}`,
+    payload,
+  )
+}
+
+/** 确认或取消正式图谱语义关联待确认状态，自动保存并记录修改 */
+export function updatePaperGraphFormalRelation(
+  projectId: number,
+  paperId: number,
+  relationId: number,
+  payload: PaperGraphConfirmPayload,
+): Promise<PaperGraphRelationItem> {
+  return http.put<PaperGraphRelationItem>(
+    `/v1/projects/${projectId}/paper-graph/papers/${paperId}/formal/relations/${relationId}`,
+    payload,
+  )
+}
+
+/** 整图审核通过，将当前待审核草稿确立为正式图谱 */
+export function approvePaperGraphDraft(
+  projectId: number,
+  draftId: number,
+  note?: string,
+): Promise<PaperGraphDetail> {
+  const payload = note && note.trim() ? { note: note.trim() } : {}
+  return http.post<PaperGraphDetail>(
+    `/v1/projects/${projectId}/paper-graph/drafts/${draftId}/approve`,
+    payload,
+  )
+}

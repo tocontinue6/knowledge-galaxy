@@ -46,7 +46,8 @@ public final class GraphQueryNormalizer {
             return null;
         }
         String upper = value.toUpperCase(Locale.ROOT);
-        if (!KnowledgeRelationTypes.isValid(upper)) {
+        // 读取兼容：允许受控六类与历史旧类型作为筛选条件，新写入只允许受控六类
+        if (!KnowledgeRelationTypes.isReadable(upper)) {
             throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的关系类型：" + type);
         }
         return upper;

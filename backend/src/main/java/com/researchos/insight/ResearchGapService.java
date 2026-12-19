@@ -23,6 +23,11 @@ import com.researchos.literature.mapper.ProjectPaperMapper;
 import com.researchos.model.ModelClient;
 import com.researchos.model.ModelProperties;
 import com.researchos.model.PromptTemplates;
+import com.researchos.papergraph.PaperGraphFormal;
+import com.researchos.papergraph.PaperGraphFormalNode;
+import com.researchos.papergraph.PaperGraphSchema;
+import com.researchos.papergraph.mapper.PaperGraphFormalMapper;
+import com.researchos.papergraph.mapper.PaperGraphFormalNodeMapper;
 import com.researchos.project.ProjectAccessGuard;
 import com.researchos.quota.QuotaService;
 import org.slf4j.Logger;
@@ -55,6 +60,11 @@ public class ResearchGapService {
     private static final int PAPER_LIMIT = 12;
     private static final int MAX_GAPS = 5;
     private static final int CONTENT_PREVIEW = 200;
+    private static final int FORMAL_GRAPH_NODE_LIMIT = 24;
+    private static final int FORMAL_GRAPH_PREVIEW = 240;
+    private static final String FORMAL_STATUS_ACTIVE = "ACTIVE";
+    private static final String CLAIM_AI_ANALYSIS = "AI_ANALYSIS";
+    private static final BigDecimal SINGLE_PAPER_MAX_CONFIDENCE = new BigDecimal("0.500");
 
     private final ResearchGapMapper gapMapper;
     private final KnowledgeItemMapper knowledgeItemMapper;
@@ -68,6 +78,8 @@ public class ResearchGapService {
     private final AuditService auditService;
     private final QuotaService quotaService;
     private final AiCorrectionHistoryService correctionHistoryService;
+    private final PaperGraphFormalMapper paperGraphFormalMapper;
+    private final PaperGraphFormalNodeMapper paperGraphFormalNodeMapper;
 
     public ResearchGapService(ResearchGapMapper gapMapper, KnowledgeItemMapper knowledgeItemMapper,
                               PaperMapper paperMapper, PaperSummaryMapper paperSummaryMapper,
@@ -75,7 +87,9 @@ public class ResearchGapService {
                               ModelClient modelClient, ModelProperties modelProperties,
                               PromptTemplates promptTemplates, AuditService auditService,
                               QuotaService quotaService,
-                              AiCorrectionHistoryService correctionHistoryService) {
+                              AiCorrectionHistoryService correctionHistoryService,
+                              PaperGraphFormalMapper paperGraphFormalMapper,
+                              PaperGraphFormalNodeMapper paperGraphFormalNodeMapper) {
         this.gapMapper = gapMapper;
         this.knowledgeItemMapper = knowledgeItemMapper;
         this.paperMapper = paperMapper;
@@ -88,6 +102,12 @@ public class ResearchGapService {
         this.auditService = auditService;
         this.quotaService = quotaService;
         this.correctionHistoryService = correctionHistoryService;
+        this.paperGraphFormalMapper = paperGraphFormalMapper;
+        this.paperGraphFormalNodeMapper = paperGraphFormalNodeMapper;
+    }
+
+    private record FormalGraphSummary(Long paperId, String paperTitle, Integer revision,
+                                      List<String> lines) {
     }
 
     public List<ResearchGapResponse> list(Long projectId, Long userId, String roleCode, String status) {
@@ -128,7 +148,9 @@ public class ResearchGapService {
         }
         quotaService.consume(userId, "RESEARCH_GAP_ANALYZE", 2, "科研空白分析");
         Map<Long, Paper> paperMap = loadPapers(paperIds);
-        String userPrompt = buildPrompt(knowledge, paperMap);
+        List<FormalGraphSummary> formalGraphs = loadFormalGraphs(projectId, paperMap);
+        boolean singlePaperScope = paperMap.size() < 2;
+        String userPrompt = buildPrompt(knowledge, paperMap, formalGraphs);
 
         String raw;
         try {
@@ -150,15 +172,25 @@ public class ResearchGapService {
             if (title == null || description == null || existingTitles.contains(title)) {
                 continue;
             }
+            String gapType = normalizeType(stringValue(node.get("gapType")));
+            BigDecimal confidence = toConfidence(node.get("confidence"));
+            if (singlePaperScope) {
+                if ("RESEARCH_GAP".equals(gapType)) {
+                    gapType = "DIRECTION";
+                }
+                if (confidence != null && confidence.compareTo(SINGLE_PAPER_MAX_CONFIDENCE) > 0) {
+                    confidence = SINGLE_PAPER_MAX_CONFIDENCE;
+                }
+            }
             ResearchGap gap = new ResearchGap();
             gap.setProjectId(projectId);
             gap.setTitle(title);
             gap.setDescription(description);
-            gap.setGapType(normalizeType(stringValue(node.get("gapType"))));
+            gap.setGapType(gapType);
             gap.setRationale(truncate(stringValue(node.get("rationale")), 2000));
             gap.setFeasibility(truncate(stringValue(node.get("feasibility")), 2000));
             gap.setPotentialValue(truncate(stringValue(node.get("potentialValue")), 2000));
-            gap.setConfidence(toConfidence(node.get("confidence")));
+            gap.setConfidence(confidence);
             gap.setStatus("PENDING");
             gap.setEvidence(JsonUtils.toJson(parseEvidence(node.get("evidence"), paperMap.keySet())));
             gap.setModelName(modelProperties.getChatModel());
@@ -171,7 +203,8 @@ public class ResearchGapService {
                 break;
             }
         }
-        log.info("科研空白分析完成 projectId={} created={}", projectId, created.size());
+        log.info("科研空白分析完成 projectId={} created={} approvedKnowledge={} papers={} formalGraphs={}",
+                projectId, created.size(), knowledge.size(), paperMap.size(), formalGraphs.size());
         auditService.record(userId, "RESEARCH_GAP_ANALYZE", "PROJECT", projectId,
                 Map.of("created", created.size()));
         return created;
@@ -268,7 +301,8 @@ public class ResearchGapService {
         return toResponse(gapMapper.selectById(gapId));
     }
 
-    private String buildPrompt(List<KnowledgeItem> knowledge, Map<Long, Paper> paperMap) {
+    private String buildPrompt(List<KnowledgeItem> knowledge, Map<Long, Paper> paperMap,
+                               List<FormalGraphSummary> formalGraphs) {
         StringBuilder builder = new StringBuilder("项目已审核知识：\n");
         if (knowledge.isEmpty()) {
             builder.append("（暂无已审核知识）\n");
@@ -298,7 +332,86 @@ public class ResearchGapService {
             }
             builder.append('\n');
         }
+        builder.append("\n单篇论文正式图谱证据（仅用于当前论文范围内的局限、未验证场景与未来方向）：\n");
+        if (formalGraphs.isEmpty()) {
+            builder.append("（暂无已审核通过的正式论文图谱）\n");
+        }
+        for (FormalGraphSummary formal : formalGraphs) {
+            builder.append("paperId=").append(formal.paperId())
+                    .append(" | 论文=").append(safe(formal.paperTitle()))
+                    .append(" | 正式图谱修订=").append(formal.revision() == null ? 1 : formal.revision())
+                    .append('\n');
+            for (String line : formal.lines()) {
+                builder.append(line).append('\n');
+            }
+            builder.append('\n');
+        }
         return builder.toString();
+    }
+
+    /**
+     * 读取项目内已审核通过的正式论文图谱，仅提取「不足与局限」与「未来研究方向」节点，
+     * 供单篇论文场景分析当前论文的局限与后续方向；不会据此断言领域级科研空白。
+     */
+    private List<FormalGraphSummary> loadFormalGraphs(Long projectId, Map<Long, Paper> paperMap) {
+        if (paperMap.isEmpty()) {
+            return List.of();
+        }
+        List<PaperGraphFormal> formals = paperGraphFormalMapper.selectList(
+                new LambdaQueryWrapper<PaperGraphFormal>()
+                        .eq(PaperGraphFormal::getProjectId, projectId)
+                        .eq(PaperGraphFormal::getStatus, FORMAL_STATUS_ACTIVE)
+                        .eq(PaperGraphFormal::getDeleted, 0L)
+                        .in(PaperGraphFormal::getPaperId, paperMap.keySet())
+                        .orderByDesc(PaperGraphFormal::getRevision)
+                        .orderByDesc(PaperGraphFormal::getId));
+        Map<Long, PaperGraphFormal> latestByPaper = new LinkedHashMap<>();
+        for (PaperGraphFormal formal : formals) {
+            latestByPaper.putIfAbsent(formal.getPaperId(), formal);
+        }
+        List<FormalGraphSummary> result = new ArrayList<>();
+        List<String> limitationTypes = List.of(
+                PaperGraphSchema.TYPE_LIMITATION, PaperGraphSchema.TYPE_FUTURE_DIRECTION);
+        for (Map.Entry<Long, PaperGraphFormal> entry : latestByPaper.entrySet()) {
+            PaperGraphFormal formal = entry.getValue();
+            Paper paper = paperMap.get(formal.getPaperId());
+            if (paper == null) {
+                continue;
+            }
+            List<PaperGraphFormalNode> nodes = paperGraphFormalNodeMapper.selectList(
+                    new LambdaQueryWrapper<PaperGraphFormalNode>()
+                            .eq(PaperGraphFormalNode::getFormalId, formal.getId())
+                            .eq(PaperGraphFormalNode::getProjectId, projectId)
+                            .eq(PaperGraphFormalNode::getDeleted, 0L)
+                            .in(PaperGraphFormalNode::getKnowledgeType, limitationTypes)
+                            .orderByAsc(PaperGraphFormalNode::getSortOrder)
+                            .orderByAsc(PaperGraphFormalNode::getId)
+                            .last("LIMIT " + FORMAL_GRAPH_NODE_LIMIT));
+            List<String> lines = new ArrayList<>();
+            for (PaperGraphFormalNode node : nodes) {
+                String kind = PaperGraphSchema.TYPE_FUTURE_DIRECTION.equalsIgnoreCase(node.getKnowledgeType())
+                        ? "未来研究方向" : "不足与局限";
+                String claim = CLAIM_AI_ANALYSIS.equalsIgnoreCase(node.getClaimNature())
+                        ? "AI 分析" : "作者明确指出";
+                String detail = trimToNull(node.getSummary());
+                if (detail == null) {
+                    detail = trimToNull(node.getContent());
+                }
+                if (detail != null) {
+                    detail = truncate(detail.replaceAll("\\s+", " "), FORMAL_GRAPH_PREVIEW);
+                }
+                String line = "- [" + kind + "][" + claim + "] " + safe(node.getTitle());
+                if (detail != null) {
+                    line += "：" + detail;
+                }
+                lines.add(line);
+            }
+            if (!lines.isEmpty()) {
+                result.add(new FormalGraphSummary(paper.getId(), paper.getTitle(),
+                        formal.getRevision(), List.copyOf(lines)));
+            }
+        }
+        return result;
     }
 
     private Map<Long, Paper> loadPapers(List<Long> paperIds) {

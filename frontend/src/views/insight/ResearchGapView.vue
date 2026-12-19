@@ -133,7 +133,7 @@ async function handleAnalyze(): Promise<void> {
   try {
     const created = await analyzeResearchGaps(projectId.value)
     if (created.length === 0) {
-      ElMessage.info('本次没有生成新的空白，可能已有结论覆盖面较全')
+      ElMessage.info('本次未生成新的空白：可能与已有空白重复，或正式论文图谱、已审核知识与文献摘要中的可用证据不足')
     } else {
       ElMessage.success(`已生成 ${created.length} 条候选空白，请确认或驳回`)
       statusFilter.value = 'PENDING'
@@ -316,7 +316,7 @@ onMounted(async () => {
         <p class="eyebrow">Frontier Analysis</p>
         <h2 class="page-title">科研空白</h2>
         <p class="page-desc">
-          以已审核知识与文献摘要为证据，识别尚未被研究的问题、可检验假设与可行研究方向；AI 结果默认待确认。
+          以正式论文图谱、已审核知识与文献摘要为证据，识别可检验假设与可行研究方向；单篇论文仅分析当前论文的局限与未来方向，AI 结果默认待确认。
         </p>
       </div>
       <div class="header-actions">
@@ -355,7 +355,7 @@ onMounted(async () => {
         <span class="summary-label">平均置信度</span>
       </div>
       <div class="summary-note">
-        分析只使用项目内已审核知识，引用证据可跳转原文页码。
+        分析使用项目内正式论文图谱、已审核知识与文献摘要；单篇论文仅输出当前论文范围内的局限与未来方向。
       </div>
     </div>
 
@@ -385,7 +385,7 @@ onMounted(async () => {
     <div v-else-if="isEmpty" class="state-card">
       <EmptyState
         title="暂无科研空白"
-        description="先上传并解析文献、审核知识，再点击「分析科研空白」"
+        description="先审核通过单篇论文图谱、或上传解析文献并审核知识，再点击「分析科研空白」"
       />
     </div>
     <div v-else class="gap-grid">

@@ -460,11 +460,6 @@ onUnmounted(() => {
 <template>
   <div class="literature-body">
     <div class="literature-main">
-      <div v-if="!loading && !errorMessage && allNodes.length" class="literature-toolbar">
-        <div class="toolbar-summary">
-          <span class="toolbar-count">{{ displayNodes.length }} 节点 · {{ displayEdges.length }} 关系</span>
-        </div>
-      </div>
       <div ref="canvasWrapper" class="canvas-wrapper">
       <div v-if="loading" class="state-card">
         <LoadingSkeleton :rows="6" />
@@ -865,39 +860,6 @@ onUnmounted(() => {
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-}
-
-.literature-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-
-.toolbar-summary {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.toolbar-title {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text-primary);
-  white-space: nowrap;
-}
-
-.toolbar-count {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* 布局切换浮于画布左下角，与综合探索视图保持一致 */

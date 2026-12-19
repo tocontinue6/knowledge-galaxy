@@ -254,8 +254,8 @@ async function handleUserCommand(command: string): Promise<void> {
                 v-if="index === 0"
                 class="breadcrumb-home"
                 viewBox="0 0 24 24"
-                width="13"
-                height="13"
+                width="15"
+                height="15"
                 fill="none"
                 stroke="currentColor"
                 stroke-width="1.7"
@@ -486,7 +486,7 @@ async function handleUserCommand(command: string): Promise<void> {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-base);
   color: var(--color-text-tertiary);
 }
 

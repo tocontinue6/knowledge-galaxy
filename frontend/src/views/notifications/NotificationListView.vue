@@ -191,7 +191,7 @@ async function handleDelete(item: NotificationItem): Promise<void> {
           <EmptyState
             :title="unreadOnly ? '没有未读通知' : '暂无通知'"
             :description="
-              unreadOnly ? '切换到「全部」可以查看历史通知' : '加入小组并参与讨论后，相关提醒会出现在这里'
+              unreadOnly ? '切换到「全部」可以查看历史通知' : '文献解析完成或文档任务完成后，相关提醒会出现在这里'
             "
           />
         </template>

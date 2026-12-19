@@ -13,6 +13,7 @@ import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.parse.DocxParsePipeline;
 import com.researchos.literature.parse.PdfParsePipeline;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.researchos.notification.NotificationService;
 import com.researchos.retrieval.embedding.EmbeddingService;
 import com.researchos.translation.DocumentTranslationService;
 import org.slf4j.Logger;
@@ -43,6 +44,7 @@ public class TaskWorker {
     private final DocumentLinkService linkService;
     private final DocxParsePipeline docxParsePipeline;
     private final GraphBackfillService graphBackfillService;
+    private final NotificationService notificationService;
 
     public TaskWorker(TaskService taskService, FileMapper fileMapper, PaperMapper paperMapper,
                       PdfParsePipeline parsePipeline,
@@ -53,7 +55,8 @@ public class TaskWorker {
                       DocumentArtifactService documentArtifactService,
                       DocumentTranslationService translationService,
                       DocumentLinkService linkService, DocxParsePipeline docxParsePipeline,
-                      GraphBackfillService graphBackfillService) {
+                      GraphBackfillService graphBackfillService,
+                      NotificationService notificationService) {
         this.taskService = taskService;
         this.fileMapper = fileMapper;
         this.paperMapper = paperMapper;
@@ -67,6 +70,7 @@ public class TaskWorker {
         this.linkService = linkService;
         this.docxParsePipeline = docxParsePipeline;
         this.graphBackfillService = graphBackfillService;
+        this.notificationService = notificationService;
     }
 
     @Scheduled(fixedDelayString = "${app.task.poll-interval-ms:1500}", initialDelay = 3000)
@@ -202,6 +206,7 @@ public class TaskWorker {
 
         updateFileStatus(file.getId(), "COMPLETED", pages, null);
         taskService.markCompleted(task.getId(), 100);
+        notifyParseCompleted(task.getUserId(), file, pages);
 
         // 解析完成后自动为该论文所在项目生成图谱草稿（失败不影响解析结果）
         Paper paper = paperMapper.selectOne(new LambdaQueryWrapper<Paper>()
@@ -212,6 +217,21 @@ public class TaskWorker {
         if (paper != null) {
             knowledgeGraphDraftService.triggerForProject(task.getProjectId(), paper.getId(),
                     task.getUserId());
+        }
+    }
+
+    /** 解析完成通知：通知写入失败只告警，不影响解析结果 */
+    private void notifyParseCompleted(Long userId, StoredFile file, int pages) {
+        if (userId == null) {
+            return;
+        }
+        try {
+            String name = file.getFileName() == null ? "文献" : "「" + file.getFileName() + "」";
+            notificationService.notify(userId, NotificationService.TYPE_SYSTEM, "文献解析完成",
+                    name + "已解析完成，共 " + pages + " 页，点击即可开始阅读。",
+                    NotificationService.BUSINESS_FILE, file.getId());
+        } catch (RuntimeException ex) {
+            log.warn("解析完成通知写入失败 fileId={} cause={}", file.getId(), ex.getMessage());
         }
     }
 

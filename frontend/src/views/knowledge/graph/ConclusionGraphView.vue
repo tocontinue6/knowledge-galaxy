@@ -49,7 +49,6 @@ const router = useRouter()
 const PROJECT_PAPER_SIZE = 100
 const CONCLUSION_TYPE_SET = new Set(CONCLUSION_KNOWLEDGE_TYPES)
 const CONCLUSION_RELATION_SET = new Set<string>(CONCLUSION_RELATION_TYPES)
-const CORE_TYPES = new Set(['FINDING', 'RESEARCH_CONCLUSION', 'HYPOTHESIS'])
 const SUPPORT_RELATIONS = new Set([
   'SUPPORTS',
   'VERIFIES',
@@ -249,41 +248,6 @@ const displayEdges = computed<GraphEdge[]>(() => {
 
 const { positions, hiddenLabelIds, layoutRevision, relayout, startDrag, dragTo, endDrag } =
   useGraphLayout(displayNodes, displayEdges, layout, canvasSize)
-
-const coreCountInScope = computed(
-  () => displayNodes.value.filter((node) => CORE_TYPES.has(node.knowledgeType)).length,
-)
-const paperOptions = computed(() =>
-  projectPapers.value.map((paper) => ({
-    value: paper.paperId,
-    label: `${paper.title}${paper.publicationYear ? ` · ${paper.publicationYear}` : ''}`,
-  })),
-)
-const problemOptions = computed(() =>
-  allNodes.value
-    .filter((node) => node.knowledgeType === 'RESEARCH_PROBLEM')
-    .map((node) => ({ value: node.id, label: node.title })),
-)
-const conclusionOptions = computed(() =>
-  allNodes.value
-    .filter((node) => CORE_TYPES.has(node.knowledgeType))
-    .map((node) => ({
-      value: node.id,
-      label: `${node.title} · ${nodeTypeLabel(node.knowledgeType)}`,
-    })),
-)
-const nodeOptions = computed(() =>
-  allNodes.value.map((node) => ({
-    value: node.id,
-    label: `${node.title} · ${nodeTypeLabel(node.knowledgeType)}`,
-  })),
-)
-const availableTypeOptions = computed(() => {
-  const types = [...new Set(allNodes.value.map((node) => node.knowledgeType))]
-  return types
-    .sort((a, b) => nodeTypeLabel(a).localeCompare(nodeTypeLabel(b), 'zh-Hans-CN'))
-    .map((type) => ({ value: type, label: nodeTypeLabel(type) }))
-})
 
 const legendGroups = computed(() =>
   KNOWLEDGE_TYPE_GROUPS.map((group) => ({
@@ -492,26 +456,6 @@ function clearSelection(): void {
   selectedEdgeId.value = null
 }
 
-function handleNodeSearchChange(value: unknown): void {
-  if (typeof value === 'number') {
-    selectNode(value)
-  } else {
-    clearSelection()
-  }
-}
-
-function handlePaperChange(value: unknown): void {
-  paperIdFilter.value = typeof value === 'number' ? value : null
-}
-
-function handleProblemChange(value: unknown): void {
-  problemFilterId.value = typeof value === 'number' ? value : null
-}
-
-function handleConclusionChange(value: unknown): void {
-  conclusionFilterId.value = typeof value === 'number' ? value : null
-}
-
 function handleNodeDrag(id: number, x: number, y: number): void {
   dragTo(id, x, y)
 }
@@ -662,112 +606,6 @@ onUnmounted(() => {
 <template>
   <div class="conclusion-body">
     <div class="conclusion-main">
-      <div v-if="!loading && !errorMessage && allNodes.length" class="conclusion-toolbar">
-        <div class="toolbar-summary">
-          <span class="toolbar-count">
-            {{ coreCountInScope }} 结论 · {{ displayEdges.length }} 证据关系
-          </span>
-        </div>
-        <div class="toolbar-actions">
-          <el-popover placement="bottom-end" :width="340" trigger="click">
-            <template #reference>
-              <el-button size="small">筛选</el-button>
-            </template>
-            <div class="filter-panel">
-              <p class="filter-title">结论证据筛选</p>
-              <el-select
-                :model-value="paperIdFilter"
-                class="filter-select"
-                placeholder="按论文筛选"
-                filterable
-                clearable
-                @change="handlePaperChange"
-              >
-                <el-option
-                  v-for="option in paperOptions"
-                  :key="option.value"
-                  :value="option.value"
-                  :label="option.label"
-                />
-              </el-select>
-              <el-select
-                :model-value="problemFilterId"
-                class="filter-select"
-                placeholder="按研究问题筛选"
-                filterable
-                clearable
-                @change="handleProblemChange"
-              >
-                <el-option
-                  v-for="option in problemOptions"
-                  :key="option.value"
-                  :value="option.value"
-                  :label="option.label"
-                />
-              </el-select>
-              <el-select
-                :model-value="conclusionFilterId"
-                class="filter-select"
-                placeholder="按结论筛选"
-                filterable
-                clearable
-                @change="handleConclusionChange"
-              >
-                <el-option
-                  v-for="option in conclusionOptions"
-                  :key="option.value"
-                  :value="option.value"
-                  :label="option.label"
-                />
-              </el-select>
-              <el-input
-                v-model="keyword"
-                size="small"
-                placeholder="搜索结论或证据"
-                clearable
-              />
-              <el-select
-                v-model="knowledgeTypeFilter"
-                class="filter-select"
-                placeholder="实体类型"
-                clearable
-              >
-                <el-option
-                  v-for="option in availableTypeOptions"
-                  :key="option.value"
-                  :value="option.value"
-                  :label="option.label"
-                />
-              </el-select>
-              <el-select
-                :model-value="selectedNodeId"
-                class="filter-select"
-                placeholder="定位节点"
-                filterable
-                clearable
-                @change="handleNodeSearchChange"
-              >
-                <el-option
-                  v-for="option in nodeOptions"
-                  :key="option.value"
-                  :value="option.value"
-                  :label="option.label"
-                />
-              </el-select>
-              <div class="filter-row">
-                <el-checkbox v-model="hideUnrelated">仅显示关联</el-checkbox>
-                <el-checkbox v-model="showPendingEdges">显示待审核关系</el-checkbox>
-              </div>
-              <div class="filter-legend">
-                <span class="legend-item"><span class="legend-line"></span>支持/验证</span>
-                <span class="legend-item"><span class="legend-line is-dashed"></span>反驳/冲突</span>
-                <span class="legend-item"><span class="legend-line is-dotted"></span>限制</span>
-              </div>
-            </div>
-          </el-popover>
-        </div>
-      </div>
-
       <p v-if="evidenceWarning" class="evidence-warning">{{ evidenceWarning }}</p>
 
       <div ref="canvasWrapper" class="canvas-wrapper">
@@ -781,12 +619,6 @@ onUnmounted(() => {
           <EmptyState
             title="暂无结论证据数据"
             description="当前项目没有已抽取的研究结论或发现，请先在知识库中审核结论与实验证据"
-          />
-        </div>
-        <div v-else-if="displayNodes.length === 0" class="state-card">
-          <EmptyState
-            title="没有符合筛选条件的结论"
-            description="请调整论文、研究问题、结论或关键词筛选"
           />
         </div>
         <GraphCanvas
@@ -828,6 +660,11 @@ onUnmounted(() => {
               力导向
             </button>
           </div>
+        </div>
+        <div class="canvas-legend">
+          <span class="legend-item"><span class="legend-line"></span>支持/验证</span>
+          <span class="legend-item"><span class="legend-line is-dashed"></span>反驳/冲突</span>
+          <span class="legend-item"><span class="legend-line is-dotted"></span>限制</span>
         </div>
       </div>
     </div>
@@ -1197,39 +1034,6 @@ onUnmounted(() => {
   border-radius: var(--radius-lg);
 }
 
-.conclusion-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-
-.toolbar-summary {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.toolbar-count {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-}
-
 .evidence-warning {
   margin: 0;
   padding: var(--space-2) var(--space-3);
@@ -1240,45 +1044,11 @@ onUnmounted(() => {
   border-radius: var(--radius-md);
 }
 
-.filter-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.filter-title {
-  margin: 0 0 var(--space-1);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text-primary);
-}
-
-.filter-select {
-  width: 100%;
-}
-
-.filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.filter-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-  padding-top: var(--space-2);
-  border-top: 1px dashed var(--color-border);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-
-/* 布局切换浮于画布左下角，与综合探索视图保持一致 */
+/* 布局切换浮于画布左下角、图例上方，与综合探索视图保持一致 */
 .canvas-layout-switch {
   position: absolute;
   left: var(--space-3);
-  bottom: var(--space-3);
+  bottom: calc(var(--space-3) + 36px);
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -1291,6 +1061,23 @@ onUnmounted(() => {
 .canvas-layout-switch .layout-switch-label {
   font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
+}
+
+/* 关系线型图例：从筛选弹层移至画布左下角常驻 */
+.canvas-legend {
+  position: absolute;
+  left: var(--space-3);
+  bottom: var(--space-3);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  max-width: calc(100% - var(--space-6));
+  padding: 3px var(--space-2) 3px var(--space-3);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
 }
 
 .layout-switch {

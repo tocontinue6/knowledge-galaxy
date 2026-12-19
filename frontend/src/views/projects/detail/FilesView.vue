@@ -222,6 +222,22 @@ function openMove(file: FileItem): void {
   moveVisible.value = true
 }
 
+/** 点击整行进入阅读；未解析完成时由 openReader 统一提示 */
+function handleRowClick(file: FileItem): void {
+  void openReader(file)
+}
+
+/** 操作列「⋯」菜单 */
+function handleRowCommand(command: string, file: FileItem): void {
+  if (command === 'retry') {
+    void handleRetry(file)
+  } else if (command === 'move') {
+    openMove(file)
+  } else if (command === 'remove') {
+    void handleDelete(file)
+  }
+}
+
 async function handleMoveConfirm(folderId: number): Promise<void> {
   const file = movingFile.value
   if (!file) {
@@ -317,7 +333,7 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
           <template #empty>
             <EmptyState title="当前目录暂无论文" description="点击右上角「上传文献」上传 PDF" />
           </template>
-          <el-table :data="records" stripe>
+          <el-table :data="records" stripe class="file-table" @row-click="handleRowClick">
             <el-table-column label="文件名" min-width="240">
               <template #default="{ row }">
                 <div class="file-cell">
@@ -345,35 +361,26 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
             <el-table-column label="上传时间" width="170">
               <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="230" fixed="right">
+            <el-table-column label="操作" width="90" align="center" fixed="right">
               <template #default="{ row }">
-                <el-tooltip
-                  :disabled="row.processStatus === 'COMPLETED'"
-                  content="解析完成后可阅读"
-                  placement="top"
-                >
-                  <span class="action-wrap">
-                    <el-button
-                      link
-                      type="primary"
-                      :disabled="row.processStatus !== 'COMPLETED'"
-                      :loading="openingFileId === row.id"
-                      @click="openReader(row)"
-                    >
-                      阅读
-                    </el-button>
-                  </span>
-                </el-tooltip>
-                <el-button
-                  v-if="row.processStatus === 'FAILED'"
-                  link
-                  type="primary"
-                  @click="handleRetry(row)"
-                >
-                  重试
-                </el-button>
-                <el-button link type="primary" @click="openMove(row)">移动</el-button>
-                <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
+                <div class="row-actions" @click.stop>
+                  <el-dropdown
+                    trigger="click"
+                    placement="bottom-end"
+                    @command="handleRowCommand($event, row)"
+                  >
+                    <button type="button" class="row-more" aria-label="更多文件操作">⋯</button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item v-if="row.processStatus === 'FAILED'" command="retry">
+                          重试
+                        </el-dropdown-item>
+                        <el-dropdown-item command="move">移动</el-dropdown-item>
+                        <el-dropdown-item command="remove" divided>删除</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </div>
               </template>
             </el-table-column>
           </el-table>
@@ -619,10 +626,40 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
   }
 }
 
-/* 禁用态按钮不触发鼠标事件，需要外层容器承载提示 */
-.action-wrap {
+/* 整行可点击进入阅读，操作列放在下拉菜单中 */
+.file-table :deep(.el-table__row) {
+  cursor: pointer;
+}
+
+.row-actions {
   display: inline-flex;
-  margin-right: var(--space-3);
+  align-items: center;
+  justify-content: center;
+}
+
+.row-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  font-size: var(--font-size-lg);
+  line-height: 1;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  transition: color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.row-more:hover {
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-page);
+  border-color: var(--color-border);
 }
 
 .pager {

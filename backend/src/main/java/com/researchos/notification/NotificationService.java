@@ -36,6 +36,7 @@ public class NotificationService {
     public static final String BUSINESS_GROUP = "GROUP";
     public static final String BUSINESS_APPLICATION = "GROUP_APPLICATION";
     public static final String BUSINESS_SHARE = "SHARE";
+    public static final String BUSINESS_FILE = "FILE";
 
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_TITLE_LENGTH = 255;

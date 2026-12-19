@@ -10,8 +10,8 @@ export type NotificationType =
   | 'QUOTA_ALERT'
   | 'SYSTEM'
 
-/** 通知业务对象类型：GROUP 指向小组，SHARE 指向分享记录 */
-export type NotificationBusinessType = 'GROUP' | 'GROUP_APPLICATION' | 'SHARE'
+/** 通知业务对象类型：GROUP 指向小组，SHARE 指向分享记录，FILE 指向文献文件 */
+export type NotificationBusinessType = 'GROUP' | 'GROUP_APPLICATION' | 'SHARE' | 'FILE'
 
 /** 站内通知，字段与后端 NotificationResponse 一一对应 */
 export interface NotificationItem {

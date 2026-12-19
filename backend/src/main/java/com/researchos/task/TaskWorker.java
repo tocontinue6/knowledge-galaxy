@@ -4,6 +4,7 @@ import com.researchos.agent.document.DocumentArtifactService;
 import com.researchos.file.StoredFile;
 import com.researchos.file.mapper.FileMapper;
 import com.researchos.graph.KnowledgeGraphDraftService;
+import com.researchos.graph.projection.GraphBackfillService;
 import com.researchos.knowledge.KnowledgeExtractionService;
 import com.researchos.links.DocumentLinkService;
 import com.researchos.literature.Paper;
@@ -41,6 +42,7 @@ public class TaskWorker {
     private final DocumentTranslationService translationService;
     private final DocumentLinkService linkService;
     private final DocxParsePipeline docxParsePipeline;
+    private final GraphBackfillService graphBackfillService;
 
     public TaskWorker(TaskService taskService, FileMapper fileMapper, PaperMapper paperMapper,
                       PdfParsePipeline parsePipeline,
@@ -50,7 +52,8 @@ public class TaskWorker {
                       EmbeddingService embeddingService,
                       DocumentArtifactService documentArtifactService,
                       DocumentTranslationService translationService,
-                      DocumentLinkService linkService, DocxParsePipeline docxParsePipeline) {
+                      DocumentLinkService linkService, DocxParsePipeline docxParsePipeline,
+                      GraphBackfillService graphBackfillService) {
         this.taskService = taskService;
         this.fileMapper = fileMapper;
         this.paperMapper = paperMapper;
@@ -63,6 +66,7 @@ public class TaskWorker {
         this.translationService = translationService;
         this.linkService = linkService;
         this.docxParsePipeline = docxParsePipeline;
+        this.graphBackfillService = graphBackfillService;
     }
 
     @Scheduled(fixedDelayString = "${app.task.poll-interval-ms:1500}", initialDelay = 3000)
@@ -98,6 +102,8 @@ public class TaskWorker {
                 translateDocument(task);
             } else if ("COLLECT_LINKS".equals(task.getTaskType())) {
                 collectLinks(task);
+            } else if ("GRAPH_PROJECTION_BACKFILL".equals(task.getTaskType())) {
+                graphBackfillService.execute(task);
             } else {
                 taskService.markFailed(task.getId(), "未知任务类型：" + task.getTaskType());
             }
@@ -118,7 +124,7 @@ public class TaskWorker {
         taskService.updateProgress(task.getId(), 40);
         LiteratureAnalysisService.SummaryTaskResult result =
                 analysisService.generateSummaryForTask(task.getBusinessId(), task.getUserId(),
-                        task.getModelProfileId());
+                        task.getModelProfileId(), task.getProjectId(), task.getId());
         taskService.markCompleted(task.getId(), 100);
         documentArtifactService.onSummaryTaskCompleted(task, result);
         log.info("摘要任务完成 taskId={} paperId={} status={} summaryId={}", task.getId(),

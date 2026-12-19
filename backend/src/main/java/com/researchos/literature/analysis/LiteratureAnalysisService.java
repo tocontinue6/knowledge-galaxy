@@ -1,6 +1,8 @@
 package com.researchos.literature.analysis;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.researchos.agent.AgentRun;
+import com.researchos.agent.AgentRunService;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
@@ -13,6 +15,8 @@ import com.researchos.literature.dto.SummaryResponse;
 import com.researchos.literature.mapper.PaperChunkMapper;
 import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.mapper.PaperSummaryMapper;
+import com.researchos.memory.dto.MemoryInjection;
+import com.researchos.memory.service.MemoryContextService;
 import com.researchos.model.EffectiveModelResolver;
 import com.researchos.model.ModelClient;
 import com.researchos.model.ModelProperties;
@@ -59,13 +63,17 @@ public class LiteratureAnalysisService {
     private final ModelProperties modelProperties;
     private final AnalysisReportService reportService;
     private final EffectiveModelResolver modelResolver;
+    private final MemoryContextService memoryContextService;
+    private final AgentRunService agentRunService;
 
     public LiteratureAnalysisService(PaperMapper paperMapper, PaperChunkMapper paperChunkMapper,
                                      PaperSummaryMapper paperSummaryMapper, PaperService paperService,
                                      TaskService taskService, ModelClient modelClient,
                                      PromptTemplates promptTemplates, ModelProperties modelProperties,
                                      AnalysisReportService reportService,
-                                     EffectiveModelResolver modelResolver) {
+                                     EffectiveModelResolver modelResolver,
+                                     MemoryContextService memoryContextService,
+                                     AgentRunService agentRunService) {
         this.paperMapper = paperMapper;
         this.paperChunkMapper = paperChunkMapper;
         this.paperSummaryMapper = paperSummaryMapper;
@@ -76,6 +84,8 @@ public class LiteratureAnalysisService {
         this.modelProperties = modelProperties;
         this.reportService = reportService;
         this.modelResolver = modelResolver;
+        this.memoryContextService = memoryContextService;
+        this.agentRunService = agentRunService;
     }
 
     /**
@@ -105,6 +115,15 @@ public class LiteratureAnalysisService {
      * 任务执行入口：返回最终落库状态与摘要编号（COMPLETED / PARTIAL）。
      */
     public SummaryTaskResult generateSummaryForTask(Long paperId, Long userId, Long modelProfileId) {
+        return generateSummaryForTask(paperId, userId, modelProfileId, null, null);
+    }
+
+    /**
+     * 任务执行入口：返回最终落库状态与摘要编号（COMPLETED / PARTIAL）。
+     * 文档动作按策略只注入回答偏好与科研偏好，运行记录只保存使用的记忆 ID。
+     */
+    public SummaryTaskResult generateSummaryForTask(Long paperId, Long userId, Long modelProfileId,
+                                                    Long projectId, Long taskId) {
         Paper paper = paperMapper.selectById(paperId);
         if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
             throw new BusinessException(ResultCode.NOT_FOUND, "文献不存在或已删除");
@@ -113,10 +132,19 @@ public class LiteratureAnalysisService {
                 modelResolver.resolveSnapshot(userId, modelProfileId);
         log.info("摘要生成使用模型 paperId={} profileId={} modelName={} billSource={}",
                 paperId, model.profileId(), model.modelName(), model.billSource());
+        MemoryInjection memory = memoryContextService.assemble(userId, projectId, "SUMMARIZE");
+        if (taskId != null && !memory.memoryIds().isEmpty()) {
+            AgentRun run = agentRunService.findByTaskId(taskId);
+            if (run != null) {
+                agentRunService.saveMemoryIds(run.getId(), memory.memoryIds());
+            }
+        }
+        String memoryBlock = memory.block().isBlank() ? "" : memory.block() + "\n";
         String context = buildPaperContext(paper, MAX_CONTEXT_CHARS);
         String userPrompt = "标题：" + safe(paper.getTitle()) + "\n"
                 + "作者：" + safe(paper.getAuthors()) + "\n"
                 + "摘要：" + safe(paper.getAbstractText()) + "\n"
+                + memoryBlock
                 + "正文（含物理页标记）：\n" + context;
 
         ModelCallContext.open(userId, null, null, "SUMMARIZE");

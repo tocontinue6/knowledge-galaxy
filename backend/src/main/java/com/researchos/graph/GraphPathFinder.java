@@ -12,28 +12,28 @@ import java.util.Map;
  * 关系路径搜索：只遍历已审核关系，限制最大深度、路径数量和搜索规模。
  * 起点终点相同或不存在时由调用方处理；本类只负责纯图搜索。
  */
-final class GraphPathFinder {
+public final class GraphPathFinder {
 
-    static final int DEFAULT_MAX_DEPTH = 4;
-    static final int MIN_MAX_DEPTH = 2;
-    static final int MAX_MAX_DEPTH = 5;
-    static final int DEFAULT_MAX_PATHS = 5;
-    static final int MAX_PATHS_LIMIT = 10;
+    public static final int DEFAULT_MAX_DEPTH = 4;
+    public static final int MIN_MAX_DEPTH = 2;
+    public static final int MAX_MAX_DEPTH = 5;
+    public static final int DEFAULT_MAX_PATHS = 5;
+    public static final int MAX_PATHS_LIMIT = 10;
 
     /** 单次搜索最多展开的边数，防止稠密图产生无边界查询 */
     private static final int MAX_EXPANSIONS = 20000;
 
-    record Path(List<Long> nodeIds, List<KnowledgeRelation> edges) {
+    public record Path(List<Long> nodeIds, List<KnowledgeRelation> edges) {
     }
 
-    record Result(List<Path> paths, boolean truncated) {
+    public record Result(List<Path> paths, boolean truncated) {
     }
 
     private GraphPathFinder() {
     }
 
-    static Result find(Long sourceId, Long targetId, List<KnowledgeRelation> relations,
-                       int maxDepth, int maxPaths) {
+    public static Result find(Long sourceId, Long targetId, List<KnowledgeRelation> relations,
+                              int maxDepth, int maxPaths) {
         Map<Long, List<KnowledgeRelation>> adjacency = new HashMap<>();
         for (KnowledgeRelation relation : relations) {
             if (relation == null || relation.getSourceKnowledgeId() == null

@@ -66,7 +66,7 @@ function Wait-FileStatus {
 }
 
 function Wait-Task {
-    param([long]$TaskId, [string]$Token, [int]$TimeoutSec = 60)
+    param([long]$TaskId, [string]$Token, [int]$TimeoutSec = 180)
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     while ((Get-Date) -lt $deadline) {
         $r = Send-Json -Method 'GET' -Path "/api/v1/tasks/$TaskId" -Token $Token

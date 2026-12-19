@@ -16,6 +16,12 @@ frontend/.vite/
 
 # 运行数据
 database/storage/
+# Neo4j 运行数据与凭据（不入库）
+deploy/neo4j/data/
+deploy/neo4j/logs/
+deploy/neo4j/import/
+deploy/neo4j/backups/
+deploy/neo4j/.env.neo4j
 # 数据库备份产物（含业务数据，不入库）
 database/backup/
 # 自检用的生成型夹具（可由脚本重建）

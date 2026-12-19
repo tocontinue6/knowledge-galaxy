@@ -22,7 +22,16 @@ export const AGENT_FEATURES = {
   modelCatalog: 'model.catalog',
   modelObservability: 'model.observability',
   modelStatus: 'model.status',
-  answerFeedback: 'feedback.answer'
+  answerFeedback: 'feedback.answer',
+  memory: 'agent.memory',
+  memoryAdd: 'memory.add',
+  memoryEdit: 'memory.edit',
+  memorySave: 'memory.save',
+  memoryStatus: 'memory.status',
+  memoryDelete: 'memory.delete',
+  memoryHistory: 'memory.history',
+  memoryAccept: 'memory.candidate.accept',
+  memoryReject: 'memory.candidate.reject'
 } as const
 
 export type AgentFeature = (typeof AGENT_FEATURES)[keyof typeof AGENT_FEATURES]

@@ -26,9 +26,13 @@ public class ConfigService {
 
     public static final int DEFAULT_FREE_TOKENS_MONTHLY = 0;
 
+    /** 图谱查询全局紧急回退开关：1 时所有项目强制 MySQL */
+    public static final String KEY_GRAPH_EMERGENCY_FALLBACK = "graph.emergency_fallback_to_mysql";
+
     /** 数值参数的允许区间：key -> {min, max} */
     private static final Map<String, int[]> INT_RANGES = Map.of(
-            KEY_FREE_TOKENS_MONTHLY, new int[]{0, 100_000_000});
+            KEY_FREE_TOKENS_MONTHLY, new int[]{0, 100_000_000},
+            KEY_GRAPH_EMERGENCY_FALLBACK, new int[]{0, 1});
 
     private final PlatformConfigMapper configMapper;
     private final AuditService auditService;
@@ -60,6 +64,11 @@ public class ConfigService {
     /** 每月平台模型免费 token 池；0 表示不启用提示 */
     public int freeTokensMonthly() {
         return getInt(KEY_FREE_TOKENS_MONTHLY, DEFAULT_FREE_TOKENS_MONTHLY);
+    }
+
+    /** 图谱查询全局紧急回退开关：1 表示所有项目强制 MySQL */
+    public boolean graphEmergencyFallbackToMysql() {
+        return getInt(KEY_GRAPH_EMERGENCY_FALLBACK, 0) == 1;
     }
 
     /** 全部参数键值，按配置行 id 排序，便于前端稳定展示 */

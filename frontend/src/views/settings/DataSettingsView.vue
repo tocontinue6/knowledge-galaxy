@@ -108,6 +108,9 @@ onMounted(() => {
       <RouterLink v-if="isAdmin" to="/admin/quotas" class="admin-link">AI 套餐与额度管理 →</RouterLink>
       <RouterLink v-if="isAdmin" to="/admin/users" class="admin-link">用户管理 →</RouterLink>
       <RouterLink v-if="isAdmin" to="/admin/config" class="admin-link">平台配置 →</RouterLink>
+      <RouterLink v-if="isAdmin" to="/admin/graph-projection" class="admin-link">
+        图投影监控 →
+      </RouterLink>
     </header>
 
     <div class="settings-grid">

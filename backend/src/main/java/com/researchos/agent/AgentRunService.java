@@ -199,7 +199,7 @@ public class AgentRunService {
                 citations, toolCalls(runId), run.getErrorCode(), run.getErrorMessage(),
                 run.getStartedAt(), run.getEndedAt(), run.getModelProfileId(), usageResponse,
                 glossaryHits(context), artifact(run, context),
-                trace.get("plan"), trace.get("evidence"), trace.get("claims"));
+                trace.get("plan"), trace.get("evidence"), trace.get("claims"), memoryIds(context));
     }
 
     /** 保存计划、证据与结论依据的快照，供断线恢复与历史回放 */
@@ -244,6 +244,33 @@ public class AgentRunService {
                 .set(AgentRun::getTaskId, taskId));
     }
 
+    /** 按后台任务查找绑定的运行记录，用于把注入记忆编号回写到运行上下文 */
+    public AgentRun findByTaskId(Long taskId) {
+        if (taskId == null) {
+            return null;
+        }
+        List<AgentRun> runs = runMapper.selectList(new LambdaQueryWrapper<AgentRun>()
+                .eq(AgentRun::getTaskId, taskId)
+                .eq(AgentRun::getDeleted, 0L)
+                .orderByDesc(AgentRun::getId)
+                .last("LIMIT 1"));
+        return runs.isEmpty() ? null : runs.get(0);
+    }
+
+    /** 保存本次注入使用的记忆编号列表：只存 ID 不存全文，保留其余上下文 */
+    public void saveMemoryIds(Long runId, List<Long> memoryIds) {
+        if (runId == null || memoryIds == null || memoryIds.isEmpty()) {
+            return;
+        }
+        AgentRun run = runMapper.selectById(runId);
+        if (run == null) {
+            return;
+        }
+        RunContext base = parseContext(run.getContextJson());
+        RunContext current = base == null ? RunContext.EMPTY : base;
+        saveContext(runId, JsonUtils.toJson(current.withMemories(memoryIds)));
+    }
+
     public RunContext parseContext(String contextJson) {
         if (contextJson == null || contextJson.isBlank()) {
             return null;
@@ -253,6 +280,10 @@ public class AgentRunService {
 
     private List<GlossaryHitResponse> glossaryHits(RunContext context) {
         return context == null || context.glossary() == null ? List.of() : context.glossary();
+    }
+
+    private List<Long> memoryIds(RunContext context) {
+        return context == null || context.memoryIds() == null ? List.of() : context.memoryIds();
     }
 
     /** 后台文档动作的产物引用：taskId 为空表示同步问答，不返回产物。 */

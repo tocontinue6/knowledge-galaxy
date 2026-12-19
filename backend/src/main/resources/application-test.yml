@@ -7,6 +7,9 @@ spring:
 app:
   model:
     provider: mock
+  # 测试环境固定关闭 Neo4j，用例默认走 MySQL 实现
+  neo4j:
+    enabled: false
   storage:
     root: ${STORAGE_ROOT:./database/storage/test}
 

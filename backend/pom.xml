@@ -24,6 +24,7 @@
         <jjwt.version>0.13.0</jjwt.version>
         <pdfbox.version>3.0.8</pdfbox.version>
         <poi.version>5.2.5</poi.version>
+        <neo4j.version>6.1.0</neo4j.version>
     </properties>
 
     <dependencies>
@@ -84,6 +85,13 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>${springdoc.version}</version>
+        </dependency>
+
+        <!-- Neo4j 官方 Java Driver：仅用于图查询投影，不引入 Spring Data Neo4j -->
+        <dependency>
+            <groupId>org.neo4j.driver</groupId>
+            <artifactId>neo4j-java-driver</artifactId>
+            <version>${neo4j.version}</version>
         </dependency>
 
         <!-- 仅用于密码散列，不含 Spring Security 过滤器链（认证在切片 1 接入） -->

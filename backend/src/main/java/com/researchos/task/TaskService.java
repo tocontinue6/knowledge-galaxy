@@ -69,10 +69,14 @@ public class TaskService {
      * 模型作为快照写入任务，重试时沿用，避免账号默认变更影响进行中任务。
      */
     public TaskRecord createSummaryTask(Long userId, Long paperId) {
-        return createSummaryTask(userId, paperId, null);
+        return createSummaryTask(userId, null, paperId, null);
     }
 
     public TaskRecord createSummaryTask(Long userId, Long paperId, Long modelProfileId) {
+        return createSummaryTask(userId, null, paperId, modelProfileId);
+    }
+
+    public TaskRecord createSummaryTask(Long userId, Long projectId, Long paperId, Long modelProfileId) {
         LambdaQueryWrapper<TaskRecord> wrapper = new LambdaQueryWrapper<TaskRecord>()
                 .eq(TaskRecord::getTaskType, "SUMMARY")
                 .eq(TaskRecord::getBusinessId, paperId)
@@ -85,6 +89,7 @@ public class TaskService {
         }
         TaskRecord task = new TaskRecord();
         task.setUserId(userId);
+        task.setProjectId(projectId);
         task.setTaskType("SUMMARY");
         task.setBusinessId(paperId);
         task.setModelProfileId(modelProfileId);
@@ -230,6 +235,36 @@ public class TaskService {
         task.setUpdatedBy(userId);
         taskMapper.insert(task);
         log.info("知识图谱草稿任务已创建 taskId={} projectId={} paperId={}", task.getId(), projectId, paperId);
+        return task;
+    }
+
+    /**
+     * 图谱投影全量回填任务：复用 biz_task，同项目存在进行中任务时返回状态冲突。
+     * businessId 与 projectId 同为项目 ID，便于 Worker 直接定位。
+     */
+    public TaskRecord createGraphBackfillTask(Long projectId, Long userId) {
+        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "GRAPH_PROJECTION_BACKFILL")
+                .eq(TaskRecord::getProjectId, projectId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS)
+                .last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            throw new BusinessException(ResultCode.STATE_CONFLICT, "同项目已有图谱投影回填或重建任务");
+        }
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setTaskType("GRAPH_PROJECTION_BACKFILL");
+        task.setBusinessId(projectId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(1);
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("图谱投影回填任务已创建 taskId={} projectId={}", task.getId(), projectId);
         return task;
     }
 

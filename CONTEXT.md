@@ -9,6 +9,28 @@
 - 不读跨项目数据，不代用户执行未经确认的写操作。
 - 与「AI 对话」区分：AI 对话是通用问答入口，科研 Agent 是带工具调用与项目上下文的研究任务执行者。
 
+## 图谱投影
+
+**只读派生查询层（Read-only Derived Query Layer）**：Neo4j 在本项目中的定位。知识节点与关系的增删改审仍由 MySQL 业务服务完成，Neo4j 只保存面向查询的图结构，不参与任何写入决策。
+
+**图谱投影（Graph Projection）**：把 MySQL 中满足准入规则的正式知识节点与关系同步为 Neo4j 图结构的过程。投影数据可随时从 MySQL 重建，不构成第二套事实源。
+
+**投影准入（Projection Eligibility）**：决定一条 MySQL 记录是否进入 Neo4j 的规则。当前约定：未删除的知识节点全部投影（携带 `reviewStatus`），关系只投影 `APPROVED`；待审核与已驳回关系留在 MySQL。
+
+**项目投影状态（Graph Projection Status）**：项目级投影就绪状态，取值 `NOT_INITIALIZED / BACKFILLING / CATCHING_UP / READY / DEGRADED / REBUILDING / FAILED`。只有 `READY` 允许图查询路由到 Neo4j；`READY` 需同时满足回填完成、增量追平、对账通过三项条件。
+
+**查询路由（Graph Query Routing）**：按项目投影状态选择图查询实现。非 `READY` 项目一律走 MySQL；Neo4j 发生可恢复故障时自动回退 MySQL，并记录回退原因、次数与耗时；管理员保留全局紧急回退开关。
+
+## 个人记忆
+
+**个人记忆（Personal Memory）**：账号级长期偏好与工作规则，类型分为回答偏好、科研偏好、行为规则与项目上下文。个人记忆只影响 Agent 的表达方式与工作习惯，不作为科研事实、论文证据或引用依据，也不进入知识图谱。
+
+**候选记忆（Memory Candidate）**：系统从用户明确表达的长期偏好或反馈中提炼、尚未确认的记忆条目。候选记忆必须经用户确认后才转为个人记忆，不自动生效。
+
+**记忆反馈（Memory Feedback）**：用户对记忆或候选记忆执行确认、修改、拒绝、停用、删除等动作的追加式记录，用于来源追溯与后续评分。
+
+**临时反馈（Temporary Feedback）**：只对当前任务生效的一次性要求（如「这次先给结论」），不得写入长期记忆。
+
 ## 项目边界（Project Scope）
 
 **项目边界**：以 `project_id` 为唯一隔离列的数据范围，包含项目文献关联、文献分块、知识条目、图谱与任务。所有 Agent 工具调用必须显式携带该隔离条件。

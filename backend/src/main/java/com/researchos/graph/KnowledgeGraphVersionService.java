@@ -14,6 +14,7 @@ import com.researchos.graph.dto.GraphVersionNodeItem;
 import com.researchos.graph.dto.GraphVersionResponse;
 import com.researchos.graph.mapper.KnowledgeGraphVersionMapper;
 import com.researchos.graph.mapper.KnowledgeRelationMapper;
+import com.researchos.graph.projection.GraphProjectionEventPublisher;
 import com.researchos.knowledge.KnowledgeItem;
 import com.researchos.knowledge.mapper.KnowledgeItemMapper;
 import com.researchos.project.ProjectAccessGuard;
@@ -50,19 +51,22 @@ public class KnowledgeGraphVersionService {
     private final ProjectAccessGuard accessGuard;
     private final SysUserMapper userMapper;
     private final AuditService auditService;
+    private final GraphProjectionEventPublisher eventPublisher;
 
     public KnowledgeGraphVersionService(KnowledgeGraphVersionMapper versionMapper,
                                         KnowledgeItemMapper itemMapper,
                                         KnowledgeRelationMapper relationMapper,
                                         ProjectAccessGuard accessGuard,
                                         SysUserMapper userMapper,
-                                        AuditService auditService) {
+                                        AuditService auditService,
+                                        GraphProjectionEventPublisher eventPublisher) {
         this.versionMapper = versionMapper;
         this.itemMapper = itemMapper;
         this.relationMapper = relationMapper;
         this.accessGuard = accessGuard;
         this.userMapper = userMapper;
         this.auditService = auditService;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -267,6 +271,7 @@ public class KnowledgeGraphVersionService {
         Map<String, Object> snapshot = parse(target.getSnapshot());
         List<Map<String, Object>> snapshotNodes = nodesOf(snapshot);
         Map<Long, Long> idMap = new HashMap<>();
+        List<KnowledgeItem> upsertedNodes = new ArrayList<>();
         for (Map<String, Object> node : snapshotNodes) {
             Long oldId = longValue(node.get("id"));
             if (oldId == null) {
@@ -278,6 +283,7 @@ public class KnowledgeGraphVersionService {
                     && projectId.equals(existing.getProjectId());
             if (reusable) {
                 updateNodeFromSnapshot(existing.getId(), node, userId);
+                upsertedNodes.add(itemMapper.selectById(existing.getId()));
                 idMap.put(oldId, oldId);
             } else {
                 KnowledgeItem created = new KnowledgeItem();
@@ -294,6 +300,7 @@ public class KnowledgeGraphVersionService {
                 created.setCreatedBy(userId);
                 created.setUpdatedBy(userId);
                 itemMapper.insert(created);
+                upsertedNodes.add(created);
                 idMap.put(oldId, created.getId());
             }
         }
@@ -305,6 +312,7 @@ public class KnowledgeGraphVersionService {
                         .eq(KnowledgeItem::getProjectId, projectId)
                         .eq(KnowledgeItem::getDeleted, 0L)
                         .eq(KnowledgeItem::getReviewStatus, REVIEW_APPROVED));
+        List<Long> deletedNodeIds = new ArrayList<>();
         for (KnowledgeItem item : currentApproved) {
             if (!preservedNodeIds.contains(item.getId())) {
                 KnowledgeItem patch = new KnowledgeItem();
@@ -312,13 +320,20 @@ public class KnowledgeGraphVersionService {
                 patch.setDeleted(item.getId());
                 patch.setUpdatedBy(userId);
                 itemMapper.updateById(patch);
+                deletedNodeIds.add(item.getId());
             }
         }
 
+        List<KnowledgeRelation> currentApprovedRelations = relationMapper.selectList(
+                new LambdaQueryWrapper<KnowledgeRelation>()
+                        .eq(KnowledgeRelation::getProjectId, projectId)
+                        .eq(KnowledgeRelation::getDeleted, 0L)
+                        .eq(KnowledgeRelation::getReviewStatus, REVIEW_APPROVED));
         relationMapper.update(null, new LambdaUpdateWrapper<KnowledgeRelation>()
                 .eq(KnowledgeRelation::getProjectId, projectId)
                 .eq(KnowledgeRelation::getDeleted, 0L)
                 .set(KnowledgeRelation::getDeleted, versionId));
+        List<KnowledgeRelation> createdRelations = new ArrayList<>();
         for (Map<String, Object> edge : edgesOf(snapshot)) {
             Long source = idMap.get(longValue(edge.get("sourceId")));
             Long targetId = idMap.get(longValue(edge.get("targetId")));
@@ -336,7 +351,17 @@ public class KnowledgeGraphVersionService {
             relation.setCreatedBy(userId);
             relation.setUpdatedBy(userId);
             relationMapper.insert(relation);
+            createdRelations.add(relation);
         }
+
+        GraphProjectionEventPublisher.Batch batch = eventPublisher.batch(projectId);
+        upsertedNodes.forEach(batch::nodeUpsert);
+        deletedNodeIds.forEach(batch::nodeDelete);
+        currentApprovedRelations.forEach(relation -> batch.relationDelete(relation.getId(), projectId,
+                relation.getSourceKnowledgeId(), relation.getTargetKnowledgeId()));
+        createdRelations.forEach(batch::relationUpsert);
+        batch.commit();
+
         auditService.record(userId, "GRAPH_VERSION_RESTORE", "PROJECT", projectId,
                 Map.of("versionId", versionId, "versionNo", target.getVersionNo()));
         return backup;

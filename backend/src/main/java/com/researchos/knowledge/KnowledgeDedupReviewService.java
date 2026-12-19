@@ -8,6 +8,7 @@ import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
 import com.researchos.graph.KnowledgeRelation;
 import com.researchos.graph.mapper.KnowledgeRelationMapper;
+import com.researchos.graph.projection.GraphProjectionEventPublisher;
 import com.researchos.knowledge.dto.KnowledgeDuplicateItem;
 import com.researchos.knowledge.dto.KnowledgeResponse;
 import com.researchos.knowledge.mapper.KnowledgeItemMapper;
@@ -37,17 +38,20 @@ public class KnowledgeDedupReviewService {
     private final KnowledgeService knowledgeService;
     private final ProjectAccessGuard accessGuard;
     private final AuditService auditService;
+    private final GraphProjectionEventPublisher eventPublisher;
 
     public KnowledgeDedupReviewService(KnowledgeItemMapper itemMapper, KnowledgeSourceMapper sourceMapper,
                                        KnowledgeRelationMapper relationMapper,
                                        KnowledgeService knowledgeService,
-                                       ProjectAccessGuard accessGuard, AuditService auditService) {
+                                       ProjectAccessGuard accessGuard, AuditService auditService,
+                                       GraphProjectionEventPublisher eventPublisher) {
         this.itemMapper = itemMapper;
         this.sourceMapper = sourceMapper;
         this.relationMapper = relationMapper;
         this.knowledgeService = knowledgeService;
         this.accessGuard = accessGuard;
         this.auditService = auditService;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -149,6 +153,7 @@ public class KnowledgeDedupReviewService {
         }
 
         List<Long> hiddenRelationIds = new ArrayList<>();
+        List<KnowledgeRelation> hiddenApprovedRelations = new ArrayList<>();
         List<KnowledgeRelation> relations = relationMapper.selectList(
                 new LambdaQueryWrapper<KnowledgeRelation>()
                         .eq(KnowledgeRelation::getProjectId, duplicate.getProjectId())
@@ -160,6 +165,9 @@ public class KnowledgeDedupReviewService {
                     .eq(KnowledgeRelation::getId, relation.getId())
                     .set(KnowledgeRelation::getDeleted, relation.getId()));
             hiddenRelationIds.add(relation.getId());
+            if ("APPROVED".equals(relation.getReviewStatus())) {
+                hiddenApprovedRelations.add(relation);
+            }
         }
 
         Map<String, Object> meta = new LinkedHashMap<>();
@@ -172,6 +180,12 @@ public class KnowledgeDedupReviewService {
         patch.setDeleted(knowledgeId);
         patch.setUpdatedBy(userId);
         itemMapper.updateById(patch);
+
+        GraphProjectionEventPublisher.Batch batch = eventPublisher.batch(duplicate.getProjectId());
+        batch.nodeDelete(knowledgeId);
+        hiddenApprovedRelations.forEach(relation -> batch.relationDelete(relation.getId(),
+                duplicate.getProjectId(), relation.getSourceKnowledgeId(), relation.getTargetKnowledgeId()));
+        batch.commit();
 
         auditService.record(userId, "KNOWLEDGE_DEDUP_MERGE", "KNOWLEDGE", knowledgeId,
                 Map.of("canonicalId", canonicalId, "movedSources", movedSourceIds.size(),
@@ -212,6 +226,7 @@ public class KnowledgeDedupReviewService {
         Long canonicalId = item.getDuplicateOfId();
 
         Map<?, ?> meta = JsonUtils.fromJson(item.getDedupMergeMeta(), Map.class);
+        List<Long> restoredRelationIds = new ArrayList<>();
         if (meta != null) {
             for (Long sourceId : longList(meta.get("sourceIds"))) {
                 LambdaUpdateWrapper<KnowledgeSource> wrapper = new LambdaUpdateWrapper<KnowledgeSource>()
@@ -223,10 +238,13 @@ public class KnowledgeDedupReviewService {
                 sourceMapper.update(null, wrapper);
             }
             for (Long relationId : longList(meta.get("relationIds"))) {
-                relationMapper.update(null, new LambdaUpdateWrapper<KnowledgeRelation>()
+                int restored = relationMapper.update(null, new LambdaUpdateWrapper<KnowledgeRelation>()
                         .eq(KnowledgeRelation::getId, relationId)
                         .eq(KnowledgeRelation::getDeleted, relationId)
                         .set(KnowledgeRelation::getDeleted, 0L));
+                if (restored > 0) {
+                    restoredRelationIds.add(relationId);
+                }
             }
         }
 
@@ -236,6 +254,16 @@ public class KnowledgeDedupReviewService {
                 .set(KnowledgeItem::getDedupStatus, "CONFIRMED_DUP")
                 .set(KnowledgeItem::getDedupMergeMeta, null)
                 .set(KnowledgeItem::getUpdatedBy, userId));
+        GraphProjectionEventPublisher.Batch batch = eventPublisher.batch(item.getProjectId());
+        batch.nodeUpsert(itemMapper.selectById(knowledgeId));
+        for (Long relationId : restoredRelationIds) {
+            KnowledgeRelation restored = relationMapper.selectById(relationId);
+            if (restored != null && "APPROVED".equals(restored.getReviewStatus())
+                    && (restored.getDeleted() == null || restored.getDeleted() == 0L)) {
+                batch.relationUpsert(restored);
+            }
+        }
+        batch.commit();
         auditService.record(userId, "KNOWLEDGE_DEDUP_UNDO", "KNOWLEDGE", knowledgeId,
                 Map.of("canonicalId", canonicalId == null ? 0L : canonicalId));
         return knowledgeService.get(knowledgeId, userId, roleCode);

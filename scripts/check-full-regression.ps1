@@ -339,45 +339,8 @@ $notified = @($notifications.Body.data.records | Where-Object { $_.businessType 
 Check '举报人收到处理通知' ($notifications.Status -eq 200 -and $notified.Count -ge 1) ("count={0}" -f $notified.Count)
 
 # ---------------------------------------------------------------------------
-# 7) 定向分享：EDIT / VIEW / 撤销
+# 7) 定向分享、科研小组、科研资产已按开发规则 §11 删除，不再探测（禁止恢复）
 # ---------------------------------------------------------------------------
-Write-Host ''
-Write-Host '-- 定向分享 --' -ForegroundColor Cyan
-$shareEdit = Send-Json -Method 'POST' -Path '/api/v1/shares' -Token $aToken -Body @{ resourceType = 'KNOWLEDGE_GRAPH'; resourceId = $aProjectId; targetUserId = $adminId; permission = 'EDIT'; note = '全流程 EDIT' }
-$shareEditId = $shareEdit.Body.data.id
-Check '创建 EDIT 分享成功' ($shareEdit.Status -eq 200 -and $shareEditId) ("status={0} id={1}" -f $shareEdit.Status, $shareEditId)
-
-$editGraph = Send-Json -Method 'GET' -Path "/api/v1/shares/$shareEditId/graph" -Token $adminToken
-Check '接收方打开共享图谱可编辑' ($editGraph.Status -eq 200 -and $editGraph.Body.data.editable -eq $true) ("editable={0} nodes={1}" -f $editGraph.Body.data.editable, @($editGraph.Body.data.nodes).Count)
-
-$sharedNode = Send-Json -Method 'POST' -Path "/api/v1/shares/$shareEditId/graph/nodes" -Token $adminToken -Body @{ title = '共享编辑节点'; content = '由接收方在共享图谱中创建'; knowledgeType = 'CONCEPT' }
-Check 'EDIT 权限可新增节点' ($sharedNode.Status -eq 200) ("status={0}" -f $sharedNode.Status)
-
-$shareView = Send-Json -Method 'POST' -Path '/api/v1/shares' -Token $aToken -Body @{ resourceType = 'KNOWLEDGE_GRAPH'; resourceId = $aProjectId; targetUserId = $adminId; permission = 'VIEW'; note = '全流程 VIEW' }
-$shareViewId = $shareView.Body.data.id
-Check '创建 VIEW 分享成功' ($shareView.Status -eq 200 -and $shareViewId) ("status={0}" -f $shareView.Status)
-
-$viewGraph = Send-Json -Method 'GET' -Path "/api/v1/shares/$shareViewId/graph" -Token $adminToken
-Check 'VIEW 分享只读可打开' ($viewGraph.Status -eq 200 -and $viewGraph.Body.data.editable -eq $false) ("editable={0}" -f $viewGraph.Body.data.editable)
-
-$viewWrite = Send-Json -Method 'POST' -Path "/api/v1/shares/$shareViewId/graph/nodes" -Token $adminToken -Body @{ title = '越权节点'; content = '只读分享不应允许写入'; knowledgeType = 'CONCEPT' }
-Check 'VIEW 权限写入被拒 403' ($viewWrite.Status -eq 403) ("status={0} code={1}" -f $viewWrite.Status, $viewWrite.Body.code)
-
-$expired = Send-Json -Method 'POST' -Path '/api/v1/shares' -Token $aToken -Body @{ resourceType = 'KNOWLEDGE_GRAPH'; resourceId = $aProjectId; targetUserId = $adminId; permission = 'VIEW'; expiresAt = '2020-01-01T00:00:00' }
-Check '过期有效期分享被拒 400' ($expired.Status -eq 400) ("status={0} code={1}" -f $expired.Status, $expired.Body.code)
-
-$ghostShare = Send-Json -Method 'POST' -Path '/api/v1/shares' -Token $aToken -Body @{ resourceType = 'KNOWLEDGE_GRAPH'; resourceId = $aProjectId; targetUserId = 999999999; permission = 'VIEW' }
-Check '分享给不存在用户被拒 404' ($ghostShare.Status -eq 404) ("status={0} code={1}" -f $ghostShare.Status, $ghostShare.Body.code)
-
-$badRevoke = Send-Json -Method 'DELETE' -Path "/api/v1/shares/$shareEditId" -Token $bToken
-Check '非发起人撤销分享被拒 403' ($badRevoke.Status -eq 403) ("status={0} code={1}" -f $badRevoke.Status, $badRevoke.Body.code)
-
-$revoke = Send-Json -Method 'DELETE' -Path "/api/v1/shares/$shareEditId" -Token $aToken
-Check '发起人撤销分享成功' ($revoke.Status -eq 200) ("status={0}" -f $revoke.Status)
-$afterRevoke = Send-Json -Method 'GET' -Path "/api/v1/shares/$shareEditId/graph" -Token $adminToken
-Check '撤销后共享图谱不可访问' ($afterRevoke.Status -eq 404) ("status={0} code={1}" -f $afterRevoke.Status, $afterRevoke.Body.code)
-$null = Send-Json -Method 'DELETE' -Path "/api/v1/shares/$shareViewId" -Token $aToken
-
 # ---------------------------------------------------------------------------
 # 8) 配额与支付（沙箱 + 幂等）
 # ---------------------------------------------------------------------------
@@ -459,17 +422,6 @@ Check '未登录读取通知返回 401' ($unauthNotify.Status -eq 401) ("status=
 Write-Host ''
 Write-Host '-- 新增模块探活 --' -ForegroundColor Cyan
 Write-Host ("  INFO  探活项目 {0}，用户 A={1} B={2}" -f $aProjectId, $userAId, $userBId) -ForegroundColor Yellow
-$discover = Send-Json -Method 'GET' -Path '/api/v1/groups/discover?pageNum=1&pageSize=5' -Token $bToken
-Check '科研小组发现可用' ($discover.Status -eq 200) ("status={0}" -f $discover.Status)
-$groupsMine = Send-Json -Method 'GET' -Path '/api/v1/groups/mine' -Token $bToken
-Check '我的小组可用' ($groupsMine.Status -eq 200) ("status={0}" -f $groupsMine.Status)
-
-foreach ($asset in @('ideas', 'datasets', 'models', 'experiments', 'achievements')) {
-    # 用 ${} 界定变量名，避免 PowerShell 把 $asset?pageNum 当成同一个变量
-    $assetUrl = "/api/v1/projects/$aProjectId/${asset}?pageNum=1&pageSize=5"
-    $r = Send-Json -Method 'GET' -Path $assetUrl -Token $aToken
-    Check ("科研资产 " + $asset + " 可用") ($r.Status -eq 200) ("status={0}" -f $r.Status)
-}
 $gaps = Send-Json -Method 'GET' -Path "/api/v1/projects/$aProjectId/research-gaps?pageNum=1&pageSize=5" -Token $aToken
 Check '科研空白列表可用' ($gaps.Status -eq 200) ("status={0}" -f $gaps.Status)
 $gapsCross = Send-Json -Method 'GET' -Path "/api/v1/projects/$aProjectId/research-gaps" -Token $bToken

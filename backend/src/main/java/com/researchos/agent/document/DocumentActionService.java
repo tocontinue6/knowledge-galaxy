@@ -115,7 +115,7 @@ public class DocumentActionService {
         String question = resolveQuestion(request.question());
         RunContext context = new RunContext(null, request.paperId(), pageFrom, pageTo,
                 selection.text().trim(), null, null, null, null, null, null, null,
-                selection.paragraphIndex(), selection.charOffset(), selection.titlePath(), null);
+                selection.paragraphIndex(), selection.charOffset(), selection.titlePath(), null, null);
         SendMessageResponse message = chatService.startSelectionAsk(conversation, question, userId,
                 roleCode, request.modelProfileId(), JsonUtils.toJson(context));
 
@@ -161,12 +161,13 @@ public class DocumentActionService {
             return new DocumentActionResponse(null, null, "COMPLETED", false, true, cached.getId());
         }
 
-        TaskRecord task = taskService.createSummaryTask(userId, request.paperId(), modelProfileId);
+        TaskRecord task = taskService.createSummaryTask(userId, request.projectId(), request.paperId(),
+                modelProfileId);
         AgentRun run = agentRunService.createRun(request.projectId(), null, userId, SUMMARY_AGENT_TYPE,
                 modelProfileId, SUMMARY_INPUT);
         agentRunService.bindTask(run.getId(), task.getId());
         RunContext context = new RunContext(null, request.paperId(), null, null, null, task.getId(),
-                null, glossaryVersion, null, null, null, null, null, null, null, null);
+                null, glossaryVersion, null, null, null, null, null, null, null, null, null);
         agentRunService.saveContext(run.getId(), JsonUtils.toJson(context));
         agentRunService.markRunning(run.getId(), "TASK_QUEUED");
         detail.put("taskId", task.getId());
@@ -244,7 +245,7 @@ public class DocumentActionService {
                 LINKS_AGENT_TYPE, modelProfileId, LINKS_INPUT);
         agentRunService.bindTask(run.getId(), task.getId());
         RunContext context = new RunContext(null, request.paperId(), null, null, null,
-                task.getId(), null, null, null, null, null, null, null, null, null, null);
+                task.getId(), null, null, null, null, null, null, null, null, null, null, null);
         agentRunService.saveContext(run.getId(), JsonUtils.toJson(context));
         agentRunService.markRunning(run.getId(), "TASK_QUEUED");
         Map<String, Object> detail = new LinkedHashMap<>();

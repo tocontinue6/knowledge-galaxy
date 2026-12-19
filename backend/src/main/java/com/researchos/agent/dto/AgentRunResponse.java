@@ -19,5 +19,7 @@ public record AgentRunResponse(Long runId, Long conversationId, Long projectId, 
                                List<GlossaryHitResponse> glossaryHits,
                                RunArtifactResponse artifact,
                                /** 计划、证据与结论依据：来自 context_json 的轨迹快照 */
-                               Object plan, Object evidence, Object claims) {
+                               Object plan, Object evidence, Object claims,
+                               /** 本次注入使用的记忆编号列表（只存 ID，不返回记忆全文） */
+                               List<Long> memoryIds) {
 }

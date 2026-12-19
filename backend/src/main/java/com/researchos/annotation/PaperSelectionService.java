@@ -13,6 +13,8 @@ import com.researchos.knowledge.dto.KnowledgeSourceInput;
 import com.researchos.literature.PaperService;
 import com.researchos.literature.ProjectPaper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
+import com.researchos.memory.dto.MemoryInjection;
+import com.researchos.memory.service.MemoryContextService;
 import com.researchos.model.ModelClient;
 import com.researchos.model.PromptTemplates;
 import com.researchos.observability.ModelCallContext;
@@ -50,11 +52,13 @@ public class PaperSelectionService {
     private final PromptTemplates promptTemplates;
     private final AuditService auditService;
     private final QuotaService quotaService;
+    private final MemoryContextService memoryContextService;
 
     public PaperSelectionService(ProjectAccessGuard accessGuard, PaperService paperService,
                                  ProjectPaperMapper projectPaperMapper, KnowledgeService knowledgeService,
                                  ModelClient modelClient, PromptTemplates promptTemplates,
-                                 AuditService auditService, QuotaService quotaService) {
+                                 AuditService auditService, QuotaService quotaService,
+                                 MemoryContextService memoryContextService) {
         this.accessGuard = accessGuard;
         this.paperService = paperService;
         this.projectPaperMapper = projectPaperMapper;
@@ -63,6 +67,7 @@ public class PaperSelectionService {
         this.promptTemplates = promptTemplates;
         this.auditService = auditService;
         this.quotaService = quotaService;
+        this.memoryContextService = memoryContextService;
     }
 
     /**
@@ -84,7 +89,13 @@ public class PaperSelectionService {
         }
         quotaService.consume(userId, "PAPER_SELECTION_" + action, 1, "阅读器选中文本 AI");
 
-        String userPrompt = buildUserPrompt(action, request.pageNumber(), selectedText, question);
+        // 文档动作只注入回答与科研偏好（翻译仅注入表达偏好）；同时带上本人对该文献的阅读批注参考
+        Long projectId = resolveProjectId(paperId, userId, roleCode);
+        String memoryTaskType = "TRANSLATE".equals(action) ? "TRANSLATE" : "SELECTION_ASK";
+        MemoryInjection memory = memoryContextService.assemble(userId, projectId, memoryTaskType);
+        String annotationBlock = memoryContextService.annotationBlock(userId, paperId);
+        String userPrompt = buildUserPrompt(action, request.pageNumber(), selectedText, question,
+                memory.block(), annotationBlock);
         ModelCallContext.open(userId, null, null, "SELECTION_ASK");
         String raw;
         try {
@@ -153,15 +164,40 @@ public class PaperSelectionService {
         return upper;
     }
 
-    private String buildUserPrompt(String action, Integer pageNumber, String selectedText, String question) {
+    private String buildUserPrompt(String action, Integer pageNumber, String selectedText, String question,
+                                   String memoryBlock, String annotationBlock) {
         StringBuilder builder = new StringBuilder();
         builder.append("页码：").append(pageNumber == null ? "未知" : pageNumber).append('\n');
         builder.append("处理方式：").append(action).append('\n');
         if (question != null && !question.isEmpty()) {
             builder.append("用户问题：").append(question).append('\n');
         }
+        if (memoryBlock != null && !memoryBlock.isBlank()) {
+            builder.append(memoryBlock).append('\n');
+        }
+        if (annotationBlock != null && !annotationBlock.isBlank()) {
+            builder.append(annotationBlock).append('\n');
+        }
         builder.append("选中文本：\n").append(selectedText);
         return builder.toString();
+    }
+
+    /** 解析当前文献所属且当前用户可访问的项目；无项目上下文时只注入全局记忆 */
+    private Long resolveProjectId(Long paperId, Long userId, String roleCode) {
+        List<ProjectPaper> links = projectPaperMapper.selectList(new LambdaQueryWrapper<ProjectPaper>()
+                .eq(ProjectPaper::getPaperId, paperId)
+                .eq(ProjectPaper::getDeleted, 0L)
+                .orderByAsc(ProjectPaper::getId)
+                .last("LIMIT 5"));
+        for (ProjectPaper link : links) {
+            try {
+                accessGuard.require(link.getProjectId(), userId, roleCode);
+                return link.getProjectId();
+            } catch (BusinessException ignored) {
+                // 非本人可访问的项目跳过，避免跨项目注入记忆
+            }
+        }
+        return null;
     }
 
     /** 标题兜底：取选中文本首段前 24 字，避免生成空标题 */

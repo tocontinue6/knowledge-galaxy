@@ -339,6 +339,13 @@ mysql -h 127.0.0.1 -u researchos -p research_os_prod < research_os_dev-xxxx.sql
 
 建议再加一条清理策略（只保留最近 14 天）。
 
+### 8.3 Neo4j 投影与个人记忆运维
+
+- Neo4j 5.26 Community 部署在 `deploy/neo4j`（Compose + 约束/索引脚本），仅绑定 `127.0.0.1`；详细启动与检查见 `deploy/neo4j/docker-compose.yml` 与 [运行手册](./运行手册.md)。
+- 日常运维、监控指标、回退顺序、备份恢复与演练统一见 [运行手册](./运行手册.md)：`scripts/check-ops.ps1`（巡检）、`scripts/backup-neo4j.ps1` / `scripts/restore-neo4j.ps1`（Neo4j 备份恢复）、`scripts/drill-p8-recovery.ps1`（备份与故障演练）。
+- Neo4j 只是派生查询层，备份目录 `deploy/neo4j/backups` 与 `database/backup/{env}` 均不入库；丢失后优先按运行手册 §5.4 从 MySQL 全量重建。
+- 个人记忆（`biz_user_memory / biz_memory_candidate / biz_memory_feedback`，V29）只按 `user_id` 隔离，只影响表达与工作习惯，不进入知识图谱、证据包与引用；生产备份随 MySQL 一并覆盖。
+
 ---
 
 ## 9. 上线自检清单

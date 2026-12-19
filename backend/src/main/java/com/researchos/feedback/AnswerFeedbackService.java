@@ -11,6 +11,7 @@ import com.researchos.feedback.dto.AnswerFeedbackRequest;
 import com.researchos.feedback.dto.AnswerFeedbackResponse;
 import com.researchos.feedback.dto.FeedbackSummary;
 import com.researchos.feedback.mapper.AnswerFeedbackMapper;
+import com.researchos.memory.service.MemoryExtractionService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,12 +33,15 @@ public class AnswerFeedbackService {
     private final AnswerFeedbackMapper feedbackMapper;
     private final MessageMapper messageMapper;
     private final ConversationMapper conversationMapper;
+    private final MemoryExtractionService memoryExtractionService;
 
     public AnswerFeedbackService(AnswerFeedbackMapper feedbackMapper, MessageMapper messageMapper,
-                                 ConversationMapper conversationMapper) {
+                                 ConversationMapper conversationMapper,
+                                 MemoryExtractionService memoryExtractionService) {
         this.feedbackMapper = feedbackMapper;
         this.messageMapper = messageMapper;
         this.conversationMapper = conversationMapper;
+        this.memoryExtractionService = memoryExtractionService;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -55,6 +59,8 @@ public class AnswerFeedbackService {
             patch.setRating(request.rating());
             patch.setComment(comment);
             feedbackMapper.updateById(patch);
+            // 评论含长期偏好信号时提炼候选记忆（规则提炼，只写候选表）
+            memoryExtractionService.extractFromFeedback(userId, existing.get(0).getId(), comment);
             return toResponse(feedbackMapper.selectById(existing.get(0).getId()));
         }
         AnswerFeedback row = new AnswerFeedback();
@@ -66,6 +72,7 @@ public class AnswerFeedbackService {
         row.setComment(comment);
         row.setDeleted(0L);
         feedbackMapper.insert(row);
+        memoryExtractionService.extractFromFeedback(userId, row.getId(), comment);
         return toResponse(row);
     }
 

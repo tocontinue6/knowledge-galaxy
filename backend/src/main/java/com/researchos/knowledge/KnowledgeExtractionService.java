@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
+import com.researchos.graph.projection.GraphProjectionEventPublisher;
 import com.researchos.knowledge.mapper.KnowledgeItemMapper;
 import com.researchos.knowledge.mapper.KnowledgeSourceMapper;
 import com.researchos.literature.Paper;
@@ -51,13 +52,15 @@ public class KnowledgeExtractionService {
     private final PromptTemplates promptTemplates;
     private final TaskService taskService;
     private final EffectiveModelResolver modelResolver;
+    private final GraphProjectionEventPublisher eventPublisher;
 
     public KnowledgeExtractionService(ProjectAccessGuard accessGuard, PaperService paperService,
                                       PaperMapper paperMapper, ProjectPaperMapper projectPaperMapper,
                                       KnowledgeItemMapper itemMapper, KnowledgeSourceMapper sourceMapper,
                                       LiteratureAnalysisService analysisService,
                                       PromptTemplates promptTemplates, TaskService taskService,
-                                      EffectiveModelResolver modelResolver) {
+                                      EffectiveModelResolver modelResolver,
+                                      GraphProjectionEventPublisher eventPublisher) {
         this.accessGuard = accessGuard;
         this.paperService = paperService;
         this.paperMapper = paperMapper;
@@ -68,6 +71,7 @@ public class KnowledgeExtractionService {
         this.promptTemplates = promptTemplates;
         this.taskService = taskService;
         this.modelResolver = modelResolver;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -139,6 +143,7 @@ public class KnowledgeExtractionService {
 
         int created = 0;
         List<Long> createdIds = new ArrayList<>();
+        List<KnowledgeItem> createdItems = new ArrayList<>();
         Set<String> seenTitles = new HashSet<>();
         for (Map<String, Object> node : items) {
             String title = stringValue(node.get("title"));
@@ -171,8 +176,12 @@ public class KnowledgeExtractionService {
             insertSources(item.getId(), paperId, node.get("sources"),
                     stringValue(node.get("evidenceType")), confidence);
             createdIds.add(item.getId());
+            createdItems.add(item);
             created++;
         }
+        GraphProjectionEventPublisher.Batch batch = eventPublisher.batch(projectId);
+        createdItems.forEach(batch::nodeUpsert);
+        batch.commit();
         log.info("候选知识抽取完成 paperId={} created={}", paperId, created);
         return new ExtractionResult(createdIds, created);
     }

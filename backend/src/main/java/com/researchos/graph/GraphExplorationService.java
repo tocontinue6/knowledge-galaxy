@@ -107,7 +107,14 @@ public class GraphExplorationService {
         GraphPathFinder.Result result = GraphPathFinder.find(
                 sourceId, targetId, relations, depth, pathLimit);
         Map<Long, Paper> papers = projectPapers(projectId);
+        return assemblePaths(sourceId, targetId, depth, result, itemMap, papers);
+    }
 
+    /** 按给定路径搜索结果组装响应；Neo4j 实现复用同一组装口径 */
+    public GraphPathExploreResponse assemblePaths(Long sourceId, Long targetId, int depth,
+                                                  GraphPathFinder.Result result,
+                                                  Map<Long, KnowledgeItem> itemMap,
+                                                  Map<Long, Paper> papers) {
         Set<Long> nodeIds = new LinkedHashSet<>();
         nodeIds.add(sourceId);
         nodeIds.add(targetId);
@@ -140,6 +147,13 @@ public class GraphExplorationService {
 
         Map<Long, KnowledgeItem> itemMap = itemsById(projectId);
         List<KnowledgeRelation> relations = approvedRelations(projectId, itemMap.keySet());
+        return buildCrossPaper(projectId, focal, itemMap, relations);
+    }
+
+    /** 按给定的直接关系集合组装跨论文分组；Neo4j 实现复用同一分组与证据口径 */
+    public CrossPaperExploreResponse buildCrossPaper(Long projectId, KnowledgeItem focal,
+                                                     Map<Long, KnowledgeItem> itemMap,
+                                                     List<KnowledgeRelation> relations) {
         List<KnowledgeRelation> direct = relations.stream()
                 .filter(relation -> focal.getId().equals(relation.getSourceKnowledgeId())
                         || focal.getId().equals(relation.getTargetKnowledgeId()))
@@ -319,7 +333,7 @@ public class GraphExplorationService {
                 relation.getEvidencePage(), relation.getEvidenceChunkId());
     }
 
-    private Map<Long, KnowledgeItem> itemsById(Long projectId) {
+    public Map<Long, KnowledgeItem> itemsById(Long projectId) {
         List<KnowledgeItem> items = itemMapper.selectList(new LambdaQueryWrapper<KnowledgeItem>()
                 .eq(KnowledgeItem::getProjectId, projectId)
                 .eq(KnowledgeItem::getDeleted, 0L)
@@ -359,7 +373,7 @@ public class GraphExplorationService {
     }
 
     /** 只返回当前项目仍关联、未删除的文献，防止跨项目泄露标题 */
-    private Map<Long, Paper> projectPapers(Long projectId) {
+    public Map<Long, Paper> projectPapers(Long projectId) {
         List<ProjectPaper> links = projectPaperMapper.selectList(
                 new LambdaQueryWrapper<ProjectPaper>()
                         .eq(ProjectPaper::getProjectId, projectId)
@@ -380,7 +394,7 @@ public class GraphExplorationService {
         return papers;
     }
 
-    private KnowledgeItem requireKnowledgeInProject(Long knowledgeId, Long projectId) {
+    public KnowledgeItem requireKnowledgeInProject(Long knowledgeId, Long projectId) {
         KnowledgeItem item = itemMapper.selectById(knowledgeId);
         if (item == null || (item.getDeleted() != null && item.getDeleted() != 0L)) {
             throw new BusinessException(ResultCode.NOT_FOUND, "知识条目不存在或已删除");

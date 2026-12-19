@@ -19,6 +19,7 @@ import com.researchos.conversation.mapper.MessageMapper;
 import com.researchos.knowledge.KnowledgeService;
 import com.researchos.knowledge.dto.KnowledgeResponse;
 import com.researchos.knowledge.dto.KnowledgeSourceInput;
+import com.researchos.memory.service.MemoryExtractionService;
 import com.researchos.model.EffectiveModelResolver;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -50,13 +51,15 @@ public class ChatService {
     private final ThreadPoolTaskExecutor agentExecutor;
     private final AuditService auditService;
     private final EffectiveModelResolver modelResolver;
+    private final MemoryExtractionService memoryExtractionService;
 
     public ChatService(ConversationService conversationService, ConversationMapper conversationMapper,
                        MessageMapper messageMapper, AgentRunService agentRunService,
                        AgentOrchestrator orchestrator, IntentDetector intentDetector,
                        KnowledgeService knowledgeService, CitationService citationService,
                        @Qualifier("agentExecutor") ThreadPoolTaskExecutor agentExecutor,
-                       AuditService auditService, EffectiveModelResolver modelResolver) {
+                       AuditService auditService, EffectiveModelResolver modelResolver,
+                       MemoryExtractionService memoryExtractionService) {
         this.conversationService = conversationService;
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
@@ -68,6 +71,7 @@ public class ChatService {
         this.agentExecutor = agentExecutor;
         this.auditService = auditService;
         this.modelResolver = modelResolver;
+        this.memoryExtractionService = memoryExtractionService;
     }
 
     public SendMessageResponse send(Long conversationId, Long userId, String roleCode,
@@ -78,6 +82,9 @@ public class ChatService {
                 conversation.getProjectId(), request.modelProfileId());
         String content = request.content().trim();
         Message userMessage = insertMessage(conversationId, "USER", content, "COMPLETED", null, null);
+        // 候选记忆规则提炼：只写候选表，需用户确认后才生效，失败不影响发送
+        memoryExtractionService.extractFromChat(userId, conversation.getProjectId(),
+                userMessage.getId(), content);
         return startRun(conversation, userMessage, null, userId, roleCode, modelProfileId);
     }
 

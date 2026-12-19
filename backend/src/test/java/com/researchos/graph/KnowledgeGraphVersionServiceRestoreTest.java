@@ -8,6 +8,7 @@ import com.researchos.common.util.JsonUtils;
 import com.researchos.graph.dto.GraphVersionResponse;
 import com.researchos.graph.mapper.KnowledgeGraphVersionMapper;
 import com.researchos.graph.mapper.KnowledgeRelationMapper;
+import com.researchos.graph.projection.GraphProjectionEventPublisher;
 import com.researchos.knowledge.KnowledgeItem;
 import com.researchos.knowledge.mapper.KnowledgeItemMapper;
 import com.researchos.project.ProjectAccessGuard;
@@ -62,6 +63,10 @@ class KnowledgeGraphVersionServiceRestoreTest {
     private SysUserMapper userMapper;
     @Mock
     private AuditService auditService;
+    @Mock
+    private GraphProjectionEventPublisher eventPublisher;
+    @Mock
+    private GraphProjectionEventPublisher.Batch eventBatch;
 
     private KnowledgeGraphVersionService service;
 
@@ -79,7 +84,8 @@ class KnowledgeGraphVersionServiceRestoreTest {
     @BeforeEach
     void setUp() {
         service = new KnowledgeGraphVersionService(versionMapper, itemMapper, relationMapper,
-                accessGuard, userMapper, auditService);
+                accessGuard, userMapper, auditService, eventPublisher);
+        Mockito.when(eventPublisher.batch(Mockito.anyLong())).thenReturn(eventBatch);
     }
 
     @Test

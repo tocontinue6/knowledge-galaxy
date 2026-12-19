@@ -7,6 +7,9 @@ import com.researchos.audit.AuditService;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.PageResult;
 import com.researchos.common.result.ResultCode;
+import com.researchos.graph.projection.GraphProjectionEventPublisher;
+import com.researchos.knowledge.KnowledgeItem;
+import com.researchos.knowledge.mapper.KnowledgeItemMapper;
 import com.researchos.model.ModelProfileService;
 import com.researchos.project.dto.ProjectCreateRequest;
 import com.researchos.project.dto.ProjectOverviewResponse;
@@ -41,16 +44,22 @@ public class ProjectService {
     private final ProjectAccessGuard accessGuard;
     private final AuditService auditService;
     private final ModelProfileService modelProfileService;
+    private final KnowledgeItemMapper knowledgeItemMapper;
+    private final GraphProjectionEventPublisher eventPublisher;
 
     public ProjectService(ProjectMapper projectMapper, ProjectCascadeMapper cascadeMapper,
                           ProjectStatsMapper statsMapper, ProjectAccessGuard accessGuard,
-                          AuditService auditService, ModelProfileService modelProfileService) {
+                          AuditService auditService, ModelProfileService modelProfileService,
+                          KnowledgeItemMapper knowledgeItemMapper,
+                          GraphProjectionEventPublisher eventPublisher) {
         this.projectMapper = projectMapper;
         this.cascadeMapper = cascadeMapper;
         this.statsMapper = statsMapper;
         this.accessGuard = accessGuard;
         this.auditService = auditService;
         this.modelProfileService = modelProfileService;
+        this.knowledgeItemMapper = knowledgeItemMapper;
+        this.eventPublisher = eventPublisher;
     }
 
     public PageResult<ProjectResponse> list(Long userId, String status, String keyword, int pageNum, int pageSize) {
@@ -146,6 +155,11 @@ public class ProjectService {
     public void delete(Long projectId, Long userId, String roleCode) {
         accessGuard.require(projectId, userId, roleCode);
 
+        List<Long> knowledgeIds = knowledgeItemMapper.selectList(new LambdaQueryWrapper<KnowledgeItem>()
+                        .eq(KnowledgeItem::getProjectId, projectId)
+                        .eq(KnowledgeItem::getDeleted, 0L))
+                .stream().map(KnowledgeItem::getId).toList();
+
         cascadeMapper.softDeleteKnowledgeSources(projectId);
         cascadeMapper.softDeleteKnowledge(projectId);
         cascadeMapper.softDeleteFiles(projectId);
@@ -158,6 +172,9 @@ public class ProjectService {
                 .eq(Project::getId, projectId)
                 .set(Project::getDeleted, projectId)
                 .set(Project::getUpdatedBy, userId));
+        GraphProjectionEventPublisher.Batch batch = eventPublisher.batch(projectId);
+        knowledgeIds.forEach(batch::nodeDelete);
+        batch.commit();
         log.info("项目已软删除 projectId={} userId={}", projectId, userId);
         auditService.record(userId, "PROJECT_DELETE", "PROJECT", projectId, Map.of("cascade", true));
     }

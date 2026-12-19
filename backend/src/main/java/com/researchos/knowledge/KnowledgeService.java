@@ -10,6 +10,7 @@ import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
 import com.researchos.correction.AiCorrectionHistoryService;
 import com.researchos.correction.dto.CorrectionHistoryResponse;
+import com.researchos.graph.projection.GraphProjectionEventPublisher;
 import com.researchos.knowledge.dto.BatchReviewRequest;
 import com.researchos.knowledge.dto.BatchReviewResponse;
 import com.researchos.knowledge.dto.KnowledgeCreateRequest;
@@ -53,11 +54,13 @@ public class KnowledgeService {
     private final ProjectAccessGuard accessGuard;
     private final AuditService auditService;
     private final AiCorrectionHistoryService correctionHistoryService;
+    private final GraphProjectionEventPublisher eventPublisher;
 
     public KnowledgeService(KnowledgeItemMapper itemMapper, KnowledgeSourceMapper sourceMapper,
                             ProjectMapper projectMapper, ProjectPaperMapper projectPaperMapper,
                             ProjectAccessGuard accessGuard, AuditService auditService,
-                            AiCorrectionHistoryService correctionHistoryService) {
+                            AiCorrectionHistoryService correctionHistoryService,
+                            GraphProjectionEventPublisher eventPublisher) {
         this.itemMapper = itemMapper;
         this.sourceMapper = sourceMapper;
         this.projectMapper = projectMapper;
@@ -65,6 +68,7 @@ public class KnowledgeService {
         this.accessGuard = accessGuard;
         this.auditService = auditService;
         this.correctionHistoryService = correctionHistoryService;
+        this.eventPublisher = eventPublisher;
     }
 
     public PageResult<KnowledgeResponse> listByProject(Long projectId, Long userId, String roleCode,
@@ -125,12 +129,14 @@ public class KnowledgeService {
 
         // 人工提供的来源证据视为用户已确认，直接 APPROVED；AI 生成的证据必须单独审核
         insertSources(item.getId(), projectId, request.sources(), userId, "APPROVED");
+        eventPublisher.publishNodeUpsert(item);
         return toResponse(itemMapper.selectById(item.getId()), listSources(item.getId()));
     }
 
     /**
      * 供对话助手保存回答/笔记使用：默认进入待审核，来源证据由调用方校验后传入。
      */
+    @Transactional(rollbackFor = Exception.class)
     public KnowledgeResponse createDraft(Long projectId, Long userId, String roleCode, String title,
                                          String content, String knowledgeType, String sourceType,
                                          List<KnowledgeSourceInput> sources) {
@@ -150,9 +156,11 @@ public class KnowledgeService {
         item.setUpdatedBy(userId);
         itemMapper.insert(item);
         insertSources(item.getId(), projectId, sources, userId, "PENDING");
+        eventPublisher.publishNodeUpsert(item);
         return toResponse(itemMapper.selectById(item.getId()), listSources(item.getId()));
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public KnowledgeResponse update(Long knowledgeId, Long userId, String roleCode, KnowledgeUpdateRequest request) {
         KnowledgeItem before = requireAccessible(knowledgeId, userId, roleCode);
         KnowledgeItem patch = new KnowledgeItem();
@@ -177,6 +185,7 @@ public class KnowledgeService {
                 userId);
         auditService.record(userId, "KNOWLEDGE_CORRECT", "KNOWLEDGE", knowledgeId,
                 Map.of("note", historyNote));
+        eventPublisher.publishNodeUpsert(after);
         return toResponse(after, listSources(knowledgeId));
     }
 
@@ -189,7 +198,7 @@ public class KnowledgeService {
 
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long knowledgeId, Long userId, String roleCode) {
-        requireAccessible(knowledgeId, userId, roleCode);
+        KnowledgeItem item = requireAccessible(knowledgeId, userId, roleCode);
         KnowledgeItem patch = new KnowledgeItem();
         patch.setId(knowledgeId);
         patch.setDeleted(knowledgeId);
@@ -199,8 +208,10 @@ public class KnowledgeService {
                 .eq(KnowledgeSource::getKnowledgeId, knowledgeId)
                 .eq(KnowledgeSource::getDeleted, 0L)
                 .set(KnowledgeSource::getDeleted, knowledgeId));
+        eventPublisher.publishNodeDelete(item.getProjectId(), knowledgeId);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public KnowledgeResponse approve(Long knowledgeId, Long userId, String roleCode, String note) {
         return review(knowledgeId, userId, roleCode, "APPROVED", note);
     }
@@ -231,6 +242,7 @@ public class KnowledgeService {
                 .in(KnowledgeItem::getId, ids));
         String status = "APPROVE".equals(action) ? "APPROVED" : "REJECTED";
         int reviewed = 0;
+        List<KnowledgeItem> reviewedItems = new java.util.ArrayList<>();
         for (KnowledgeItem item : items) {
             if (!"PENDING".equals(item.getReviewStatus())) {
                 continue;
@@ -243,14 +255,19 @@ public class KnowledgeService {
             patch.setReviewNote(note);
             patch.setUpdatedBy(userId);
             itemMapper.updateById(patch);
+            reviewedItems.add(itemMapper.selectById(item.getId()));
             reviewed++;
         }
+        GraphProjectionEventPublisher.Batch batch = eventPublisher.batch(projectId);
+        reviewedItems.forEach(batch::nodeUpsert);
+        batch.commit();
         int skipped = ids.size() - reviewed;
         auditService.record(userId, "KNOWLEDGE_BATCH_" + action, "PROJECT", projectId,
                 Map.of("reviewed", reviewed, "skipped", skipped));
         return new BatchReviewResponse(reviewed, skipped);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public KnowledgeResponse reject(Long knowledgeId, Long userId, String roleCode, String note) {
         if (note == null || note.isBlank()) {
             throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "驳回必须填写原因");
@@ -276,7 +293,9 @@ public class KnowledgeService {
         itemMapper.updateById(patch);
         auditService.record(userId, "KNOWLEDGE_" + status, "KNOWLEDGE", knowledgeId,
                 Map.of("note", note == null ? "" : note));
-        return toResponse(itemMapper.selectById(knowledgeId), listSources(knowledgeId));
+        KnowledgeItem after = itemMapper.selectById(knowledgeId);
+        eventPublisher.publishNodeUpsert(after);
+        return toResponse(after, listSources(knowledgeId));
     }
 
     private PageResult<KnowledgeResponse> page(LambdaQueryWrapper<KnowledgeItem> wrapper, String keyword,

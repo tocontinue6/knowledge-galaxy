@@ -26,6 +26,8 @@ import com.researchos.conversation.dto.CitationResponse;
 import com.researchos.conversation.mapper.MessageMapper;
 import com.researchos.glossary.GlossaryService;
 import com.researchos.glossary.GlossaryService.Restatement;
+import com.researchos.memory.dto.MemoryInjection;
+import com.researchos.memory.service.MemoryContextService;
 import com.researchos.literature.Paper;
 import com.researchos.model.AiPreferenceService;
 import com.researchos.model.EffectiveModelResolver;
@@ -78,6 +80,7 @@ public class AgentOrchestrator {
     private final GlossaryService glossaryService;
     private final AiPreferenceService aiPreferenceService;
     private final ModelCatalogService modelCatalogService;
+    private final MemoryContextService memoryContextService;
 
     public AgentOrchestrator(AgentRunService agentRunService,
                              com.researchos.agent.mapper.AgentRunMapper runMapper,
@@ -89,7 +92,8 @@ public class AgentOrchestrator {
                              ModelCatalogService modelCatalogService,
                              AgentPlanCoordinator planCoordinator,
                              ExecutionProperties executionProperties,
-                             EvidenceFusionService evidenceFusionService, AnswerParser answerParser) {
+                             EvidenceFusionService evidenceFusionService, AnswerParser answerParser,
+                             MemoryContextService memoryContextService) {
         this.agentRunService = agentRunService;
         this.runMapper = runMapper;
         this.messageMapper = messageMapper;
@@ -107,6 +111,7 @@ public class AgentOrchestrator {
         this.glossaryService = glossaryService;
         this.aiPreferenceService = aiPreferenceService;
         this.modelCatalogService = modelCatalogService;
+        this.memoryContextService = memoryContextService;
     }
 
     public void execute(Long runId, String roleCode) {
@@ -171,17 +176,29 @@ public class AgentOrchestrator {
             publish(runId, "agent_status", map("stage", "GENERATING", "label", "生成回答"));
 
             RunContext runContext = parseContext(run);
+            // 个人记忆只进入提示词，不进入证据包与引用；选区提问按文档动作策略注入，运行记录只保存使用的记忆 ID
+            String memoryTaskType = IntentDetector.SELECTION_ASK.equals(run.getAgentType())
+                    ? IntentDetector.SELECTION_ASK : IntentDetector.QA;
+            MemoryInjection memoryInjection = memoryContextService.assemble(run.getUserId(),
+                    run.getProjectId(), memoryTaskType);
+            String annotationBlock = memoryContextService.annotationBlock(run.getUserId(),
+                    runContext == null ? null : runContext.paperId());
+            if (!memoryInjection.memoryIds().isEmpty()) {
+                agentRunService.saveMemoryIds(runId, memoryInjection.memoryIds());
+            }
             AnswerPayload qa;
             boolean fallback = false;
             try {
-                qa = generateAnswer(run, context, execution.client(), restatement, runContext, bundle);
+                qa = generateAnswer(run, context, execution.client(), restatement, runContext, bundle,
+                        memoryInjection.block(), annotationBlock);
             } catch (RuntimeException ex) {
                 // 主模型失败时，按用户开关自动回退平台默认重跑一次
                 if (canFallback(execution) && aiPreferenceService.fallbackEnabled(run.getUserId())) {
                     log.warn("主模型失败，自动回退平台模型 runId={} cause={}", runId, ex.getMessage());
                     execution = modelResolver.platformDefault();
                     fallback = true;
-                    qa = generateAnswer(run, context, execution.client(), restatement, runContext, bundle);
+                    qa = generateAnswer(run, context, execution.client(), restatement, runContext, bundle,
+                            memoryInjection.block(), annotationBlock);
                 } else {
                     throw ex;
                 }
@@ -513,7 +530,8 @@ public class AgentOrchestrator {
 
     private AnswerPayload generateAnswer(AgentRun run, ToolContext context, ModelClient client,
                                          Restatement restatement, RunContext runContext,
-                                         EvidenceBundle bundle) {
+                                         EvidenceBundle bundle, String memoryBlock,
+                                         String annotationBlock) {
         StringBuilder prompt = new StringBuilder();
         appendSelectionBlock(prompt, runContext);
         prompt.append("用户问题：")
@@ -521,6 +539,12 @@ public class AgentOrchestrator {
         if (!restatement.isEmpty()) {
             prompt.append("\n\n术语重述（回答中请用「术语」标注下列被重述的术语）：\n")
                     .append(restatement.contextBlock());
+        }
+        if (memoryBlock != null && !memoryBlock.isBlank()) {
+            prompt.append("\n\n").append(memoryBlock);
+        }
+        if (annotationBlock != null && !annotationBlock.isBlank()) {
+            prompt.append("\n\n").append(annotationBlock);
         }
         String evidence = bundle.context().isBlank() ? context.getRetrievalContext() : bundle.context();
         prompt.append("\n\n可用证据（[n]=原文/知识，[R]=关系，[E]=关系证据；"

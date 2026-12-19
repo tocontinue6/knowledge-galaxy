@@ -28,6 +28,7 @@ import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import SettingsNav from '@/components/settings/SettingsNav.vue'
 import ModelProfileDialog from '@/components/model/ModelProfileDialog.vue'
+import MemorySection from '@/components/memory/MemorySection.vue'
 
 interface BatchTestRow {
   id: number
@@ -947,6 +948,8 @@ onMounted(() => {
         </el-table>
       </el-card>
     </StateWrapper>
+
+    <MemorySection />
 
     <el-dialog v-model="batchDialogVisible" title="批量测试结果" width="540px">
       <el-table :data="batchResult" size="small">

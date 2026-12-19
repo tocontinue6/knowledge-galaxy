@@ -18,6 +18,8 @@ import com.researchos.literature.ProjectPaper;
 import com.researchos.literature.mapper.PaperChunkMapper;
 import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
+import com.researchos.memory.dto.MemoryInjection;
+import com.researchos.memory.service.MemoryContextService;
 import com.researchos.model.EffectiveModelResolver;
 import com.researchos.model.ModelClient;
 import com.researchos.observability.ModelCallContext;
@@ -72,6 +74,7 @@ public class DocumentTranslationService {
     private final ModelProfileService modelProfileService;
     private final EffectiveModelResolver modelResolver;
     private final PromptTemplates promptTemplates;
+    private final MemoryContextService memoryContextService;
 
     public DocumentTranslationService(ProjectAccessGuard accessGuard,
                                       ProjectPaperMapper projectPaperMapper, PaperService paperService,
@@ -82,7 +85,8 @@ public class DocumentTranslationService {
                                       GlossaryService glossaryService,
                                       ModelProfileService modelProfileService,
                                       EffectiveModelResolver modelResolver,
-                                      PromptTemplates promptTemplates) {
+                                      PromptTemplates promptTemplates,
+                                      MemoryContextService memoryContextService) {
         this.accessGuard = accessGuard;
         this.projectPaperMapper = projectPaperMapper;
         this.paperService = paperService;
@@ -96,6 +100,7 @@ public class DocumentTranslationService {
         this.modelProfileService = modelProfileService;
         this.modelResolver = modelResolver;
         this.promptTemplates = promptTemplates;
+        this.memoryContextService = memoryContextService;
     }
 
     /**
@@ -194,6 +199,15 @@ public class DocumentTranslationService {
         }
         Long projectId = task.getProjectId() != null ? task.getProjectId()
                 : firstProjectOf(translation.getPaperId());
+        // 翻译只注入表达偏好（ANSWER_PREFERENCE），整份译文只装配一次，运行记录只保存使用的记忆 ID
+        MemoryInjection memory = memoryContextService.assemble(task.getUserId(), projectId, "TRANSLATE");
+        if (!memory.memoryIds().isEmpty()) {
+            AgentRun run = agentRunService.findByTaskId(task.getId());
+            if (run != null) {
+                agentRunService.saveMemoryIds(run.getId(), memory.memoryIds());
+            }
+        }
+        String memoryBlock = memory.block();
         translationMapper.update(null, new LambdaUpdateWrapper<DocumentTranslation>()
                 .eq(DocumentTranslation::getId, translation.getId())
                 .set(DocumentTranslation::getStatus, "RUNNING")
@@ -214,7 +228,7 @@ public class DocumentTranslationService {
                 String constraints = glossaryService.translationConstraints(projectId,
                         segment.getSourceText());
                 String userPrompt = buildPrompt(translation.getTargetLang(), constraints,
-                        segment.getSourceText());
+                        segment.getSourceText(), memoryBlock);
                 String target = client.complete(promptTemplates.translate(), userPrompt);
                 if (target == null || target.isBlank()) {
                     throw new BusinessException(ResultCode.MODEL_CALL_FAILED, "模型未返回译文");
@@ -265,7 +279,7 @@ public class DocumentTranslationService {
         agentRunService.bindTask(run.getId(), task.getId());
         RunContext context = new RunContext(null, translation.getPaperId(), null, null, null,
                 task.getId(), null, translation.getGlossaryVersion(), null, null, null, null,
-                null, null, null, null);
+                null, null, null, null, null);
         agentRunService.saveContext(run.getId(), JsonUtils.toJson(context));
         agentRunService.markRunning(run.getId(), "TASK_QUEUED");
         return new TranslationStartResult(translation.getId(), run.getId(), task.getId(), false,
@@ -328,10 +342,14 @@ public class DocumentTranslationService {
         return modelResolver.resolveSnapshot(userId, modelProfileId).client();
     }
 
-    private String buildPrompt(String targetLang, String constraints, String source) {
+    private String buildPrompt(String targetLang, String constraints, String source,
+                               String memoryBlock) {
         StringBuilder prompt = new StringBuilder("目标语言：").append(targetLang).append('\n');
         if (constraints != null && !constraints.isBlank()) {
             prompt.append("术语表约束（必须遵守）：\n").append(constraints).append('\n');
+        }
+        if (memoryBlock != null && !memoryBlock.isBlank()) {
+            prompt.append(memoryBlock).append('\n');
         }
         prompt.append("原文：\n").append(source);
         return prompt.toString();

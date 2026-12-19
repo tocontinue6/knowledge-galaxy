@@ -218,6 +218,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '举报处理', requiresAdmin: true },
       },
       {
+        path: 'admin/graph-projection',
+        name: 'admin-graph-projection',
+        component: () => import('@/views/admin/GraphProjectionView.vue'),
+        meta: { title: '图投影监控', requiresAdmin: true },
+      },
+      {
         path: 'tasks',
         name: 'tasks',
         component: () => import('@/views/tasks/TaskListView.vue'),

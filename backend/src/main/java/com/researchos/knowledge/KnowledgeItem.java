@@ -47,6 +47,8 @@ public class KnowledgeItem {
     private Long createdBy;
     private Long updatedBy;
     private Integer version;
+    /** 图谱投影版本，每次投影相关写入同事务自增 */
+    private Long projectionVersion;
     private Long deleted;
 
     public Long getId() {
@@ -263,6 +265,14 @@ public class KnowledgeItem {
 
     public void setVersion(Integer version) {
         this.version = version;
+    }
+
+    public Long getProjectionVersion() {
+        return projectionVersion;
+    }
+
+    public void setProjectionVersion(Long projectionVersion) {
+        this.projectionVersion = projectionVersion;
     }
 
     public Long getDeleted() {

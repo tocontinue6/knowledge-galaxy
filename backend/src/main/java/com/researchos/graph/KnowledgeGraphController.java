@@ -19,6 +19,7 @@ import com.researchos.graph.dto.KnowledgeRelationDetailResponse;
 import com.researchos.graph.dto.KnowledgeRelationResponse;
 import com.researchos.graph.dto.KnowledgeRelationUpdateRequest;
 import com.researchos.graph.dto.RelationSuggestResponse;
+import com.researchos.graph.router.GraphQueryRouter;
 import com.researchos.knowledge.dto.BatchReviewRequest;
 import com.researchos.knowledge.dto.BatchReviewResponse;
 import com.researchos.knowledge.dto.ReviewRequest;
@@ -51,18 +52,18 @@ public class KnowledgeGraphController {
     private final KnowledgeGraphService graphService;
     private final KnowledgeGraphVersionService versionService;
     private final KnowledgeGraphDraftService draftService;
-    private final GraphExplorationService explorationService;
+    private final GraphQueryRouter graphQueryRouter;
     private final TaskService taskService;
 
     public KnowledgeGraphController(KnowledgeGraphService graphService,
                                     KnowledgeGraphVersionService versionService,
                                     KnowledgeGraphDraftService draftService,
-                                    GraphExplorationService explorationService,
+                                    GraphQueryRouter graphQueryRouter,
                                     TaskService taskService) {
         this.graphService = graphService;
         this.versionService = versionService;
         this.draftService = draftService;
-        this.explorationService = explorationService;
+        this.graphQueryRouter = graphQueryRouter;
         this.taskService = taskService;
     }
 
@@ -94,7 +95,7 @@ public class KnowledgeGraphController {
             @RequestParam(defaultValue = "false") boolean includePendingRelations) {
         GraphQuery query = new GraphQuery(view, keyword, paperId, knowledgeType, relationType,
                 reviewStatus, nodeId, depth, limit, includePendingRelations);
-        return Result.success(graphService.graph(projectId, principal.userId(),
+        return Result.success(graphQueryRouter.loadView(projectId, principal.userId(),
                 principal.roleCode(), query));
     }
 
@@ -108,8 +109,8 @@ public class KnowledgeGraphController {
             @RequestParam Long targetId,
             @RequestParam(required = false) Integer maxDepth,
             @RequestParam(required = false) Integer maxPaths) {
-        return Result.success(explorationService.paths(projectId, sourceId, targetId,
-                maxDepth, maxPaths, principal.userId(), principal.roleCode()));
+        return Result.success(graphQueryRouter.paths(projectId, principal.userId(),
+                principal.roleCode(), sourceId, targetId, maxDepth, maxPaths));
     }
 
     @Operation(summary = "跨论文探索（按明确关系与来源证据分组，不做语义相似推断）")
@@ -119,8 +120,8 @@ public class KnowledgeGraphController {
             @AuthenticationPrincipal AuthPrincipal principal,
             @PathVariable Long projectId,
             @RequestParam Long knowledgeId) {
-        return Result.success(explorationService.crossPaper(projectId, knowledgeId,
-                principal.userId(), principal.roleCode()));
+        return Result.success(graphQueryRouter.crossPaper(projectId, principal.userId(),
+                principal.roleCode(), knowledgeId));
     }
 
     @Operation(summary = "创建知识图谱版本快照")

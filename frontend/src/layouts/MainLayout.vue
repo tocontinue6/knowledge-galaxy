@@ -168,6 +168,10 @@ async function handleUserCommand(command: string): Promise<void> {
     await router.push('/admin/reports')
     return
   }
+  if (command === 'admin-graph-projection') {
+    await router.push('/admin/graph-projection')
+    return
+  }
   if (command === 'settings') {
     await router.push('/settings/account')
     return
@@ -300,6 +304,9 @@ async function handleUserCommand(command: string): Promise<void> {
                 </el-dropdown-item>
                 <el-dropdown-item v-if="session.role === 'ADMIN'" command="admin-reports">
                   举报处理
+                </el-dropdown-item>
+                <el-dropdown-item v-if="session.role === 'ADMIN'" command="admin-graph-projection">
+                  图投影监控
                 </el-dropdown-item>
                 <el-dropdown-item command="notifications">通知中心</el-dropdown-item>
                 <el-dropdown-item command="settings">个人设置</el-dropdown-item>

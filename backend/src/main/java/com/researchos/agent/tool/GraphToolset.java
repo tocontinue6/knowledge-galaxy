@@ -2,8 +2,8 @@ package com.researchos.agent.tool;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.researchos.agent.evidence.EvidenceItem;
-import com.researchos.graph.GraphExplorationService;
 import com.researchos.graph.KnowledgeGraphService;
+import com.researchos.graph.router.GraphQueryRouter;
 import com.researchos.graph.dto.CrossPaperExploreResponse;
 import com.researchos.graph.dto.CrossPaperItemResponse;
 import com.researchos.graph.dto.CrossPaperMatchResponse;
@@ -53,18 +53,18 @@ public class GraphToolset {
     private static final int NEIGHBORHOOD_LIMIT = 500;
 
     private final KnowledgeGraphService knowledgeGraphService;
-    private final GraphExplorationService graphExplorationService;
+    private final GraphQueryRouter graphQueryRouter;
     private final KnowledgeMatcher knowledgeMatcher;
     private final KnowledgeItemMapper knowledgeItemMapper;
     private final KnowledgeSourceMapper knowledgeSourceMapper;
 
-    public GraphToolset(KnowledgeGraphService knowledgeGraphService,
-                        GraphExplorationService graphExplorationService,
+    public GraphToolset(GraphQueryRouter graphQueryRouter,
+                        KnowledgeGraphService knowledgeGraphService,
                         KnowledgeMatcher knowledgeMatcher,
                         KnowledgeItemMapper knowledgeItemMapper,
                         KnowledgeSourceMapper knowledgeSourceMapper) {
+        this.graphQueryRouter = graphQueryRouter;
         this.knowledgeGraphService = knowledgeGraphService;
-        this.graphExplorationService = graphExplorationService;
         this.knowledgeMatcher = knowledgeMatcher;
         this.knowledgeItemMapper = knowledgeItemMapper;
         this.knowledgeSourceMapper = knowledgeSourceMapper;
@@ -146,7 +146,7 @@ public class GraphToolset {
         int depth = ToolArgs.intValue(args, "depth", 1, 1, 2);
         GraphQuery query = new GraphQuery(null, null, null, null, null, null,
                 center.getId(), depth, NEIGHBORHOOD_LIMIT, false);
-        KnowledgeGraphResponse graph = knowledgeGraphService.graph(context.getProjectId(),
+        KnowledgeGraphResponse graph = graphQueryRouter.loadView(context.getProjectId(),
                 context.getUserId(), context.getRoleCode(), query);
 
         String relationFilter = ToolArgs.text(args, "relationType");
@@ -177,9 +177,9 @@ public class GraphToolset {
         }
         int maxDepth = ToolArgs.intValue(args, "maxDepth", 3, 2, 4);
         int maxPaths = ToolArgs.intValue(args, "maxPaths", 3, 1, 3);
-        GraphPathExploreResponse response = graphExplorationService.paths(context.getProjectId(),
-                source.getId(), target.getId(), maxDepth, maxPaths,
-                context.getUserId(), context.getRoleCode());
+        GraphPathExploreResponse response = graphQueryRouter.paths(context.getProjectId(),
+                context.getUserId(), context.getRoleCode(), source.getId(), target.getId(),
+                maxDepth, maxPaths);
         List<Map<String, Object>> paths = response.paths().stream().map(this::pathView).toList();
         List<Map<String, Object>> nodes = response.nodes().stream()
                 .map(node -> map("knowledgeId", node.id(), "title", safe(node.title()),
@@ -219,8 +219,8 @@ public class GraphToolset {
         if (entity == null) {
             return missingEntity(args, "knowledgeId", "entityName");
         }
-        CrossPaperExploreResponse response = graphExplorationService.crossPaper(context.getProjectId(),
-                entity.getId(), context.getUserId(), context.getRoleCode());
+        CrossPaperExploreResponse response = graphQueryRouter.crossPaper(context.getProjectId(),
+                context.getUserId(), context.getRoleCode(), entity.getId());
         int paperCount = 0;
         List<Map<String, Object>> groups = new ArrayList<>();
         List<EvidenceItem> crossEvidence = new ArrayList<>();

@@ -7,6 +7,7 @@ import com.researchos.audit.AuditService;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.PageResult;
 import com.researchos.common.result.ResultCode;
+import com.researchos.graph.projection.GraphProjectionEventPublisher;
 import com.researchos.knowledge.KnowledgeItem;
 import com.researchos.knowledge.KnowledgeSource;
 import com.researchos.knowledge.mapper.KnowledgeItemMapper;
@@ -51,13 +52,15 @@ public class ModerationReportService {
     private final SysUserMapper userMapper;
     private final NotificationService notificationService;
     private final AuditService auditService;
+    private final GraphProjectionEventPublisher eventPublisher;
 
     public ModerationReportService(ModerationReportMapper reportMapper,
                                    KnowledgeItemMapper knowledgeItemMapper,
                                    KnowledgeSourceMapper knowledgeSourceMapper,
                                    PaperMapper paperMapper, SysUserMapper userMapper,
                                    NotificationService notificationService,
-                                   AuditService auditService) {
+                                   AuditService auditService,
+                                   GraphProjectionEventPublisher eventPublisher) {
         this.reportMapper = reportMapper;
         this.knowledgeItemMapper = knowledgeItemMapper;
         this.knowledgeSourceMapper = knowledgeSourceMapper;
@@ -65,6 +68,7 @@ public class ModerationReportService {
         this.userMapper = userMapper;
         this.notificationService = notificationService;
         this.auditService = auditService;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -155,7 +159,7 @@ public class ModerationReportService {
         } else {
             patch.setStatus(STATUS_RESOLVED);
             if ("KNOWLEDGE".equals(report.getResourceType())) {
-                softDeleteKnowledge(report.getResourceId());
+                softDeleteKnowledge(report.getResourceId(), report.getProjectId());
             } else {
                 patch.setHandleNote(truncate(patch.getHandleNote()
                         + "（论文为全局资源，请在文献侧人工处理）", 500));
@@ -173,7 +177,10 @@ public class ModerationReportService {
         return toResponse(reportMapper.selectById(reportId));
     }
 
-    private void softDeleteKnowledge(Long knowledgeId) {
+    private void softDeleteKnowledge(Long knowledgeId, Long projectId) {
+        KnowledgeItem item = knowledgeItemMapper.selectById(knowledgeId);
+        Long resolvedProjectId = projectId != null ? projectId
+                : (item == null ? null : item.getProjectId());
         KnowledgeItem patch = new KnowledgeItem();
         patch.setId(knowledgeId);
         patch.setDeleted(knowledgeId);
@@ -182,6 +189,9 @@ public class ModerationReportService {
                 .eq(KnowledgeSource::getKnowledgeId, knowledgeId)
                 .eq(KnowledgeSource::getDeleted, 0L)
                 .set(KnowledgeSource::getDeleted, knowledgeId));
+        if (resolvedProjectId != null) {
+            eventPublisher.publishNodeDelete(resolvedProjectId, knowledgeId);
+        }
     }
 
     private ResourceInfo resolveResource(String type, Long resourceId) {

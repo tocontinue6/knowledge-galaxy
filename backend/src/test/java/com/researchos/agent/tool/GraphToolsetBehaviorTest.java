@@ -1,7 +1,7 @@
 package com.researchos.agent.tool;
 
-import com.researchos.graph.GraphExplorationService;
 import com.researchos.graph.KnowledgeGraphService;
+import com.researchos.graph.router.GraphQueryRouter;
 import com.researchos.graph.dto.GraphEdgeResponse;
 import com.researchos.graph.dto.GraphNodeResponse;
 import com.researchos.graph.dto.KnowledgeGraphResponse;
@@ -30,11 +30,11 @@ import static org.mockito.Mockito.when;
 class GraphToolsetBehaviorTest {
 
     private final KnowledgeGraphService graphService = mock(KnowledgeGraphService.class);
-    private final GraphExplorationService explorationService = mock(GraphExplorationService.class);
+    private final GraphQueryRouter graphQueryRouter = mock(GraphQueryRouter.class);
     private final KnowledgeMatcher knowledgeMatcher = mock(KnowledgeMatcher.class);
     private final KnowledgeItemMapper itemMapper = mock(KnowledgeItemMapper.class);
     private final KnowledgeSourceMapper sourceMapper = mock(KnowledgeSourceMapper.class);
-    private final GraphToolset toolset = new GraphToolset(graphService, explorationService,
+    private final GraphToolset toolset = new GraphToolset(graphQueryRouter, graphService,
             knowledgeMatcher, itemMapper, sourceMapper);
     private final ToolContext context = new ToolContext(1L, 10L, 20L, "USER", "问题");
 
@@ -58,7 +58,7 @@ class GraphToolsetBehaviorTest {
         GraphEdgeResponse edge = new GraphEdgeResponse(7L, 5L, 6L, "AUTHOR_DEFINED", "作者自定义关系",
                 "MANUAL", "APPROVED", BigDecimal.valueOf(0.8), "原文依据", 3L, "证据原文",
                 5, 9L, "EXPLICIT", false);
-        when(graphService.graph(anyLong(), anyLong(), anyString(), any())).thenReturn(
+        when(graphQueryRouter.loadView(anyLong(), anyLong(), anyString(), any())).thenReturn(
                 new KnowledgeGraphResponse(List.of(node), List.of(edge), null, "overview", Map.of(), false));
 
         ToolResult result = invoke("get_entity_neighborhood", Map.of("knowledgeId", 5L));

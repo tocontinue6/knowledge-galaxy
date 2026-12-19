@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.researchos.common.util.JsonUtils;
 import com.researchos.correction.dto.CorrectionHistoryResponse;
 import com.researchos.correction.mapper.AiCorrectionHistoryMapper;
+import com.researchos.memory.service.MemoryExtractionService;
 import com.researchos.user.SysUser;
 import com.researchos.user.mapper.SysUserMapper;
 import org.springframework.stereotype.Service;
@@ -24,10 +25,13 @@ public class AiCorrectionHistoryService {
 
     private final AiCorrectionHistoryMapper historyMapper;
     private final SysUserMapper userMapper;
+    private final MemoryExtractionService memoryExtractionService;
 
-    public AiCorrectionHistoryService(AiCorrectionHistoryMapper historyMapper, SysUserMapper userMapper) {
+    public AiCorrectionHistoryService(AiCorrectionHistoryMapper historyMapper, SysUserMapper userMapper,
+                                      MemoryExtractionService memoryExtractionService) {
         this.historyMapper = historyMapper;
         this.userMapper = userMapper;
+        this.memoryExtractionService = memoryExtractionService;
     }
 
     public void record(String resourceType, Long resourceId, Long projectId,
@@ -42,6 +46,8 @@ public class AiCorrectionHistoryService {
         row.setNote(note);
         row.setOperatorId(operatorId);
         historyMapper.insert(row);
+        // 纠正说明含长期规则时提炼候选记忆（规则提炼，只写候选表）
+        memoryExtractionService.extractFromCorrection(operatorId, projectId, row.getId(), note);
     }
 
     public List<CorrectionHistoryResponse> list(String resourceType, Long resourceId) {

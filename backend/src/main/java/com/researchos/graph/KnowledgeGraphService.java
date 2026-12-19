@@ -21,6 +21,7 @@ import com.researchos.graph.dto.KnowledgeRelationResponse;
 import com.researchos.graph.dto.KnowledgeRelationUpdateRequest;
 import com.researchos.graph.dto.RelationSuggestResponse;
 import com.researchos.graph.mapper.KnowledgeRelationMapper;
+import com.researchos.graph.projection.GraphProjectionEventPublisher;
 import com.researchos.knowledge.KnowledgeItem;
 import com.researchos.knowledge.KnowledgeSource;
 import com.researchos.knowledge.KnowledgeTypes;
@@ -82,6 +83,7 @@ public class KnowledgeGraphService {
     private final PromptTemplates promptTemplates;
     private final AuditService auditService;
     private final QuotaService quotaService;
+    private final GraphProjectionEventPublisher eventPublisher;
 
     public KnowledgeGraphService(KnowledgeItemMapper itemMapper, KnowledgeSourceMapper sourceMapper,
                                  KnowledgeRelationMapper relationMapper, ProjectPaperMapper projectPaperMapper,
@@ -90,7 +92,8 @@ public class KnowledgeGraphService {
                                  GraphViewStatsService statsService,
                                  ProjectAccessGuard accessGuard, ModelClient modelClient,
                                  PromptTemplates promptTemplates, AuditService auditService,
-                                 QuotaService quotaService) {
+                                 QuotaService quotaService,
+                                 GraphProjectionEventPublisher eventPublisher) {
         this.itemMapper = itemMapper;
         this.sourceMapper = sourceMapper;
         this.relationMapper = relationMapper;
@@ -103,6 +106,7 @@ public class KnowledgeGraphService {
         this.promptTemplates = promptTemplates;
         this.auditService = auditService;
         this.quotaService = quotaService;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -345,6 +349,7 @@ public class KnowledgeGraphService {
         relationMapper.insert(relation);
         // 人工关系直接生效，随关系提交的证据视为用户已确认
         evidenceService.append(relation, "APPROVED");
+        eventPublisher.publishRelationUpsert(relation);
         auditService.record(userId, "KNOWLEDGE_RELATION_CREATE", "KNOWLEDGE_RELATION", relation.getId(),
                 Map.of("projectId", projectId, "source", source.getId(), "target", target.getId(),
                         "type", relationType));
@@ -352,6 +357,7 @@ public class KnowledgeGraphService {
                 target.getId(), target.getTitle()));
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public KnowledgeRelationResponse update(Long relationId, Long userId, String roleCode,
                                             KnowledgeRelationUpdateRequest request) {
         KnowledgeRelation relation = requireRelation(relationId, userId, roleCode);
@@ -364,7 +370,11 @@ public class KnowledgeGraphService {
         patch.setDescription(blankToNull(request.description()));
         patch.setUpdatedBy(userId);
         relationMapper.updateById(patch);
-        return toResponse(relationMapper.selectById(relationId), titlesOf(relation.getProjectId()));
+        KnowledgeRelation after = relationMapper.selectById(relationId);
+        if ("APPROVED".equals(after.getReviewStatus())) {
+            eventPublisher.publishRelationUpsert(after);
+        }
+        return toResponse(after, titlesOf(relation.getProjectId()));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -376,14 +386,19 @@ public class KnowledgeGraphService {
         patch.setUpdatedBy(userId);
         relationMapper.updateById(patch);
         evidenceService.deleteByRelation(relationId);
+        if ("APPROVED".equals(relation.getReviewStatus())) {
+            eventPublisher.publishRelationDelete(relation);
+        }
         auditService.record(userId, "KNOWLEDGE_RELATION_DELETE", "KNOWLEDGE_RELATION", relationId,
                 Map.of("projectId", relation.getProjectId()));
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public KnowledgeRelationResponse approve(Long relationId, Long userId, String roleCode, String note) {
         return review(relationId, userId, roleCode, "APPROVED", note);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public KnowledgeRelationResponse reject(Long relationId, Long userId, String roleCode, String note) {
         if (note == null || note.isBlank()) {
             throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "驳回必须填写原因");
@@ -418,6 +433,7 @@ public class KnowledgeGraphService {
                         .in(KnowledgeRelation::getId, ids));
         String status = "APPROVE".equals(action) ? "APPROVED" : "REJECTED";
         int reviewed = 0;
+        List<KnowledgeRelation> reviewedRelations = new ArrayList<>();
         for (KnowledgeRelation relation : relations) {
             if (!"PENDING".equals(relation.getReviewStatus())) {
                 continue;
@@ -430,8 +446,19 @@ public class KnowledgeGraphService {
             patch.setReviewNote(note);
             patch.setUpdatedBy(userId);
             relationMapper.updateById(patch);
+            reviewedRelations.add(relationMapper.selectById(relation.getId()));
             reviewed++;
         }
+        GraphProjectionEventPublisher.Batch batch = eventPublisher.batch(projectId);
+        for (KnowledgeRelation relation : reviewedRelations) {
+            if ("APPROVED".equals(relation.getReviewStatus())) {
+                batch.relationUpsert(relation);
+            } else {
+                batch.relationDelete(relation.getId(), projectId,
+                        relation.getSourceKnowledgeId(), relation.getTargetKnowledgeId());
+            }
+        }
+        batch.commit();
         int skipped = ids.size() - reviewed;
         auditService.record(userId, "KNOWLEDGE_RELATION_BATCH_" + action, "PROJECT", projectId,
                 Map.of("reviewed", reviewed, "skipped", skipped));
@@ -545,6 +572,7 @@ public class KnowledgeGraphService {
 
         int createdNodes = 0;
         int reusedNodes = 0;
+        List<KnowledgeItem> createdNodeItems = new ArrayList<>();
         if (request.nodes() != null) {
             for (ImportNode node : request.nodes()) {
                 String title = node.title() == null ? null : node.title().trim();
@@ -561,12 +589,14 @@ public class KnowledgeGraphService {
                         node.knowledgeType(), node.reviewStatus());
                 byId.put(created.getId(), created);
                 byTitle.putIfAbsent(title, created);
+                createdNodeItems.add(created);
                 createdNodes++;
             }
         }
 
         int createdEdges = 0;
         int skippedEdges = 0;
+        List<KnowledgeRelation> createdRelations = new ArrayList<>();
         Set<String> knownKeys = new HashSet<>();
         relationMapper.selectList(new LambdaQueryWrapper<KnowledgeRelation>()
                         .eq(KnowledgeRelation::getProjectId, projectId)
@@ -602,9 +632,14 @@ public class KnowledgeGraphService {
                 relation.setCreatedBy(userId);
                 relation.setUpdatedBy(userId);
                 relationMapper.insert(relation);
+                createdRelations.add(relation);
                 createdEdges++;
             }
         }
+        GraphProjectionEventPublisher.Batch batch = eventPublisher.batch(projectId);
+        createdNodeItems.forEach(batch::nodeUpsert);
+        createdRelations.forEach(batch::relationUpsert);
+        batch.commit();
         log.info("知识图谱导入完成 projectId={} nodes={} edges={}", projectId, createdNodes, createdEdges);
         auditService.record(userId, "KNOWLEDGE_GRAPH_IMPORT", "PROJECT", projectId,
                 Map.of("createdNodes", createdNodes, "createdEdges", createdEdges,
@@ -701,9 +736,15 @@ public class KnowledgeGraphService {
         patch.setReviewNote(note);
         patch.setUpdatedBy(userId);
         relationMapper.updateById(patch);
+        KnowledgeRelation after = relationMapper.selectById(relationId);
+        if ("APPROVED".equals(after.getReviewStatus())) {
+            eventPublisher.publishRelationUpsert(after);
+        } else {
+            eventPublisher.publishRelationDelete(after);
+        }
         auditService.record(userId, "KNOWLEDGE_RELATION_" + status, "KNOWLEDGE_RELATION", relationId,
                 Map.of("note", note == null ? "" : note));
-        return toResponse(relationMapper.selectById(relationId), titlesOf(relation.getProjectId()));
+        return toResponse(after, titlesOf(relation.getProjectId()));
     }
 
     private String buildSuggestPrompt(List<KnowledgeItem> approved,
@@ -875,50 +916,19 @@ public class KnowledgeGraphService {
     }
 
     private GraphViewType resolveView(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return GraphViewType.OVERVIEW;
-        }
-        GraphViewType view = GraphViewType.parse(raw);
-        if (view == null) {
-            throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的图谱视图：" + raw);
-        }
-        return view;
+        return GraphQueryNormalizer.resolveView(raw);
     }
 
     private String normalizeKnowledgeTypeFilter(String type) {
-        String value = blankToNull(type);
-        if (value == null) {
-            return null;
-        }
-        String upper = value.toUpperCase(Locale.ROOT);
-        if (!KnowledgeTypes.isValid(upper)) {
-            throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的知识类型：" + type);
-        }
-        return upper;
+        return GraphQueryNormalizer.normalizeKnowledgeTypeFilter(type);
     }
 
     private String normalizeRelationTypeFilter(String type) {
-        String value = blankToNull(type);
-        if (value == null) {
-            return null;
-        }
-        String upper = value.toUpperCase(Locale.ROOT);
-        if (!KnowledgeRelationTypes.isValid(upper)) {
-            throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的关系类型：" + type);
-        }
-        return upper;
+        return GraphQueryNormalizer.normalizeRelationTypeFilter(type);
     }
 
     private String normalizeReviewStatusFilter(String status) {
-        String value = blankToNull(status);
-        if (value == null) {
-            return null;
-        }
-        String upper = value.toUpperCase(Locale.ROOT);
-        if (!REVIEW_STATUSES.contains(upper)) {
-            throw new BusinessException(ResultCode.PARAM_INVALID, "不支持的审核状态：" + status);
-        }
-        return upper;
+        return GraphQueryNormalizer.normalizeReviewStatusFilter(status);
     }
 
     private boolean matchesKeyword(KnowledgeItem item, String keyword) {

@@ -91,7 +91,42 @@ public class KnowledgeExtractionService {
             throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "该文献不属于当前项目");
         }
         Long modelProfileId = modelResolver.resolveProfileId(userId, null, projectId, null);
-        return taskService.createKnowledgeTask(projectId, userId, paperId, modelProfileId);
+        TaskRecord task = taskService.createKnowledgeTask(projectId, userId, paperId, modelProfileId);
+        updatePaperKnowledgeStatus(paperId, "PROCESSING", null, userId);
+        return task;
+    }
+
+    /**
+     * 解析完成或关联已解析论文后自动触发知识抽取；失败只记日志，不影响解析/关联主流程。
+     */
+    public void triggerAutoExtraction(Long projectId, Long paperId, Long userId) {
+        if (projectId == null || paperId == null || userId == null) {
+            return;
+        }
+        try {
+            Long modelProfileId = modelResolver.resolveProfileId(userId, null, projectId, null);
+            TaskRecord task = taskService.createKnowledgeTask(projectId, userId, paperId, modelProfileId);
+            updatePaperKnowledgeStatus(paperId, "PROCESSING", null, userId);
+            log.info("自动触发知识抽取 taskId={} projectId={} paperId={}",
+                    task.getId(), projectId, paperId);
+        } catch (RuntimeException ex) {
+            log.warn("自动触发知识抽取失败 projectId={} paperId={}: {}",
+                    projectId, paperId, ex.getMessage());
+        }
+    }
+
+    private void updatePaperKnowledgeStatus(Long paperId, String status, java.time.LocalDateTime extractedAt,
+                                            Long userId) {
+        Paper patch = new Paper();
+        patch.setId(paperId);
+        patch.setKnowledgeStatus(status);
+        if (extractedAt != null) {
+            patch.setKnowledgeExtractedAt(extractedAt);
+        }
+        if (userId != null) {
+            patch.setUpdatedBy(userId);
+        }
+        paperMapper.updateById(patch);
     }
 
     /**

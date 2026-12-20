@@ -806,7 +806,7 @@ onBeforeUnmount(() => {
             :title="assistantToggleTitle"
             @click="assistantVisible = !assistantVisible"
           >
-            助手
+            AI
           </button>
         </div>
       </header>
@@ -931,7 +931,7 @@ onBeforeUnmount(() => {
             ref="flowRef"
             :doc="pdfDoc"
             :zoom="zoom"
-            :initial-page="pageNumber"
+            :initial-page="initialPage"
             :paper-id="paperId"
             :project-id="projectId"
             :annotations="annotations"

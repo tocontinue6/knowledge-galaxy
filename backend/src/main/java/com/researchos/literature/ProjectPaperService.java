@@ -7,7 +7,7 @@ import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.PageResult;
 import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
-import com.researchos.papergraph.PaperGraphDraftService;
+import com.researchos.knowledge.KnowledgeExtractionService;
 import com.researchos.literature.dto.GlobalPaperItem;
 import com.researchos.literature.dto.LinkPaperRequest;
 import com.researchos.literature.dto.PaperListRow;
@@ -36,15 +36,15 @@ public class ProjectPaperService {
     private final ProjectPaperMapper projectPaperMapper;
     private final PaperMapper paperMapper;
     private final ProjectAccessGuard accessGuard;
-    private final PaperGraphDraftService paperGraphDraftService;
+    private final KnowledgeExtractionService knowledgeExtractionService;
 
     public ProjectPaperService(ProjectPaperMapper projectPaperMapper, PaperMapper paperMapper,
                                ProjectAccessGuard accessGuard,
-                               PaperGraphDraftService paperGraphDraftService) {
+                               KnowledgeExtractionService knowledgeExtractionService) {
         this.projectPaperMapper = projectPaperMapper;
         this.paperMapper = paperMapper;
         this.accessGuard = accessGuard;
-        this.paperGraphDraftService = paperGraphDraftService;
+        this.knowledgeExtractionService = knowledgeExtractionService;
     }
 
     public PageResult<ProjectPaperItem> listByProject(Long projectId, Long userId, String roleCode,
@@ -90,9 +90,10 @@ public class ProjectPaperService {
         link.setUpdatedBy(userId);
         projectPaperMapper.insert(link);
 
-        // 已解析文献关联到项目后自动发起单篇论文图谱解析，失败只记日志、不影响关联
-        if ("COMPLETED".equals(paper.getParseStatus())) {
-            paperGraphDraftService.triggerForProject(projectId, paper.getId(), userId);
+        // 已解析文献关联到项目后自动发起知识抽取（未成功过的论文），单篇图谱改为用户按需触发
+        if ("COMPLETED".equals(paper.getParseStatus())
+                && !"SUCCEEDED".equals(paper.getKnowledgeStatus())) {
+            knowledgeExtractionService.triggerAutoExtraction(projectId, paper.getId(), userId);
         }
 
         ProjectPaperRow row = toRow(link, paper);

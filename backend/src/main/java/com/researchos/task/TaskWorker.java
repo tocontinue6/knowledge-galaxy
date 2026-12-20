@@ -4,6 +4,7 @@ import com.researchos.agent.document.DocumentArtifactService;
 import com.researchos.file.StoredFile;
 import com.researchos.file.mapper.FileMapper;
 import com.researchos.papergraph.PaperGraphDraftService;
+import com.researchos.projectgraph.service.ProjectGraphBuildService;
 import com.researchos.graph.projection.GraphBackfillService;
 import com.researchos.knowledge.KnowledgeExtractionService;
 import com.researchos.links.DocumentLinkService;
@@ -38,6 +39,7 @@ public class TaskWorker {
     private final LiteratureAnalysisService analysisService;
     private final KnowledgeExtractionService knowledgeExtractionService;
     private final PaperGraphDraftService paperGraphDraftService;
+    private final ProjectGraphBuildService projectGraphBuildService;
     private final EmbeddingService embeddingService;
     private final DocumentArtifactService documentArtifactService;
     private final DocumentTranslationService translationService;
@@ -51,6 +53,7 @@ public class TaskWorker {
                       LiteratureAnalysisService analysisService,
                       KnowledgeExtractionService knowledgeExtractionService,
                       PaperGraphDraftService paperGraphDraftService,
+                      ProjectGraphBuildService projectGraphBuildService,
                       EmbeddingService embeddingService,
                       DocumentArtifactService documentArtifactService,
                       DocumentTranslationService translationService,
@@ -64,6 +67,7 @@ public class TaskWorker {
         this.analysisService = analysisService;
         this.knowledgeExtractionService = knowledgeExtractionService;
         this.paperGraphDraftService = paperGraphDraftService;
+        this.projectGraphBuildService = projectGraphBuildService;
         this.embeddingService = embeddingService;
         this.documentArtifactService = documentArtifactService;
         this.translationService = translationService;
@@ -100,6 +104,8 @@ public class TaskWorker {
                 extractKnowledge(task);
             } else if ("PAPER_GRAPH".equals(task.getTaskType())) {
                 buildPaperGraph(task);
+            } else if ("PROJECT_GRAPH_BUILD".equals(task.getTaskType())) {
+                projectGraphBuildService.execute(task);
             } else if ("KNOWLEDGE_GRAPH".equals(task.getTaskType())) {
                 taskService.markFailed(task.getId(), "旧知识图谱草稿链路已停用，请重新发起单篇论文图谱解析");
             } else if ("EMBEDDING".equals(task.getTaskType())) {
@@ -119,6 +125,8 @@ public class TaskWorker {
             // 只有解析任务的 businessId 是文件 ID，其他任务（摘要/知识抽取/图谱）都是文献 ID
             if ("PARSE".equals(task.getTaskType())) {
                 markFileFailed(task.getBusinessId(), ex.getMessage());
+            } else if ("KNOWLEDGE".equals(task.getTaskType())) {
+                updatePaperKnowledgeStatus(task.getBusinessId(), "FAILED", task.getUserId());
             }
         }
     }
@@ -145,8 +153,29 @@ public class TaskWorker {
         int created = knowledgeExtractionService.extractForTask(task.getProjectId(),
                 task.getBusinessId(), task.getUserId(), task.getModelProfileId());
         taskService.markCompleted(task.getId(), 100);
+        updatePaperKnowledgeStatus(task.getBusinessId(), "SUCCEEDED", task.getUserId());
         log.info("知识抽取任务完成 taskId={} paperId={} created={}", task.getId(),
                 task.getBusinessId(), created);
+    }
+
+    private void updatePaperKnowledgeStatus(Long paperId, String status, Long userId) {
+        if (paperId == null) {
+            return;
+        }
+        try {
+            Paper patch = new Paper();
+            patch.setId(paperId);
+            patch.setKnowledgeStatus(status);
+            if ("SUCCEEDED".equals(status)) {
+                patch.setKnowledgeExtractedAt(java.time.LocalDateTime.now());
+            }
+            if (userId != null) {
+                patch.setUpdatedBy(userId);
+            }
+            paperMapper.updateById(patch);
+        } catch (RuntimeException ex) {
+            log.warn("更新论文知识状态失败 paperId={} status={}: {}", paperId, status, ex.getMessage());
+        }
     }
 
     /**
@@ -211,14 +240,14 @@ public class TaskWorker {
         taskService.markCompleted(task.getId(), 100);
         notifyParseCompleted(task.getUserId(), file, pages);
 
-        // 解析完成后自动为该论文所在项目发起单篇论文图谱解析（失败不影响解析结果）
+        // 解析完成后自动为该论文发起知识抽取（失败不影响解析结果）；单篇图谱改为用户按需触发
         Paper paper = paperMapper.selectOne(new LambdaQueryWrapper<Paper>()
                 .eq(Paper::getFileId, file.getId())
                 .eq(Paper::getDeleted, 0L)
                 .orderByDesc(Paper::getId)
                 .last("LIMIT 1"));
         if (paper != null) {
-            paperGraphDraftService.triggerForProject(task.getProjectId(), paper.getId(),
+            knowledgeExtractionService.triggerAutoExtraction(task.getProjectId(), paper.getId(),
                     task.getUserId());
         }
     }

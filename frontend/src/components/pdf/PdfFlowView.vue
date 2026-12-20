@@ -61,6 +61,17 @@ let pageRefTimer = 0
 /** 初始定位目标页：页面渲染与宽度变化会改变页偏移，需多次校正直到对齐 */
 let locateTarget = 0
 let locateTimers: number[] = []
+/** 程序化滚动（目录跳转/初始定位）期间忽略滚动监听，避免中间页码回写造成来回跳动 */
+let programmaticScrolling = false
+let programmaticTimer = 0
+
+function lockScrollEvents(durationMs: number): void {
+  programmaticScrolling = true
+  window.clearTimeout(programmaticTimer)
+  programmaticTimer = window.setTimeout(() => {
+    programmaticScrolling = false
+  }, durationMs)
+}
 
 const pageCount = computed(() => props.doc.numPages)
 const pages = computed(() => Array.from({ length: pageCount.value }, (_, index) => index + 1))
@@ -81,8 +92,15 @@ function resolveCurrentPage(): number {
     return currentPage.value
   }
   const anchor = container.scrollTop + container.clientHeight * 0.33
-  let current = 1
-  for (const [page, el] of pageEls) {
+  // 页面元素按页码升序判断；过滤已卸载的旧节点，避免顺序错乱或零尺寸元素误判
+  const entries = Array.from(pageEls.entries())
+    .filter(([, el]) => el.isConnected)
+    .sort((a, b) => a[0] - b[0])
+  if (entries.length === 0) {
+    return currentPage.value
+  }
+  let current = entries[0][0]
+  for (const [page, el] of entries) {
     if (pageOffsetTop(el, container) <= anchor) {
       current = page
     } else {
@@ -98,6 +116,10 @@ function handleScroll(): void {
   }
   scrollFrame = window.requestAnimationFrame(() => {
     scrollFrame = 0
+    // 程序化滚动期间不根据中间位置回写页码，等待滚动落到目标页
+    if (programmaticScrolling) {
+      return
+    }
     const next = resolveCurrentPage()
     if (next !== currentPage.value) {
       currentPage.value = next
@@ -124,6 +146,7 @@ function applyInitialLocate(): void {
   if (!container || !target) {
     return
   }
+  lockScrollEvents(150)
   container.scrollTo({
     top: Math.max(pageOffsetTop(target, container) - 28, 0),
     behavior: 'auto',
@@ -156,6 +179,10 @@ function scrollToPage(pageNumber: number, smooth = true): void {
   if (!container || !target) {
     return
   }
+  // 用户显式跳页时取消尚未完成的初始定位校正
+  locateTarget = 0
+  clearLocateTimers()
+  lockScrollEvents(smooth ? 700 : 150)
   container.scrollTo({
     top: Math.max(pageOffsetTop(target, container) - 28, 0),
     behavior: smooth ? 'smooth' : 'auto',
@@ -165,8 +192,9 @@ function scrollToPage(pageNumber: number, smooth = true): void {
 }
 
 function setPageRef(page: number, instance: unknown): void {
-  const el = (instance as { $el?: HTMLElement } | null)?.$el
-  if (el) {
+  const exposed = instance as { rootElement?: HTMLElement | null } | null
+  const el = exposed?.rootElement ?? (instance as { $el?: HTMLElement } | null)?.$el
+  if (el instanceof HTMLElement) {
     pageEls.set(page, el)
   } else {
     pageEls.delete(page)
@@ -220,6 +248,7 @@ watch(
   () => props.initialPage,
   (value) => {
     if (value > 0) {
+      window.clearTimeout(pageRefTimer)
       pageRefTimer = window.setTimeout(() => scrollToPage(value, false), 60)
     }
   },
@@ -249,6 +278,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.clearTimeout(pageRefTimer)
+  window.clearTimeout(programmaticTimer)
   window.cancelAnimationFrame(scrollFrame)
   clearLocateTimers()
   resizeObserver?.disconnect()
@@ -264,7 +294,7 @@ defineExpose({ scrollToPage })
     <div class="flow-track">
       <PdfFlowPage
         v-for="page in pages"
-        :key="`${page}-${pageWidth}`"
+        :key="page"
         :ref="(el) => setPageRef(page, el)"
         :doc="doc"
         :page-number="page"

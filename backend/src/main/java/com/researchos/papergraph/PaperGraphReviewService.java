@@ -87,6 +87,7 @@ public class PaperGraphReviewService {
     private final PaperGraphFormalEvidenceMapper formalEvidenceMapper;
     private final PaperGraphChangeLogMapper changeLogMapper;
     private final AuditService auditService;
+    private final com.researchos.projectgraph.service.ProjectGraphUpdateService projectGraphUpdateService;
 
     public PaperGraphReviewService(ProjectAccessGuard accessGuard, PaperService paperService,
                                    PaperGraphDraftMapper draftMapper, PaperGraphNodeMapper nodeMapper,
@@ -97,7 +98,8 @@ public class PaperGraphReviewService {
                                    PaperGraphFormalRelationMapper formalRelationMapper,
                                    PaperGraphFormalEvidenceMapper formalEvidenceMapper,
                                    PaperGraphChangeLogMapper changeLogMapper,
-                                   AuditService auditService) {
+                                   AuditService auditService,
+                                   com.researchos.projectgraph.service.ProjectGraphUpdateService projectGraphUpdateService) {
         this.accessGuard = accessGuard;
         this.paperService = paperService;
         this.draftMapper = draftMapper;
@@ -110,6 +112,7 @@ public class PaperGraphReviewService {
         this.formalEvidenceMapper = formalEvidenceMapper;
         this.changeLogMapper = changeLogMapper;
         this.auditService = auditService;
+        this.projectGraphUpdateService = projectGraphUpdateService;
     }
 
     // ------------------------------------------------------------------ 查询
@@ -505,6 +508,7 @@ public class PaperGraphReviewService {
         auditDetail.put("relationCount", draftRelations.size());
         auditDetail.put("evidenceCount", draftEvidences.size());
         auditService.record(userId, "PAPER_GRAPH_APPROVE", "PROJECT", projectId, auditDetail);
+        projectGraphUpdateService.onFormalApproved(projectId, draft.getPaperId());
 
         PaperGraphFormal refreshed = formalMapper.selectById(formal.getId());
         return formalDetail(refreshed);

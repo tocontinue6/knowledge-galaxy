@@ -27,6 +27,9 @@ public class Paper {
     private String doi;
     private String language;
     private String parseStatus;
+    /** 知识提取状态：PENDING / PROCESSING / SUCCEEDED / FAILED，与解析状态独立 */
+    private String knowledgeStatus;
+    private LocalDateTime knowledgeExtractedAt;
     private Integer pageCount;
     private Integer chunkCount;
     private String metadataSource;
@@ -123,6 +126,22 @@ public class Paper {
 
     public void setParseStatus(String parseStatus) {
         this.parseStatus = parseStatus;
+    }
+
+    public String getKnowledgeStatus() {
+        return knowledgeStatus;
+    }
+
+    public void setKnowledgeStatus(String knowledgeStatus) {
+        this.knowledgeStatus = knowledgeStatus;
+    }
+
+    public LocalDateTime getKnowledgeExtractedAt() {
+        return knowledgeExtractedAt;
+    }
+
+    public void setKnowledgeExtractedAt(LocalDateTime knowledgeExtractedAt) {
+        this.knowledgeExtractedAt = knowledgeExtractedAt;
     }
 
     public Integer getPageCount() {

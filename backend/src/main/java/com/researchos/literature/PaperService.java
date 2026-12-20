@@ -15,6 +15,7 @@ import com.researchos.literature.mapper.PaperChunkMapper;
 import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.mapper.PaperPageMapper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
+import com.researchos.literature.parse.SectionDetector;
 import com.researchos.project.ProjectAccessGuard;
 import org.springframework.stereotype.Service;
 
@@ -22,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -43,16 +45,19 @@ public class PaperService {
     private final ProjectPaperMapper projectPaperMapper;
     private final ProjectAccessGuard accessGuard;
     private final FileMapper fileMapper;
+    private final SectionDetector sectionDetector;
 
     public PaperService(PaperMapper paperMapper, PaperPageMapper paperPageMapper,
                         PaperChunkMapper paperChunkMapper, ProjectPaperMapper projectPaperMapper,
-                        ProjectAccessGuard accessGuard, FileMapper fileMapper) {
+                        ProjectAccessGuard accessGuard, FileMapper fileMapper,
+                        SectionDetector sectionDetector) {
         this.paperMapper = paperMapper;
         this.paperPageMapper = paperPageMapper;
         this.paperChunkMapper = paperChunkMapper;
         this.projectPaperMapper = projectPaperMapper;
         this.accessGuard = accessGuard;
         this.fileMapper = fileMapper;
+        this.sectionDetector = sectionDetector;
     }
 
     public PaperResponse get(Long paperId, Long userId, String roleCode) {
@@ -95,10 +100,54 @@ public class PaperService {
     }
 
     /**
-     * 阅读器目录：按分块顺序聚合章节标题，取每个章节首次出现的页码。
+     * 阅读器目录：PDF 从页面文本识别摘要、章节与参考文献等标题并取首次出现的页码；
+     * DOCX 复用分块标题路径；未识别出标题时回退到分块章节标题聚合。
      */
     public List<OutlineItem> outline(Long paperId, Long userId, String roleCode) {
-        requireAccessible(paperId, userId, roleCode);
+        Paper paper = requireAccessible(paperId, userId, roleCode);
+        if (!isDocx(paper)) {
+            List<OutlineItem> pageOutline = outlineFromPages(paperId);
+            if (!pageOutline.isEmpty()) {
+                return pageOutline;
+            }
+        }
+        return outlineFromChunks(paperId);
+    }
+
+    private boolean isDocx(Paper paper) {
+        StoredFile file = paper.getFileId() == null ? null : fileMapper.selectById(paper.getFileId());
+        return file != null && "DOCX".equalsIgnoreCase(file.getFileType());
+    }
+
+    /** 逐页扫描文本行，识别真实章节标题并按首次出现去重 */
+    private List<OutlineItem> outlineFromPages(Long paperId) {
+        List<PaperPage> pages = paperPageMapper.selectList(new LambdaQueryWrapper<PaperPage>()
+                .eq(PaperPage::getPaperId, paperId)
+                .eq(PaperPage::getDeleted, 0L)
+                .orderByAsc(PaperPage::getPageNumber));
+        Map<String, OutlineItem> items = new LinkedHashMap<>();
+        for (PaperPage page : pages) {
+            if (page.getPageText() == null || page.getPageText().isBlank()) {
+                continue;
+            }
+            for (String rawLine : page.getPageText().split("\n")) {
+                int level = sectionDetector.headingLevel(rawLine);
+                if (level <= 0) {
+                    continue;
+                }
+                String title = sectionDetector.normalizeHeading(rawLine);
+                if (title.isEmpty()) {
+                    continue;
+                }
+                String key = title.toLowerCase(Locale.ROOT);
+                items.putIfAbsent(key, new OutlineItem(title, page.getPageNumber(), level));
+            }
+        }
+        return new ArrayList<>(items.values());
+    }
+
+    /** 回退方案：按分块顺序聚合章节标题，取每个章节首次出现的页码 */
+    private List<OutlineItem> outlineFromChunks(Long paperId) {
         List<PaperChunk> chunks = paperChunkMapper.selectList(new LambdaQueryWrapper<PaperChunk>()
                 .eq(PaperChunk::getPaperId, paperId)
                 .eq(PaperChunk::getDeleted, 0L)
@@ -116,10 +165,13 @@ public class PaperService {
     }
 
     /**
-     * 目录层级推断：带点分编号（1 / 1.2 / 1.2.3）按编号段数分级，其余标题视为一级。
-     * 仅用于展示缩进，不影响跳转页码。
+     * 目录层级推断：DOCX 标题路径按 " > " 段数分级；带点分编号（1 / 1.2 / 1.2.3）
+     * 按编号段数分级，其余标题视为一级。仅用于展示缩进，不影响跳转页码。
      */
     private int resolveOutlineLevel(String title) {
+        if (title.contains(" > ")) {
+            return Math.min(title.split(" > ").length, MAX_OUTLINE_LEVEL);
+        }
         Matcher matcher = OUTLINE_NUMBER.matcher(title);
         if (matcher.find()) {
             return Math.min(matcher.group(1).split("\\.").length, MAX_OUTLINE_LEVEL);

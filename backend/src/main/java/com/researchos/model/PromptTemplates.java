@@ -18,6 +18,7 @@ public class PromptTemplates {
     private final String qaTemplate;
     private final String researchGapTemplate;
     private final String selectionTemplate;
+    private final String paperFulltextQaTemplate;
     private final String citationIntentTemplate;
     private final String translateTemplate;
     private final String plannerTemplate;
@@ -29,6 +30,8 @@ public class PromptTemplates {
     private final String paperGraphAssembleTemplate;
     private final String paperGraphRelationsTemplate;
     private final String paperGraphValidateTemplate;
+    private final String projectGraphResolveTemplate;
+    private final String projectGraphRelationsTemplate;
 
     public PromptTemplates() {
         this.summaryTemplate = load("prompts/literature-summary.md");
@@ -37,6 +40,7 @@ public class PromptTemplates {
         this.qaTemplate = load("prompts/qa-system.md");
         this.researchGapTemplate = load("prompts/research-gap.md");
         this.selectionTemplate = load("prompts/paper-selection.md");
+        this.paperFulltextQaTemplate = load("prompts/paper-fulltext-qa.md");
         this.citationIntentTemplate = load("prompts/citation-intent.md");
         this.translateTemplate = load("prompts/paper-translate.md");
         this.plannerTemplate = load("prompts/agent-planner.md");
@@ -48,6 +52,8 @@ public class PromptTemplates {
         this.paperGraphAssembleTemplate = load("prompts/paper-graph-assemble.md");
         this.paperGraphRelationsTemplate = load("prompts/paper-graph-relations.md");
         this.paperGraphValidateTemplate = load("prompts/paper-graph-validate.md");
+        this.projectGraphResolveTemplate = load("prompts/project-graph-resolve.md");
+        this.projectGraphRelationsTemplate = load("prompts/project-graph-relations.md");
     }
 
     public String summary() {
@@ -74,6 +80,11 @@ public class PromptTemplates {
     /** 阅读器选中文本处理（解释 / 总结 / 翻译 / 追问），输出纯文本 */
     public String selection() {
         return selectionTemplate;
+    }
+
+    /** 阅读器全文提问（未选中文本时针对整篇论文回答），输出纯文本 */
+    public String paperFulltextQa() {
+        return paperFulltextQaTemplate;
     }
 
     /** 参考文献引用意图分析，输出 JSON */
@@ -131,6 +142,18 @@ public class PromptTemplates {
     /** 证据/结构校验 */
     public String paperGraphValidate() {
         return paperGraphValidateTemplate;
+    }
+
+    // ---- 项目级知识图谱 prompt ----
+
+    /** 跨论文实体消歧判断 */
+    public String projectGraphResolve() {
+        return projectGraphResolveTemplate;
+    }
+
+    /** 跨论文语义关系抽取 */
+    public String projectGraphRelations() {
+        return projectGraphRelationsTemplate;
     }
 
     private String load(String path) {

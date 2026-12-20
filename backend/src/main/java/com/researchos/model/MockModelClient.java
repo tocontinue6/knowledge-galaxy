@@ -51,6 +51,12 @@ public class MockModelClient implements ModelClient {
         if (systemPrompt != null && systemPrompt.contains("paperGraphRelations")) {
             return paperGraphRelationsJson(userPrompt);
         }
+        if (systemPrompt != null && systemPrompt.contains("projectGraphResolve")) {
+            return "{\"decisions\": []}";
+        }
+        if (systemPrompt != null && systemPrompt.contains("projectGraphRelations")) {
+            return "{\"relations\": []}";
+        }
         if (systemPrompt != null && systemPrompt.contains("paperGraphValidate")) {
             return paperGraphValidateJson();
         }

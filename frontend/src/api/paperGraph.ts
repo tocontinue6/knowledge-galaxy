@@ -4,6 +4,12 @@ import type {
   PaperGraphNodeItem,
   PaperGraphRelationItem,
 } from '@/types/paperGraph'
+import type { TaskItem } from '@/types/task'
+
+/** 发起单篇论文知识图谱解析任务（异步；已解析且属于项目的论文可用） */
+export function requestPaperGraphDraft(projectId: number, paperId: number): Promise<TaskItem> {
+  return http.post<TaskItem>(`/v1/projects/${projectId}/knowledge/graph/draft`, { paperId })
+}
 
 export interface PaperGraphConfirmPayload {
   needsConfirmation: boolean

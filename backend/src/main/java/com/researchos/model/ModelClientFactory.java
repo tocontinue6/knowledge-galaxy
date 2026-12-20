@@ -15,6 +15,8 @@ import org.springframework.stereotype.Component;
 public class ModelClientFactory {
 
     private static final int DEFAULT_TIMEOUT_MS = 60_000;
+    /** 自有档案未单独设置输出上限时的默认值：知识图谱结构化 JSON 较长，避免被截断 */
+    private static final int DEFAULT_PROFILE_MAX_TOKENS = 32768;
 
     private final SecretCipher secretCipher;
     private final ModelCallLogService modelCallLogService;
@@ -78,10 +80,9 @@ public class ModelClientFactory {
         properties.setBaseUrl(profile.getBaseUrl());
         properties.setChatModel(profile.getModelName());
         properties.setTimeoutMs(DEFAULT_TIMEOUT_MS);
-        // 档案保存了输出上限时覆盖平台默认值，避免长结构化输出被截断
-        if (profile.getMaxTokens() != null && profile.getMaxTokens() > 0) {
-            properties.setMaxTokens(profile.getMaxTokens());
-        }
+        // 档案未配置输出上限时使用较宽松的默认值；已配置时按档案值执行，避免长结构化输出被截断
+        properties.setMaxTokens(profile.getMaxTokens() != null && profile.getMaxTokens() > 0
+                ? profile.getMaxTokens() : DEFAULT_PROFILE_MAX_TOKENS);
         return properties;
     }
 }

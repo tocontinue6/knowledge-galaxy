@@ -94,7 +94,7 @@ export type AssistAction = 'EXPLAIN' | 'SUMMARIZE' | 'TRANSLATE' | 'ASK'
 /** 浮动工具条动作：SAVE 表示保存为知识，其余走 AI 面板 */
 export type SelectionToolbarAction = 'EXPLAIN' | 'SUMMARIZE' | 'TRANSLATE' | 'SAVE'
 
-/** 选中文本 AI 请求体，ASK 时 question 必填 */
+/** 阅读器 AI 请求体：ASK 时 question 必填；ASK 且 selectedText 为空字符串表示针对全文提问 */
 export interface PaperAssistPayload {
   action: AssistAction
   selectedText: string

@@ -241,6 +241,49 @@ public class TaskService {
         return task;
     }
 
+    /** 当前项目是否存在进行中的项目图谱构建任务 */
+    public boolean hasActiveProjectGraphBuild(Long projectId) {
+        Long count = taskMapper.selectCount(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "PROJECT_GRAPH_BUILD")
+                .eq(TaskRecord::getProjectId, projectId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS));
+        return count != null && count > 0;
+    }
+
+    /**
+     * 项目级知识图谱构建任务：同一项目同一时间仅允许一个进行中构建。
+     * businessId = 项目图谱版本 ID。
+     */
+    public TaskRecord createProjectGraphBuildTask(Long projectId, Long userId, Long versionId,
+                                                  Long modelProfileId) {
+        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "PROJECT_GRAPH_BUILD")
+                .eq(TaskRecord::getProjectId, projectId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS)
+                .last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            throw new BusinessException(ResultCode.STATE_CONFLICT, "当前项目已有进行中的项目图谱构建任务");
+        }
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setTaskType("PROJECT_GRAPH_BUILD");
+        task.setBusinessId(versionId);
+        task.setModelProfileId(modelProfileId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(2);
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("项目图谱构建任务已创建 taskId={} projectId={} versionId={}",
+                task.getId(), projectId, versionId);
+        return task;
+    }
+
     /**
      * 图谱投影全量回填任务：复用 biz_task，同项目存在进行中任务时返回状态冲突。
      * businessId 与 projectId 同为项目 ID，便于 Worker 直接定位。

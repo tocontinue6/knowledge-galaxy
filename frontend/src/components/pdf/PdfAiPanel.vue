@@ -181,16 +181,16 @@ async function requestAnswer(message: ChatMessage): Promise<void> {
   }
 }
 
-/** 发起提问：快捷动作与输入框追问共用同一套对话记录 */
+/** 发起提问：快捷动作与输入框提问共用同一套对话记录；ASK 未选中文本时针对全文提问 */
 async function ask(action: AssistAction, question?: string): Promise<void> {
   const quote = props.selectedText.trim()
-  if (!quote) {
+  const trimmedQuestion = question?.trim() ?? ''
+  if (action !== 'ASK' && !quote) {
     ElMessage.warning('请先在 PDF 中选中文本')
     return
   }
-  const trimmedQuestion = question?.trim() ?? ''
   if (action === 'ASK' && !trimmedQuestion) {
-    ElMessage.warning('请输入追问内容')
+    ElMessage.warning('请输入提问内容')
     return
   }
   if (!props.paperId || loading.value) {
@@ -299,9 +299,11 @@ defineExpose({ run, saveAsKnowledge, clear })
     </header>
 
     <div class="ai-selection">
-      <p class="ai-section-label">当前选中</p>
+      <p class="ai-section-label">{{ hasSelection ? '当前选中' : '提问范围' }}</p>
       <p v-if="hasSelection" class="ai-quote">{{ selectedText }}</p>
-      <p v-else class="ai-hint">在左侧 PDF 中拖选文本，出现浮动工具条后可解释、总结、翻译或高亮</p>
+      <p v-else class="ai-hint">
+        未选中文本：直接在下方输入问题即可针对论文全文提问；选中文本后可解释、总结、翻译或存为知识
+      </p>
     </div>
 
     <div class="ai-actions">
@@ -318,8 +320,8 @@ defineExpose({ run, saveAsKnowledge, clear })
         保存为知识
       </el-button>
     </div>
-    <p v-if="hasSelection && !canSave" class="ai-hint">
-      当前文献未关联项目，暂不能保存为知识
+    <p v-if="!canSave" class="ai-hint">
+      {{ hasSelection ? '当前文献未关联项目，暂不能保存为知识' : '选中文本后可保存为知识' }}
     </p>
 
     <div ref="listRef" class="chat-list">
@@ -337,6 +339,7 @@ defineExpose({ run, saveAsKnowledge, clear })
         <p v-if="message.role === 'USER' && message.context.quote" class="chat-quote">
           引用：{{ message.context.quote }}
         </p>
+        <p v-else-if="message.role === 'USER'" class="chat-quote">全文提问</p>
         <template v-if="message.role === 'ASSISTANT'">
           <p v-if="message.status === 'LOADING'" class="chat-pending">正在思考…</p>
           <p v-else-if="message.status === 'ERROR'" class="chat-error">
@@ -352,14 +355,14 @@ defineExpose({ run, saveAsKnowledge, clear })
     <div class="chat-input">
       <el-input
         v-model="askQuestion"
-        placeholder="针对选中文本继续追问"
-        :disabled="!hasSelection || loading"
+        :placeholder="hasSelection ? '针对选中文本继续追问' : '输入问题，针对论文全文提问'"
+        :disabled="loading"
         @keyup.enter="sendQuestion"
       />
       <el-button
         class="chat-send"
         type="primary"
-        :disabled="!hasSelection || loading || !askQuestion.trim()"
+        :disabled="loading || !askQuestion.trim()"
         @click="sendQuestion"
       >
         发送

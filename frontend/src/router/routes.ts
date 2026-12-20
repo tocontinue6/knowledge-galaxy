@@ -340,7 +340,13 @@ export const routes: RouteRecordRaw[] = [
         path: 'graph',
         name: 'project-graph',
         component: () => import('@/views/knowledge/PaperKnowledgeGraphView.vue'),
-        meta: { title: '项目知识图谱', requiresProject: true },
+        meta: { title: '单篇论文图谱', requiresProject: true },
+      },
+      {
+        path: 'knowledge-graph',
+        name: 'project-graph-overview',
+        component: () => import('@/views/knowledge/ProjectKnowledgeGraphView.vue'),
+        meta: { title: '项目图谱', requiresProject: true },
       },
       {
         path: 'insights',

@@ -3,7 +3,9 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { deleteKnowledge, fetchProjectKnowledge } from '@/api/knowledge'
+import { fetchKnowledgeBaseOverview } from '@/api/projectGraph'
 import { isApiError } from '@/request/error'
+import type { KnowledgeBaseOverview } from '@/types/projectGraph'
 import { usePagination } from '@/composables/usePagination'
 import type { KnowledgeItem, KnowledgeReviewStatus, KnowledgeType } from '@/types/knowledge'
 import StateWrapper from '@/components/common/StateWrapper.vue'
@@ -24,6 +26,25 @@ const projectId = computed(() => Number(route.params.id ?? 0))
 const records = ref<KnowledgeItem[]>([])
 const loading = ref(true)
 const errorMessage = ref('')
+const overview = ref<KnowledgeBaseOverview | null>(null)
+
+const KNOWLEDGE_STATUS_LABELS: Record<string, string> = {
+  EMPTY: '暂无知识',
+  COLLECTING: '积累中',
+  PROCESSING: '处理中',
+  READY: '可用于图谱',
+}
+const overviewStatusLabel = computed(() =>
+  overview.value ? KNOWLEDGE_STATUS_LABELS[overview.value.knowledgeStatus] ?? overview.value.knowledgeStatus : '',
+)
+
+async function loadOverview(): Promise<void> {
+  try {
+    overview.value = await fetchKnowledgeBaseOverview(projectId.value)
+  } catch {
+    overview.value = null
+  }
+}
 const keyword = ref('')
 const knowledgeType = ref<KnowledgeType | ''>('')
 const reviewStatus = ref<KnowledgeReviewStatus | ''>('')
@@ -74,7 +95,10 @@ watch([keyword, knowledgeType, reviewStatus], () => {
   void loadKnowledge()
 })
 
-onMounted(loadKnowledge)
+onMounted(() => {
+  void loadKnowledge()
+  void loadOverview()
+})
 
 function handlePageChange(value: number): void {
   if (value === pageNum.value) {
@@ -169,8 +193,11 @@ async function handleRemove(item: KnowledgeItem): Promise<void> {
         </p>
       </div>
       <div class="header-actions">
+        <el-button data-feature="knowledge.base.project-graph" @click="router.push({ name: 'project-graph-overview', params: { id: projectId } })">
+          项目图谱
+        </el-button>
         <el-button @click="router.push({ name: 'project-graph', params: { id: projectId } })">
-          知识图谱
+          单篇图谱
         </el-button>
         <el-button @click="router.push({ name: 'project-insights', params: { id: projectId } })">
           科研空白
@@ -181,6 +208,37 @@ async function handleRemove(item: KnowledgeItem): Promise<void> {
         <el-button type="primary" @click="extractVisible = true">AI 抽取</el-button>
       </div>
     </header>
+
+    <section v-if="overview" class="kb-overview" data-feature="knowledge.base.overview">
+      <div class="kb-stat">
+        <span class="kb-stat-label">已收录论文</span>
+        <strong class="kb-stat-value">{{ overview.paperTotal }}</strong>
+      </div>
+      <div class="kb-stat">
+        <span class="kb-stat-label">已解析</span>
+        <strong class="kb-stat-value">{{ overview.parsedCount }}</strong>
+      </div>
+      <div class="kb-stat">
+        <span class="kb-stat-label">已抽取知识</span>
+        <strong class="kb-stat-value">{{ overview.extractedCount }}</strong>
+      </div>
+      <div class="kb-stat">
+        <span class="kb-stat-label">知识点</span>
+        <strong class="kb-stat-value">{{ overview.knowledgeCount }}</strong>
+      </div>
+      <div class="kb-stat">
+        <span class="kb-stat-label">待审核</span>
+        <strong class="kb-stat-value">{{ overview.pendingCount }}</strong>
+      </div>
+      <div class="kb-stat">
+        <span class="kb-stat-label">单篇正式图谱</span>
+        <strong class="kb-stat-value">{{ overview.formalGraphPaperCount }}</strong>
+      </div>
+      <div class="kb-stat is-status">
+        <span class="kb-stat-label">知识库状态</span>
+        <el-tag size="small" effect="plain">{{ overviewStatusLabel }}</el-tag>
+      </div>
+    </section>
 
     <el-card shadow="never" class="list-card">
       <KnowledgeFilterBar
@@ -291,5 +349,38 @@ async function handleRemove(item: KnowledgeItem): Promise<void> {
   display: flex;
   justify-content: flex-end;
   margin-top: var(--space-4);
+}
+
+.kb-overview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.kb-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 108px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+}
+
+.kb-stat.is-status {
+  justify-content: center;
+  gap: 6px;
+}
+
+.kb-stat-label {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.kb-stat-value {
+  font-size: var(--font-size-lg);
+  color: var(--color-text-primary);
 }
 </style>

@@ -829,6 +829,8 @@ onBeforeUnmount(() => {
   observer?.disconnect()
   observer = null
 })
+
+defineExpose({ rootElement: rootRef })
 </script>
 
 <template>

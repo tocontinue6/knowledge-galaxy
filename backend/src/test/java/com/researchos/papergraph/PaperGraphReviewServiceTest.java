@@ -82,6 +82,8 @@ class PaperGraphReviewServiceTest {
     private PaperGraphChangeLogMapper changeLogMapper;
     @Mock
     private AuditService auditService;
+    @Mock
+    private com.researchos.projectgraph.service.ProjectGraphUpdateService projectGraphUpdateService;
 
     private PaperGraphReviewService service;
 
@@ -105,7 +107,7 @@ class PaperGraphReviewServiceTest {
     void setUp() {
         service = new PaperGraphReviewService(accessGuard, paperService, draftMapper, nodeMapper,
                 relationMapper, evidenceMapper, formalMapper, formalNodeMapper, formalRelationMapper,
-                formalEvidenceMapper, changeLogMapper, auditService);
+                formalEvidenceMapper, changeLogMapper, auditService, projectGraphUpdateService);
     }
 
     @Test

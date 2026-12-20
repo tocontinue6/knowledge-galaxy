@@ -141,7 +141,15 @@ public class BailianModelClient implements ModelClient {
             }
             String content = String.valueOf(msg.get("content"));
             if (content.isBlank()) {
-                throw new IllegalStateException("模型返回空内容，finish_reason=" + choice.get("finish_reason"));
+                Object reasoning = msg.get("reasoning_content");
+                int reasoningLen = reasoning == null ? 0 : String.valueOf(reasoning).length();
+                throw new IllegalStateException("模型返回空内容，finish_reason=" + choice.get("finish_reason")
+                        + (reasoningLen > 0 ? "，推理内容长度=" + reasoningLen : ""));
+            }
+            Object finishReason = choice.get("finish_reason");
+            if ("length".equals(String.valueOf(finishReason))) {
+                log.warn("模型输出达到长度上限 finish_reason=length contentLen={} model={}",
+                        content.length(), properties.getChatModel());
             }
             return content;
         } catch (InterruptedException ex) {

@@ -381,6 +381,7 @@ public class PaperGraphDraftService {
         Map<String, Object> response = callJson(model, boardPrompt(board.code()), user.toString(),
                 current.label() + "提取", 2,
                 map -> map != null && map.get("nodes") instanceof List<?>, true);
+        boolean salvaged = response != null && Boolean.TRUE.equals(response.get("_salvaged"));
         List<Map<String, Object>> rawNodes = asMapList(response == null ? null : response.get("nodes"));
         List<NodeDraft> nodes = new ArrayList<>();
         Set<String> usedKeys = new HashSet<>();
@@ -388,6 +389,9 @@ public class PaperGraphDraftService {
         for (Map<String, Object> raw : rawNodes) {
             NodeDraft node = parseNode(raw, board.code(), keyPrefix, usedKeys, order++);
             if (node != null) {
+                if (salvaged) {
+                    node.needsConfirmation = true;
+                }
                 nodes.add(node);
             }
         }
@@ -1566,7 +1570,21 @@ public class PaperGraphDraftService {
                 if (parsed != null && validator.test(parsed)) {
                     return parsed;
                 }
-                log.warn("{}第 {}/{} 次输出无法解析或缺少必要字段", stageName, attempt, maxAttempts);
+                // 模型输出达到长度上限时 JSON 会被截断：保留 nodes 数组中已完整的节点，避免整张图谱失败
+                if (parsed == null) {
+                    Map<String, Object> salvaged = salvageNodesObject(raw);
+                    if (salvaged != null && validator.test(salvaged)) {
+                        log.warn("{}第 {}/{} 次输出被截断，已保留完整节点 {} 个",
+                                stageName, attempt, maxAttempts, ((List<?>) salvaged.get("nodes")).size());
+                        return salvaged;
+                    }
+                }
+                String rawInfo = raw == null ? "null"
+                        : "len=" + raw.length()
+                        + " head=" + truncate(raw, 240)
+                        + " tail=" + (raw.length() > 240 ? raw.substring(raw.length() - 160) : "");
+                log.warn("{}第 {}/{} 次输出无法解析或缺少必要字段 parsed={} {}",
+                        stageName, attempt, maxAttempts, parsed != null, rawInfo);
             } catch (RuntimeException ex) {
                 lastError = ex;
                 log.warn("{}第 {}/{} 次模型调用失败：{}", stageName, attempt, maxAttempts, ex.getMessage());
@@ -1590,6 +1608,84 @@ public class PaperGraphDraftService {
         }
         Map<?, ?> parsed = JsonUtils.fromJson(raw.substring(start, end + 1), Map.class);
         return asMap(parsed);
+    }
+
+    /**
+     * 截断 JSON 兜底：从 "nodes" 数组中逐个提取完整的节点对象，丢弃末尾不完整对象。
+     * 仅用于节点提取阶段，避免一次输出超长导致整张图谱草稿失败。
+     */
+    private Map<String, Object> salvageNodesObject(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        int nodesKey = raw.indexOf("\"nodes\"");
+        if (nodesKey < 0) {
+            return null;
+        }
+        int arrayStart = raw.indexOf('[', nodesKey);
+        if (arrayStart < 0) {
+            return null;
+        }
+        List<Object> nodes = new ArrayList<>();
+        int cursor = arrayStart + 1;
+        int length = raw.length();
+        while (cursor < length) {
+            char current = raw.charAt(cursor);
+            if (current == ' ' || current == '\n' || current == '\r' || current == '\t' || current == ',') {
+                cursor++;
+                continue;
+            }
+            if (current != '{') {
+                break;
+            }
+            int end = findObjectEnd(raw, cursor);
+            if (end < 0) {
+                break;
+            }
+            Map<?, ?> parsed = JsonUtils.fromJson(raw.substring(cursor, end + 1), Map.class);
+            if (parsed != null) {
+                nodes.add(parsed);
+            }
+            cursor = end + 1;
+        }
+        if (nodes.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("nodes", nodes);
+        result.put("_salvaged", true);
+        return result;
+    }
+
+    /** 返回与起始花括号配对的结束位置；未闭合返回 -1 */
+    private int findObjectEnd(String raw, int start) {
+        int depth = 0;
+        boolean inString = false;
+        boolean escape = false;
+        for (int i = start; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (inString) {
+                if (escape) {
+                    escape = false;
+                } else if (ch == '\\') {
+                    escape = true;
+                } else if (ch == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (ch == '"') {
+                inString = true;
+            } else if (ch == '{') {
+                depth++;
+            } else if (ch == '}') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
     }
 
     private String baseMeta(Paper paper) {

@@ -8,6 +8,7 @@ import {
   approvePaperGraphDraft,
   fetchLatestPaperGraphDraft,
   fetchPaperGraphFormal,
+  requestPaperGraphDraft,
   updatePaperGraphDraftNode,
   updatePaperGraphDraftRelation,
   updatePaperGraphFormalNode,
@@ -102,6 +103,7 @@ const graphError = ref('')
 const reviewingNodeId = ref<number | null>(null)
 const reviewingRelationId = ref<number | null>(null)
 const approvingDraft = ref(false)
+const regenerating = ref(false)
 
 // 画布交互状态
 const viewMode = ref<'hierarchy' | 'relations'>('hierarchy')
@@ -661,6 +663,12 @@ function clearPollTimer(): void {
   }
 }
 
+/** 图谱草稿尚未生成时的轮询次数上限：约 30 分钟（4 秒一次），覆盖批量上传时图谱任务排队与解析耗时 */
+const MAX_EMPTY_POLL_ATTEMPTS = 450
+let emptyPollAttempts = 0
+/** 手动重新生成后的轮询次数：约 8 分钟，等待新草稿出现 */
+let regeneratePollAttempts = 0
+
 function clearCameraTimer(): void {
   if (cameraTimer !== null) {
     window.clearTimeout(cameraTimer)
@@ -714,6 +722,8 @@ function resetGraphViewState(graph: PaperGraphDetail | null): void {
 function clearGraphData(): void {
   graphRequestSeq += 1
   clearPollTimer()
+  emptyPollAttempts = 0
+  regeneratePollAttempts = 0
   formalGraph.value = null
   latestDraft.value = null
   displaySource.value = 'formal'
@@ -724,8 +734,22 @@ function clearGraphData(): void {
 
 function scheduleDraftPolling(targetProjectId: number, targetPaperId: number): void {
   clearPollTimer()
-  if (latestDraft.value?.status !== 'GENERATING') {
+  const generating = latestDraft.value?.status === 'GENERATING'
+  // 解析完成后图谱任务可能还在排队，尚无草稿时也短时轮询，直到草稿出现或达到上限
+  const waitingForDraft = !formalGraph.value && !latestDraft.value
+  const waitingForRegenerate = regeneratePollAttempts > 0 && !generating
+  if (
+    !generating
+    && !(waitingForDraft && emptyPollAttempts < MAX_EMPTY_POLL_ATTEMPTS)
+    && !waitingForRegenerate
+  ) {
     return
+  }
+  if (waitingForDraft) {
+    emptyPollAttempts += 1
+  }
+  if (waitingForRegenerate) {
+    regeneratePollAttempts -= 1
   }
   pollTimer = window.setTimeout(() => {
     if (projectId.value === targetProjectId && selectedPaperId.value === targetPaperId) {
@@ -748,6 +772,8 @@ async function loadPaperGraph(
   const previousKey = graphKey(currentGraph.value)
   if (!silent) {
     graphLoading.value = true
+    emptyPollAttempts = 0
+    regeneratePollAttempts = 0
   }
   graphError.value = ''
   try {
@@ -809,6 +835,29 @@ async function loadPaperGraph(
 function reloadCurrentGraph(): void {
   if (projectId.value > 0 && selectedPaperId.value) {
     void loadPaperGraph(projectId.value, selectedPaperId.value)
+  }
+}
+
+/** 图谱未生成或生成失败时手动重新发起解析任务 */
+async function handleRegenerateGraph(): Promise<void> {
+  const targetProjectId = projectId.value
+  const targetPaperId = selectedPaperId.value
+  if (targetProjectId <= 0 || !targetPaperId || regenerating.value) {
+    return
+  }
+  regenerating.value = true
+  try {
+    await requestPaperGraphDraft(targetProjectId, targetPaperId)
+    ElMessage.success('已提交知识图谱生成任务，完成后会自动刷新')
+    emptyPollAttempts = 0
+    regeneratePollAttempts = 120
+    await loadPaperGraph(targetProjectId, targetPaperId, true)
+  } catch (error) {
+    ElMessage.error(
+      isApiError(error) && error.message ? error.message : '发起知识图谱生成失败，请稍后重试',
+    )
+  } finally {
+    regenerating.value = false
   }
 }
 
@@ -1668,25 +1717,49 @@ onBeforeUnmount(() => {
           <div v-else-if="graphFailed" class="graph-state">
             <EmptyState
               title="知识图谱草稿生成失败"
-              description="本次解析未生成可用图谱，请稍后重新解析或重新加载。"
+              description="本次解析未生成可用图谱，可重新生成或稍后重新加载。"
             >
               <el-button size="small" @click="reloadCurrentGraph">重新加载</el-button>
+              <el-button
+                size="small"
+                type="primary"
+                :loading="regenerating"
+                @click="handleRegenerateGraph"
+              >
+                重新生成知识图谱
+              </el-button>
             </EmptyState>
           </div>
           <div v-else-if="!currentGraph" class="graph-state">
             <EmptyState
               title="尚未生成知识图谱"
-              description="该论文尚未生成单篇知识图谱草稿；文献解析完成后会自动触发整图解析，也可稍后重新加载。"
+              description="该论文尚未生成单篇知识图谱草稿；点击下方按钮按需生成，审核通过后成为正式图谱。"
             >
               <el-button size="small" @click="reloadCurrentGraph">重新加载</el-button>
+              <el-button
+                size="small"
+                type="primary"
+                :loading="regenerating"
+                @click="handleRegenerateGraph"
+              >
+                生成知识图谱
+              </el-button>
             </EmptyState>
           </div>
           <div v-else-if="!graphHasNodes" class="graph-state">
             <EmptyState
               title="图谱暂无节点"
-              description="当前图谱草稿尚未包含可用知识节点，请稍后重新加载或检查解析结果。"
+              description="当前图谱草稿尚未包含可用知识节点，可重新生成或稍后重新加载。"
             >
               <el-button size="small" @click="reloadCurrentGraph">重新加载</el-button>
+              <el-button
+                size="small"
+                type="primary"
+                :loading="regenerating"
+                @click="handleRegenerateGraph"
+              >
+                重新生成知识图谱
+              </el-button>
             </EmptyState>
           </div>
 

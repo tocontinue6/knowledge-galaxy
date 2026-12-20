@@ -8,6 +8,7 @@ import { fetchPaperByFile } from '@/api/paper'
 import { fetchProject } from '@/api/project'
 import { isApiError, ResultCode } from '@/request/error'
 import { usePagination } from '@/composables/usePagination'
+import { usePolling } from '@/composables/usePolling'
 import type { FileItem, FileUploadResult, Folder } from '@/types/file'
 import { formatDateTime, formatFileSize } from '@/utils/format'
 import { ROOT_FOLDER_ID, ROOT_FOLDER_NAME } from '@/utils/folder'
@@ -43,6 +44,15 @@ const projectId = computed(() => Number(route.params.id ?? 0))
 const projectName = ref('')
 const rootFolderName = computed(() => projectName.value || ROOT_FOLDER_NAME)
 const isEmpty = computed(() => !loading.value && !errorMessage.value && records.value.length === 0)
+/** 存在未解析完成的文件时开启轮询，解析完成后状态自动更新为已完成/失败 */
+const hasProcessingFiles = computed(() =>
+  records.value.some(
+    (file) =>
+      file.processStatus === 'UPLOADING'
+      || file.processStatus === 'UPLOADED'
+      || file.processStatus === 'PROCESSING',
+  ),
+)
 const currentFolderName = computed(() => {
   if (currentFolderId.value === ROOT_FOLDER_ID) {
     return rootFolderName.value
@@ -73,9 +83,11 @@ async function loadProjectName(): Promise<void> {
   }
 }
 
-async function loadFiles(): Promise<void> {
-  loading.value = true
-  errorMessage.value = ''
+async function loadFiles(silent = false): Promise<void> {
+  if (!silent) {
+    loading.value = true
+    errorMessage.value = ''
+  }
   try {
     const result = await fetchProjectFiles(projectId.value, {
       folderId: currentFolderId.value,
@@ -86,12 +98,19 @@ async function loadFiles(): Promise<void> {
     records.value = result.records
     applyPage(result)
   } catch (error) {
-    records.value = []
-    errorMessage.value = resolveErrorMessage(error, '文件列表加载失败，请稍后重试')
+    if (!silent) {
+      records.value = []
+      errorMessage.value = resolveErrorMessage(error, '文件列表加载失败，请稍后重试')
+    }
   } finally {
-    loading.value = false
+    if (!silent) {
+      loading.value = false
+    }
   }
 }
+
+// 解析进行中每 2.5 秒静默刷新一次列表，完成后自动停止
+usePolling(hasProcessingFiles, () => loadFiles(true), 2500)
 
 /** 切换目录后回到第一页，根目录展示 folderId=0 的文件 */
 watch(currentFolderId, () => {

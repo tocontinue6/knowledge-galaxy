@@ -3,6 +3,8 @@ package com.researchos.literature.analysis;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.researchos.agent.AgentRun;
 import com.researchos.agent.AgentRunService;
+import com.researchos.annotation.AnnotationService;
+import com.researchos.annotation.dto.AnnotationResponse;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
@@ -22,7 +24,12 @@ import com.researchos.model.ModelClient;
 import com.researchos.model.ModelProperties;
 import com.researchos.model.PromptTemplates;
 import com.researchos.observability.ModelCallContext;
+import com.researchos.papergraph.PaperGraphReviewService;
+import com.researchos.papergraph.PaperGraphSchema;
+import com.researchos.papergraph.dto.PaperGraphDetailResponse;
+import com.researchos.report.AnalysisReport;
 import com.researchos.report.AnalysisReportService;
+import com.researchos.report.dto.ReportResponse;
 import com.researchos.task.TaskRecord;
 import com.researchos.task.TaskService;
 import org.slf4j.Logger;
@@ -30,10 +37,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 文献智能分析：结构化摘要与多文献比较。
@@ -65,6 +75,8 @@ public class LiteratureAnalysisService {
     private final EffectiveModelResolver modelResolver;
     private final MemoryContextService memoryContextService;
     private final AgentRunService agentRunService;
+    private final PaperGraphReviewService paperGraphReviewService;
+    private final AnnotationService annotationService;
 
     public LiteratureAnalysisService(PaperMapper paperMapper, PaperChunkMapper paperChunkMapper,
                                      PaperSummaryMapper paperSummaryMapper, PaperService paperService,
@@ -73,7 +85,9 @@ public class LiteratureAnalysisService {
                                      AnalysisReportService reportService,
                                      EffectiveModelResolver modelResolver,
                                      MemoryContextService memoryContextService,
-                                     AgentRunService agentRunService) {
+                                     AgentRunService agentRunService,
+                                     PaperGraphReviewService paperGraphReviewService,
+                                     AnnotationService annotationService) {
         this.paperMapper = paperMapper;
         this.paperChunkMapper = paperChunkMapper;
         this.paperSummaryMapper = paperSummaryMapper;
@@ -86,6 +100,8 @@ public class LiteratureAnalysisService {
         this.modelResolver = modelResolver;
         this.memoryContextService = memoryContextService;
         this.agentRunService = agentRunService;
+        this.paperGraphReviewService = paperGraphReviewService;
+        this.annotationService = annotationService;
     }
 
     /**
@@ -164,7 +180,6 @@ public class LiteratureAnalysisService {
         if (parsed != null && parsed.keySet().containsAll(REQUIRED_SUMMARY_FIELDS)) {
             Long summaryId = insertSummary(paperId, TYPE_STRUCTURED, JsonUtils.toJson(parsed),
                     "COMPLETED", userId, model.modelName(), modelProfileId);
-            archiveSummaryReport(paper, userId, parsed, model.modelName());
             return new SummaryTaskResult("COMPLETED", summaryId);
         }
         Map<String, Object> fallback = new LinkedHashMap<>();
@@ -172,7 +187,6 @@ public class LiteratureAnalysisService {
         fallback.put("notice", "模型输出不是合法结构化 JSON，已保留原文供人工修正");
         Long summaryId = insertSummary(paperId, TYPE_STRUCTURED, JsonUtils.toJson(fallback),
                 "PARTIAL", userId, model.modelName(), modelProfileId);
-        archiveSummaryReport(paper, userId, fallback, model.modelName());
         log.warn("摘要输出不合法，已降级为 PARTIAL paperId={}", paperId);
         return new SummaryTaskResult("PARTIAL", summaryId);
     }
@@ -234,41 +248,436 @@ public class LiteratureAnalysisService {
             ModelCallContext.clear();
         }
         if (parsed != null && parsed.containsKey("dimensions")) {
-            archiveCompareReport(userId, includedIds, titles, parsed);
             return new CompareResponse(includedIds, excluded, parsed, modelLabel(), "COMPLETED");
         }
         Map<String, Object> fallback = new LinkedHashMap<>();
         fallback.put("rawText", raw);
         fallback.put("notice", "模型输出不是合法结构化 JSON，已保留原文供人工查看");
-        archiveCompareReport(userId, includedIds, titles, fallback);
         return new CompareResponse(includedIds, excluded, fallback, modelLabel(), "PARTIAL");
     }
 
     /**
-     * 单篇分析归档失败不影响摘要任务本身：摘要已落库，报告可重新生成。
+     * 分析报告页面主动生成报告：单篇文献分析或多文献比较，直接归档为报告，不再由摘要/比较链路自动生成。
      */
-    private void archiveSummaryReport(Paper paper, Long userId, Object content, String modelName) {
-        try {
-            reportService.saveAuto(userId, null, "PAPER_ANALYSIS",
-                    "《" + safe(paper.getTitle()) + "》结构化分析",
-                    List.of(paper.getId()), content, modelName);
-        } catch (RuntimeException ex) {
-            log.warn("分析报告自动归档失败 paperId={} cause={}", paper.getId(), ex.getMessage());
-        }
+    public ReportResponse generateReport(Long projectId, String reportType, List<Long> paperIds,
+                                         Long userId, String roleCode) {
+        String type = reportType == null ? "" : reportType.trim().toUpperCase();
+        List<Long> distinct = new ArrayList<>(new LinkedHashSet<>(
+                paperIds == null ? List.of() : paperIds));
+        return switch (type) {
+            case "PAPER_ANALYSIS" -> generateSingleReport(projectId, distinct, userId, roleCode);
+            case "PAPER_COMPARE" -> generateCompareReport(projectId, distinct, userId, roleCode);
+            default -> throw new BusinessException(ResultCode.PARAM_INVALID,
+                    "不支持的报告类型：" + reportType);
+        };
     }
 
-    private void archiveCompareReport(Long userId, List<Long> paperIds, Map<Long, String> titles,
-                                      Object content) {
-        try {
-            String joined = paperIds.stream()
-                    .map(id -> "《" + safe(titles.get(id)) + "》")
-                    .reduce((left, right) -> left + "、" + right)
-                    .orElse("多篇文献");
-            reportService.saveAuto(userId, null, "PAPER_COMPARE",
-                    "多文献比较：" + joined, paperIds, content, modelLabel());
-        } catch (RuntimeException ex) {
-            log.warn("比较报告自动归档失败 papers={} cause={}", paperIds, ex.getMessage());
+    private ReportResponse generateSingleReport(Long projectId, List<Long> paperIds,
+                                                Long userId, String roleCode) {
+        if (paperIds.size() != 1) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION,
+                    "单篇文献分析只能选择 1 篇文献");
         }
+        Long paperId = paperIds.get(0);
+        Paper paper = paperService.requireAccessibleInProject(projectId, paperId, userId, roleCode);
+        // 单篇报告不再重新分析论文正文，直接使用已生成的知识图谱和当前用户的阅读批注
+        PaperGraphDetailResponse graph =
+                paperGraphReviewService.getFormal(projectId, paperId, userId, roleCode);
+        if (graph == null) {
+            graph = paperGraphReviewService.latestDraft(projectId, paperId, userId, roleCode);
+        }
+        if (graph == null) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION,
+                    "当前论文尚未生成知识图谱，请先生成图谱后再生成报告");
+        }
+        if (graph.nodes() == null || graph.nodes().isEmpty()) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION,
+                    "当前论文知识图谱暂无节点，无法生成报告");
+        }
+        List<AnnotationResponse> annotations =
+                annotationService.list(paperId, null, userId, roleCode);
+        Map<String, Object> content = buildGraphAndAnnotationContent(paper, graph, annotations);
+        AnalysisReport saved = reportService.saveAuto(userId, projectId, "PAPER_ANALYSIS",
+                "《" + safe(paper.getTitle()) + "》知识图谱与阅读批注报告",
+                List.of(paperId), content, "知识图谱 + 阅读批注");
+        return reportService.get(saved.getId(), userId);
+    }
+
+    /**
+     * 将单篇论文的知识图谱（四大板块、节点层级、证据、语义关联）与阅读批注整理为结构化报告内容。
+     */
+    private Map<String, Object> buildGraphAndAnnotationContent(Paper paper,
+                                                               PaperGraphDetailResponse graph,
+                                                               List<AnnotationResponse> annotations) {
+        Map<String, Object> content = new LinkedHashMap<>();
+        content.put("paperTitle", safe(paper.getTitle()));
+
+        Map<String, Object> graphInfo = new LinkedHashMap<>();
+        boolean formal = "FORMAL".equalsIgnoreCase(graph.scope());
+        graphInfo.put("graphScope", formal ? "正式图谱" : "草稿图谱");
+        graphInfo.put("graphRevision", graph.revision());
+        if (graph.updatedAt() != null) {
+            graphInfo.put("graphUpdatedAt", graph.updatedAt().toString());
+        }
+        graphInfo.put("nodeCount", graph.nodeCount());
+        graphInfo.put("relationCount", graph.relationCount());
+        graphInfo.put("evidenceCount", graph.evidenceCount());
+        graphInfo.put("annotationCount", annotations.size());
+        if (!formal) {
+            graphInfo.put("graphNotice", "当前正式图谱尚未生成，本报告基于最新草稿图谱生成");
+        }
+        content.put("graphInfo", graphInfo);
+
+        List<PaperGraphDetailResponse.NodeItem> nodes =
+                graph.nodes() == null ? List.of() : graph.nodes();
+        List<PaperGraphDetailResponse.RelationItem> relations =
+                graph.relations() == null ? List.of() : graph.relations();
+        List<PaperGraphDetailResponse.EvidenceItem> evidenceList =
+                graph.evidence() == null ? List.of() : graph.evidence();
+
+        Map<Long, PaperGraphDetailResponse.NodeItem> nodeById = new LinkedHashMap<>();
+        Map<Long, List<PaperGraphDetailResponse.NodeItem>> childrenByParent = new LinkedHashMap<>();
+        for (PaperGraphDetailResponse.NodeItem node : nodes) {
+            nodeById.put(node.id(), node);
+            if (node.parentId() != null) {
+                childrenByParent.computeIfAbsent(node.parentId(), key -> new ArrayList<>()).add(node);
+            }
+        }
+        Comparator<PaperGraphDetailResponse.NodeItem> nodeOrder = Comparator
+                .comparingInt(PaperGraphDetailResponse.NodeItem::sortOrder)
+                .thenComparing(PaperGraphDetailResponse.NodeItem::id);
+        childrenByParent.values().forEach(list -> list.sort(nodeOrder));
+
+        Map<Long, List<PaperGraphDetailResponse.EvidenceItem>> evidenceByNode = new LinkedHashMap<>();
+        Map<Long, List<PaperGraphDetailResponse.EvidenceItem>> evidenceByRelation = new LinkedHashMap<>();
+        for (PaperGraphDetailResponse.EvidenceItem evidence : evidenceList) {
+            if (evidence.nodeId() != null) {
+                evidenceByNode.computeIfAbsent(evidence.nodeId(), key -> new ArrayList<>())
+                        .add(evidence);
+            }
+            if (evidence.relationId() != null) {
+                evidenceByRelation.computeIfAbsent(evidence.relationId(), key -> new ArrayList<>())
+                        .add(evidence);
+            }
+        }
+
+        Map<String, String> boardSections = new LinkedHashMap<>();
+        boardSections.put(PaperGraphSchema.BOARD_BACKGROUND, "researchBackground");
+        boardSections.put(PaperGraphSchema.BOARD_METHOD, "researchMethods");
+        boardSections.put(PaperGraphSchema.BOARD_EXPERIMENT, "experimentalResults");
+        boardSections.put(PaperGraphSchema.BOARD_LIMITATION, "limitationsAndFuture");
+        for (Map.Entry<String, String> entry : boardSections.entrySet()) {
+            String boardCode = entry.getKey();
+            PaperGraphDetailResponse.NodeItem boardNode = nodes.stream()
+                    .filter(node -> PaperGraphSchema.TYPE_BOARD.equalsIgnoreCase(node.knowledgeType())
+                            && boardCode.equalsIgnoreCase(node.board()))
+                    .findFirst()
+                    .orElse(null);
+            Map<String, Object> section = new LinkedHashMap<>();
+            PaperGraphSchema.BoardDefinition definition = PaperGraphSchema.board(boardCode);
+            section.put("boardTitle", boardNode != null && notBlank(boardNode.title())
+                    ? boardNode.title()
+                    : definition == null ? boardCode : definition.label());
+            if (boardNode != null) {
+                String overview = joinNonBlank(boardNode.summary(), boardNode.content());
+                if (overview != null) {
+                    section.put("boardSummary", overview);
+                }
+                List<Map<String, Object>> items = new ArrayList<>();
+                for (PaperGraphDetailResponse.NodeItem child :
+                        childrenByParent.getOrDefault(boardNode.id(), List.of())) {
+                    items.add(toReportNode(child, childrenByParent, evidenceByNode,
+                            new LinkedHashSet<>()));
+                }
+                section.put("items", items);
+            } else {
+                section.put("items", List.of());
+            }
+            content.put(entry.getValue(), section);
+        }
+
+        List<Map<String, Object>> relationItems = new ArrayList<>();
+        for (PaperGraphDetailResponse.RelationItem relation : relations) {
+            if (!"SEMANTIC".equalsIgnoreCase(relation.relationKind())) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            PaperGraphDetailResponse.NodeItem source = nodeById.get(relation.sourceNodeId());
+            PaperGraphDetailResponse.NodeItem target = nodeById.get(relation.targetNodeId());
+            item.put("sourceNode", source == null
+                    ? "节点 " + relation.sourceNodeId() : safe(source.title()));
+            item.put("targetNode", target == null
+                    ? "节点 " + relation.targetNodeId() : safe(target.title()));
+            item.put("relationType", notBlank(relation.label())
+                    ? relation.label() : relation.relationType());
+            if (notBlank(relation.description())) {
+                item.put("relationDescription", relation.description());
+            }
+            if (notBlank(relation.evidenceNature())) {
+                item.put("evidenceNature", evidenceNatureLabel(relation.evidenceNature()));
+            }
+            List<Map<String, Object>> relationEvidences = toReportEvidence(
+                    evidenceByRelation.getOrDefault(relation.id(), List.of()));
+            if (!relationEvidences.isEmpty()) {
+                item.put("evidenceItems", relationEvidences);
+            }
+            relationItems.add(item);
+        }
+        content.put("semanticRelations", relationItems);
+
+        List<Map<String, Object>> annotationItems = new ArrayList<>();
+        for (AnnotationResponse annotation : annotations) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            if (annotation.pageNumber() != null) {
+                item.put("pageNumber", annotation.pageNumber());
+            }
+            if (notBlank(annotation.quote())) {
+                item.put("quote", annotation.quote());
+            }
+            if (notBlank(annotation.comment())) {
+                item.put("comment", annotation.comment());
+            }
+            if (notBlank(annotation.color())) {
+                item.put("color", annotation.color());
+            }
+            annotationItems.add(item);
+        }
+        content.put("annotations", annotationItems);
+        return content;
+    }
+
+    private Map<String, Object> toReportNode(
+            PaperGraphDetailResponse.NodeItem node,
+            Map<Long, List<PaperGraphDetailResponse.NodeItem>> childrenByParent,
+            Map<Long, List<PaperGraphDetailResponse.EvidenceItem>> evidenceByNode,
+            Set<Long> visiting) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("title", safe(node.title()));
+        if (notBlank(node.knowledgeType())) {
+            item.put("knowledgeType", knowledgeTypeLabel(node.knowledgeType()));
+        }
+        if (notBlank(node.claimNature())) {
+            item.put("claimNature", claimNatureLabel(node.claimNature()));
+        }
+        if (notBlank(node.methodNature())) {
+            item.put("methodNature", methodNatureLabel(node.methodNature()));
+        }
+        if (notBlank(node.summary())) {
+            item.put("summary", node.summary());
+        }
+        if (notBlank(node.content())) {
+            item.put("content", node.content());
+        }
+        if (node.attributes() != null && !node.attributes().isEmpty()) {
+            item.put("experimentData", node.attributes());
+        }
+        List<Map<String, Object>> evidences = toReportEvidence(
+                evidenceByNode.getOrDefault(node.id(), List.of()));
+        if (!evidences.isEmpty()) {
+            item.put("evidenceItems", evidences);
+        }
+        if (node.needsConfirmation()) {
+            item.put("needsConfirmation", "待确认");
+        }
+        if (visiting.add(node.id())) {
+            List<PaperGraphDetailResponse.NodeItem> children =
+                    childrenByParent.getOrDefault(node.id(), List.of());
+            if (!children.isEmpty()) {
+                List<Map<String, Object>> childItems = new ArrayList<>();
+                for (PaperGraphDetailResponse.NodeItem child : children) {
+                    childItems.add(toReportNode(child, childrenByParent, evidenceByNode, visiting));
+                }
+                item.put("children", childItems);
+            }
+            visiting.remove(node.id());
+        }
+        return item;
+    }
+
+    private List<Map<String, Object>> toReportEvidence(
+            List<PaperGraphDetailResponse.EvidenceItem> evidences) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (PaperGraphDetailResponse.EvidenceItem evidence : evidences) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            if (evidence.pageNumber() != null) {
+                item.put("pageNumber", evidence.pageNumber());
+            }
+            if (notBlank(evidence.section())) {
+                item.put("section", evidence.section());
+            }
+            if (notBlank(evidence.evidenceNature())) {
+                item.put("evidenceNature", evidenceNatureLabel(evidence.evidenceNature()));
+            }
+            if (notBlank(evidence.evidenceText())) {
+                item.put("evidenceText", evidence.evidenceText());
+            }
+            if (notBlank(evidence.reasoning())) {
+                item.put("reasoning", evidence.reasoning());
+            }
+            if (notBlank(evidence.evidenceLevel())) {
+                item.put("evidenceLevel", evidenceLevelLabel(evidence.evidenceLevel()));
+            }
+            result.add(item);
+        }
+        return result;
+    }
+
+    private String joinNonBlank(String left, String right) {
+        boolean hasLeft = notBlank(left);
+        boolean hasRight = notBlank(right);
+        if (hasLeft && hasRight) {
+            return left.trim() + "\n" + right.trim();
+        }
+        if (hasLeft) {
+            return left.trim();
+        }
+        return hasRight ? right.trim() : null;
+    }
+
+    private String knowledgeTypeLabel(String raw) {
+        if (!notBlank(raw)) {
+            return "";
+        }
+        return switch (raw.trim().toUpperCase(Locale.ROOT)) {
+            case "PAPER" -> "论文";
+            case "BOARD" -> "一级板块";
+            case "BACKGROUND" -> "领域背景";
+            case "PROBLEM" -> "现有问题";
+            case "MOTIVATION" -> "研究动机";
+            case "THEORY" -> "理论基础";
+            case "CONCEPT" -> "核心概念";
+            case "THEORY_APPLICATION" -> "理论应用";
+            case "EXISTING_METHOD" -> "已有方法";
+            case "METHOD" -> "研究方法";
+            case "MODEL" -> "模型";
+            case "MODEL_MODULE" -> "模型模块";
+            case "ALGORITHM" -> "算法";
+            case "ALGORITHM_STEP" -> "算法步骤";
+            case "MECHANISM" -> "关键机制";
+            case "DATA_PROCESSING" -> "数据处理";
+            case "DATA_OPERATION" -> "数据处理操作";
+            case "IMPROVEMENT" -> "创新与改进";
+            case "EXPERIMENT" -> "实验";
+            case "DATASET" -> "数据集";
+            case "METRIC" -> "评价指标";
+            case "FINDING" -> "实验发现";
+            case "CONCLUSION" -> "研究结论";
+            case "LIMITATION" -> "不足与局限";
+            case "FUTURE_DIRECTION" -> "未来研究方向";
+            default -> raw;
+        };
+    }
+
+    private String claimNatureLabel(String raw) {
+        if (!notBlank(raw)) {
+            return "";
+        }
+        return switch (raw.trim().toUpperCase(Locale.ROOT)) {
+            case PaperGraphSchema.CLAIM_AUTHOR -> "作者明确陈述";
+            case PaperGraphSchema.CLAIM_AI -> "AI 分析";
+            default -> raw;
+        };
+    }
+
+    private String methodNatureLabel(String raw) {
+        if (!notBlank(raw)) {
+            return "";
+        }
+        return switch (raw.trim().toUpperCase(Locale.ROOT)) {
+            case PaperGraphSchema.METHOD_ORIGINAL -> "原创提出";
+            case PaperGraphSchema.METHOD_IMPROVED -> "改进已有";
+            case PaperGraphSchema.METHOD_ADOPTED -> "直接采用";
+            case PaperGraphSchema.METHOD_REFERENCED -> "参考借鉴";
+            default -> raw;
+        };
+    }
+
+    private String evidenceNatureLabel(String raw) {
+        if (!notBlank(raw)) {
+            return "";
+        }
+        return switch (raw.trim().toUpperCase(Locale.ROOT)) {
+            case PaperGraphSchema.EVIDENCE_DIRECT -> "直接证据";
+            case PaperGraphSchema.EVIDENCE_INFERRED -> "推理证据";
+            default -> raw;
+        };
+    }
+
+    private String evidenceLevelLabel(String raw) {
+        if (!notBlank(raw)) {
+            return "";
+        }
+        return switch (raw.trim().toUpperCase(Locale.ROOT)) {
+            case PaperGraphSchema.LEVEL_SUPPORTED -> "有证据支持";
+            case PaperGraphSchema.LEVEL_TO_VERIFY -> "待进一步验证";
+            default -> raw;
+        };
+    }
+
+    private ReportResponse generateCompareReport(Long projectId, List<Long> paperIds,
+                                                 Long userId, String roleCode) {
+        if (paperIds.size() < 2) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION,
+                    "至少选择 2 篇文献进行比较");
+        }
+        if (paperIds.size() > 4) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION,
+                    "一次最多比较 4 篇文献");
+        }
+
+        Map<Long, String> titles = new LinkedHashMap<>();
+        StringBuilder contextBuilder = new StringBuilder();
+        for (Long paperId : paperIds) {
+            Paper paper = paperService.requireAccessibleInProject(projectId, paperId,
+                    userId, roleCode);
+            if (!"COMPLETED".equals(paper.getParseStatus())) {
+                throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION,
+                        "文献《" + safe(paper.getTitle()) + "》尚未解析完成，请取消选择后再生成");
+            }
+            titles.put(paperId, paper.getTitle());
+            contextBuilder.append("\n=== 文献 ").append(paperId).append(" ===\n")
+                    .append("标题：").append(safe(paper.getTitle())).append('\n');
+            if (paper.getPublicationYear() != null) {
+                contextBuilder.append("年份：").append(paper.getPublicationYear()).append('\n');
+            }
+            contextBuilder.append("摘要：").append(truncate(safe(paper.getAbstractText()), 800))
+                    .append('\n')
+                    .append(buildPaperContext(paper, COMPARE_CONTEXT_CHARS)).append('\n');
+        }
+
+        EffectiveModelResolver.ResolvedModel model =
+                modelResolver.resolve(userId, null, projectId, null);
+        String userPrompt = "参与比较的文献 ID：" + paperIds + "\n" + contextBuilder;
+        ModelCallContext.open(userId, null, null, "SUMMARIZE");
+        String raw;
+        Map<String, Object> parsed;
+        try {
+            raw = model.client().complete(promptTemplates.compare(), userPrompt);
+            parsed = tryParseJson(raw);
+            if (parsed == null || !parsed.containsKey("dimensions")) {
+                raw = model.client().complete(promptTemplates.compare(), userPrompt);
+                parsed = tryParseJson(raw);
+            }
+        } finally {
+            ModelCallContext.clear();
+        }
+
+        Object content;
+        if (parsed != null && parsed.containsKey("dimensions")) {
+            content = parsed;
+        } else {
+            Map<String, Object> fallback = new LinkedHashMap<>();
+            fallback.put("rawText", raw);
+            fallback.put("notice", "模型输出不是合法结构化 JSON，已保留原文供人工查看");
+            content = fallback;
+        }
+        String joined = paperIds.stream()
+                .map(id -> "《" + safe(titles.get(id)) + "》")
+                .reduce((left, right) -> left + "、" + right)
+                .orElse("多篇文献");
+        AnalysisReport saved = reportService.saveAuto(userId, projectId, "PAPER_COMPARE",
+                "多文献比较：" + joined, paperIds, content, model.modelName());
+        return reportService.get(saved.getId(), userId);
     }
 
     /**
@@ -363,6 +772,10 @@ public class LiteratureAnalysisService {
     private Object parseContent(String content) {
         Map<?, ?> map = JsonUtils.fromJson(content, Map.class);
         return map == null ? content : map;
+    }
+
+    private boolean notBlank(String value) {
+        return value != null && !value.isBlank();
     }
 
     private String safe(String value) {

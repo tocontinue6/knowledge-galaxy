@@ -178,6 +178,71 @@ class PaperGraphReviewServiceTest {
     }
 
     @Test
+    void approveDraft_shouldClearPendingConfirmationOnFormalGraph() {
+        Snapshot graph = PaperGraphReviewValidatorTest.validSnapshot();
+        PaperGraphDraft draft = draft("DRAFT");
+        when(draftMapper.selectById(DRAFT_ID)).thenReturn(draft);
+        List<PaperGraphNode> draftNodes = toDraftNodes(graph);
+        draftNodes.stream().filter(node -> node.getId() == 11L)
+                .forEach(node -> node.setNeedsConfirmation(1));
+        List<PaperGraphRelation> draftRelations = toDraftRelations(graph);
+        draftRelations.stream().filter(relation -> relation.getId() == 201L)
+                .forEach(relation -> relation.setNeedsConfirmation(1));
+        List<PaperGraphEvidence> draftEvidence = toDraftEvidence(graph);
+        draftEvidence.stream().filter(evidence -> evidence.getId() == 301L)
+                .forEach(evidence -> evidence.setNeedsConfirmation(1));
+        when(nodeMapper.selectList(any())).thenReturn(draftNodes);
+        when(relationMapper.selectList(any())).thenReturn(draftRelations);
+        when(evidenceMapper.selectList(any())).thenReturn(draftEvidence);
+        when(formalMapper.selectList(any())).thenReturn(List.of());
+
+        PaperGraphFormal[] createdFormal = new PaperGraphFormal[1];
+        List<PaperGraphFormalNode> createdNodes = new ArrayList<>();
+        List<PaperGraphFormalRelation> createdRelations = new ArrayList<>();
+        List<PaperGraphFormalEvidence> createdEvidence = new ArrayList<>();
+        AtomicLong nodeSeq = new AtomicLong(600L);
+        AtomicLong relationSeq = new AtomicLong(700L);
+        AtomicLong evidenceSeq = new AtomicLong(800L);
+        when(formalMapper.insert(any(PaperGraphFormal.class))).thenAnswer(invocation -> {
+            PaperGraphFormal row = invocation.getArgument(0);
+            row.setId(FORMAL_ID);
+            createdFormal[0] = row;
+            return 1;
+        });
+        when(formalMapper.selectById(FORMAL_ID)).thenAnswer(invocation -> createdFormal[0]);
+        when(formalNodeMapper.insert(any(PaperGraphFormalNode.class))).thenAnswer(invocation -> {
+            PaperGraphFormalNode row = invocation.getArgument(0);
+            row.setId(nodeSeq.getAndIncrement());
+            createdNodes.add(row);
+            return 1;
+        });
+        when(formalRelationMapper.insert(any(PaperGraphFormalRelation.class))).thenAnswer(invocation -> {
+            PaperGraphFormalRelation row = invocation.getArgument(0);
+            row.setId(relationSeq.getAndIncrement());
+            createdRelations.add(row);
+            return 1;
+        });
+        when(formalEvidenceMapper.insert(any(PaperGraphFormalEvidence.class))).thenAnswer(invocation -> {
+            PaperGraphFormalEvidence row = invocation.getArgument(0);
+            row.setId(evidenceSeq.getAndIncrement());
+            createdEvidence.add(row);
+            return 1;
+        });
+        when(formalNodeMapper.selectList(any())).thenReturn(createdNodes);
+        when(formalRelationMapper.selectList(any())).thenReturn(createdRelations);
+        when(formalEvidenceMapper.selectList(any())).thenReturn(createdEvidence);
+
+        PaperGraphDetailResponse response = service.approveDraft(PROJECT_ID, DRAFT_ID, USER_ID, ROLE, null);
+
+        assertThat(response.nodes()).noneMatch(PaperGraphDetailResponse.NodeItem::needsConfirmation);
+        assertThat(response.relations()).noneMatch(PaperGraphDetailResponse.RelationItem::needsConfirmation);
+        assertThat(response.evidence()).noneMatch(PaperGraphDetailResponse.EvidenceItem::needsConfirmation);
+        ArgumentCaptor<PaperGraphChangeLog> logCaptor = ArgumentCaptor.forClass(PaperGraphChangeLog.class);
+        verify(changeLogMapper).insert(logCaptor.capture());
+        assertThat(logCaptor.getValue().getSummary()).contains("清除 3 项待确认标注");
+    }
+
+    @Test
     void approveDraft_shouldRejectInvalidGraphWithoutTouchingFormal() {
         Snapshot broken = new Snapshot(
                 PaperGraphReviewValidatorTest.validSnapshot().nodes().stream()
@@ -253,6 +318,27 @@ class PaperGraphReviewServiceTest {
         assertThat(captor.getValue().getAction()).isEqualTo("UPDATE");
         assertThat(captor.getValue().getBeforeJson()).contains("核心方法");
         assertThat(captor.getValue().getAfterJson()).contains("核心方法（正式修订）");
+    }
+
+    @Test
+    void updateFormalNode_shouldAlwaysClearNeedsConfirmation() {
+        PaperGraphFormal formal = formal();
+        Snapshot graph = PaperGraphReviewValidatorTest.validSnapshot();
+        List<PaperGraphFormalNode> formalNodes = toFormalNodes(graph);
+        PaperGraphFormalNode target = formalNodes.stream().filter(node -> node.getId() == 11L)
+                .findFirst().orElseThrow();
+        target.setNeedsConfirmation(1);
+        when(formalMapper.selectList(any())).thenReturn(List.of(formal));
+        when(formalNodeMapper.selectById(11L)).thenReturn(target);
+        when(formalNodeMapper.selectList(any())).thenReturn(formalNodes);
+
+        PaperGraphNodeRequest request = new PaperGraphNodeRequest(null, null, null, "核心方法",
+                null, null, null, null, null, true, null);
+        PaperGraphDetailResponse.NodeItem item = service.updateFormalNode(PROJECT_ID, PAPER_ID, 11L,
+                USER_ID, ROLE, request);
+
+        assertThat(item.needsConfirmation()).isFalse();
+        assertThat(target.getNeedsConfirmation()).isZero();
     }
 
     private PaperGraphDraft draft(String status) {

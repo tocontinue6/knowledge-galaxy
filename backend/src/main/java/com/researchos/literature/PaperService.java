@@ -209,6 +209,22 @@ public class PaperService {
         return toResponse(paperMapper.selectById(paperId));
     }
 
+    /**
+     * 项目范围内的文献访问：既校验项目归属，也校验文献确实关联在当前项目下。
+     */
+    public Paper requireAccessibleInProject(Long projectId, Long paperId, Long userId, String roleCode) {
+        accessGuard.require(projectId, userId, roleCode);
+        Paper paper = requireAccessible(paperId, userId, roleCode);
+        Long linkCount = projectPaperMapper.selectCount(new LambdaQueryWrapper<ProjectPaper>()
+                .eq(ProjectPaper::getProjectId, projectId)
+                .eq(ProjectPaper::getPaperId, paperId)
+                .eq(ProjectPaper::getDeleted, 0L));
+        if (linkCount == null || linkCount == 0L) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "所选文献不属于当前项目");
+        }
+        return paper;
+    }
+
     public Paper requireAccessible(Long paperId, Long userId, String roleCode) {
         Paper paper = paperMapper.selectById(paperId);
         if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {

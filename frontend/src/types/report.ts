@@ -30,6 +30,13 @@ export interface ReportVersion {
   createdAt: string
 }
 
+/** 在分析报告页面主动生成报告的请求 */
+export interface ReportGeneratePayload {
+  projectId: number
+  reportType: ReportType
+  paperIds: number[]
+}
+
 /** 编辑请求：content 为空表示只改标题/批注，不产生新版本 */
 export interface ReportUpdatePayload {
   title?: string

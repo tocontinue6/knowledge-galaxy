@@ -31,6 +31,19 @@ function resolveErrorMessage(error: unknown, fallback: string): string {
   return isApiError(error) && error.message ? error.message : fallback
 }
 
+const DESCRIPTION_MAX_LENGTH = 50
+
+/** 项目描述最多展示 50 个字，超出部分省略，悬停可查看完整描述 */
+function displayDescription(description: string | null | undefined): string {
+  const text = (description ?? '').trim()
+  if (!text) {
+    return '未填写'
+  }
+  return text.length > DESCRIPTION_MAX_LENGTH
+    ? `${text.slice(0, DESCRIPTION_MAX_LENGTH)}…`
+    : text
+}
+
 async function loadProjects(): Promise<void> {
   loading.value = true
   errorMessage.value = ''
@@ -196,9 +209,16 @@ async function handleDelete(project: Project): Promise<void> {
           <EmptyState title="暂无项目" description="点击右上角「新建项目」开始你的研究" />
         </template>
         <el-table :data="records" stripe class="project-table" @row-click="openProject">
-          <el-table-column prop="name" label="项目名称" min-width="240" show-overflow-tooltip />
-          <el-table-column label="研究领域" min-width="160" show-overflow-tooltip>
+          <el-table-column prop="name" label="项目名称" min-width="220" show-overflow-tooltip />
+          <el-table-column label="研究领域" min-width="150" show-overflow-tooltip>
             <template #default="{ row }">{{ row.researchField || '未填写' }}</template>
+          </el-table-column>
+          <el-table-column label="项目描述" min-width="260">
+            <template #default="{ row }">
+              <span class="project-description" :title="row.description || ''">
+                {{ displayDescription(row.description) }}
+              </span>
+            </template>
           </el-table-column>
           <el-table-column label="操作" width="90" align="center" fixed="right">
             <template #default="{ row }">
@@ -289,6 +309,16 @@ async function handleDelete(project: Project): Promise<void> {
 
 .project-table :deep(.el-table__row) {
   cursor: pointer;
+}
+
+.project-description {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
 }
 
 .row-actions {

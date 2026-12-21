@@ -1,8 +1,12 @@
 import { http } from '@/request/http'
 import type {
   PaperGraphDetail,
+  PaperGraphEvidenceItem,
+  PaperGraphEvidencePayload,
   PaperGraphNodeItem,
+  PaperGraphNodeUpdatePayload,
   PaperGraphRelationItem,
+  PaperGraphRelationUpdatePayload,
 } from '@/types/paperGraph'
 import type { TaskItem } from '@/types/task'
 
@@ -35,16 +39,27 @@ export function fetchPaperGraphFormal(
   )
 }
 
-/** 确认或取消草稿节点待确认状态，未传字段保持原值 */
+/** 编辑草稿节点（含待确认标记），未传字段保持原值 */
 export function updatePaperGraphDraftNode(
   projectId: number,
   draftId: number,
   nodeId: number,
-  payload: PaperGraphConfirmPayload,
+  payload: PaperGraphNodeUpdatePayload,
 ): Promise<PaperGraphNodeItem> {
   return http.put<PaperGraphNodeItem>(
     `/v1/projects/${projectId}/paper-graph/drafts/${draftId}/nodes/${nodeId}`,
     payload,
+  )
+}
+
+/** 删除草稿节点及其子树、关联关系与证据，返回被删除的节点 ID 列表 */
+export function deletePaperGraphDraftNode(
+  projectId: number,
+  draftId: number,
+  nodeId: number,
+): Promise<number[]> {
+  return http.delete<number[]>(
+    `/v1/projects/${projectId}/paper-graph/drafts/${draftId}/nodes/${nodeId}`,
   )
 }
 
@@ -61,16 +76,51 @@ export function updatePaperGraphFormalNode(
   )
 }
 
-/** 确认或取消草稿语义关联待确认状态，未传字段保持原值 */
+/** 编辑草稿语义关联（含待确认标记），未传字段保持原值 */
 export function updatePaperGraphDraftRelation(
   projectId: number,
   draftId: number,
   relationId: number,
-  payload: PaperGraphConfirmPayload,
+  payload: PaperGraphRelationUpdatePayload,
 ): Promise<PaperGraphRelationItem> {
   return http.put<PaperGraphRelationItem>(
     `/v1/projects/${projectId}/paper-graph/drafts/${draftId}/relations/${relationId}`,
     payload,
+  )
+}
+
+/** 删除草稿语义关联及其证据 */
+export function deletePaperGraphDraftRelation(
+  projectId: number,
+  draftId: number,
+  relationId: number,
+): Promise<void> {
+  return http.delete<void>(
+    `/v1/projects/${projectId}/paper-graph/drafts/${draftId}/relations/${relationId}`,
+  )
+}
+
+/** 编辑草稿证据（节点或关系） */
+export function updatePaperGraphDraftEvidence(
+  projectId: number,
+  draftId: number,
+  evidenceId: number,
+  payload: PaperGraphEvidencePayload,
+): Promise<PaperGraphEvidenceItem> {
+  return http.put<PaperGraphEvidenceItem>(
+    `/v1/projects/${projectId}/paper-graph/drafts/${draftId}/evidence/${evidenceId}`,
+    payload,
+  )
+}
+
+/** 删除草稿证据 */
+export function deletePaperGraphDraftEvidence(
+  projectId: number,
+  draftId: number,
+  evidenceId: number,
+): Promise<void> {
+  return http.delete<void>(
+    `/v1/projects/${projectId}/paper-graph/drafts/${draftId}/evidence/${evidenceId}`,
   )
 }
 

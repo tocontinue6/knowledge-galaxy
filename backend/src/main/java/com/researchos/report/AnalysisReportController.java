@@ -5,11 +5,14 @@ import com.researchos.common.aspect.WebLog;
 import com.researchos.common.result.PageResult;
 import com.researchos.common.result.Result;
 import com.researchos.export.dto.ExportFile;
+import com.researchos.literature.analysis.LiteratureAnalysisService;
+import com.researchos.report.dto.ReportGenerateRequest;
 import com.researchos.report.dto.ReportResponse;
 import com.researchos.report.dto.ReportUpdateRequest;
 import com.researchos.report.dto.ReportVersionResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -36,9 +39,21 @@ import java.util.List;
 public class AnalysisReportController {
 
     private final AnalysisReportService reportService;
+    private final LiteratureAnalysisService analysisService;
 
-    public AnalysisReportController(AnalysisReportService reportService) {
+    public AnalysisReportController(AnalysisReportService reportService,
+                                    LiteratureAnalysisService analysisService) {
         this.reportService = reportService;
+        this.analysisService = analysisService;
+    }
+
+    @Operation(summary = "生成分析报告（单篇文献分析 / 多文献比较）")
+    @WebLog
+    @PostMapping("/generate")
+    public Result<ReportResponse> generate(@AuthenticationPrincipal AuthPrincipal principal,
+                                           @Valid @RequestBody ReportGenerateRequest request) {
+        return Result.success(analysisService.generateReport(request.projectId(),
+                request.reportType(), request.paperIds(), principal.userId(), principal.roleCode()));
     }
 
     @Operation(summary = "我的分析报告列表")

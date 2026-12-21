@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   acceptProjectGraphMerge,
@@ -36,6 +36,7 @@ import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 
 const route = useRoute()
+const router = useRouter()
 const projectId = computed(() => Number(route.params.id ?? 0))
 
 const loading = ref(true)
@@ -237,6 +238,14 @@ async function loadAll(): Promise<void> {
   } finally {
     loading.value = false
   }
+}
+
+function goProjectLiterature(): void {
+  void router.push({ name: 'project-literature', params: { id: projectId.value } })
+}
+
+function goSinglePaperGraph(): void {
+  void router.push({ name: 'project-graph', params: { id: projectId.value } })
 }
 
 function openBuildDialog(useNewPapers = false): void {
@@ -527,6 +536,7 @@ onBeforeUnmount(() => {
         </p>
       </div>
       <div class="header-actions">
+        <el-button @click="goProjectLiterature">返回项目文献</el-button>
         <el-button @click="loadAll">刷新</el-button>
         <el-button data-feature="project-graph.compare" :disabled="versions.length < 2" @click="openCompare">
           版本对比
@@ -627,6 +637,9 @@ onBeforeUnmount(() => {
           <p v-if="eligiblePapers.length === 0" class="empty-hint">
             请先在「单篇图谱」中为论文生成并审核通过单篇正式图谱
           </p>
+          <el-button v-if="eligiblePapers.length === 0" @click="goSinglePaperGraph">
+            前往单篇图谱
+          </el-button>
         </el-empty>
       </div>
 

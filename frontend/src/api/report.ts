@@ -3,10 +3,16 @@ import type { PageResult } from '@/types/api'
 import type {
   AnalysisReport,
   ReportExportFormat,
+  ReportGeneratePayload,
   ReportType,
   ReportUpdatePayload,
   ReportVersion,
 } from '@/types/report'
+
+/** 在分析报告页面主动生成单篇分析或多文献比较报告 */
+export function generateReport(payload: ReportGeneratePayload): Promise<AnalysisReport> {
+  return http.post<AnalysisReport>('/v1/reports/generate', payload)
+}
 
 /** 我的分析报告列表 */
 export function fetchReports(params: {

@@ -51,6 +51,47 @@ export interface PaperGraphEvidenceItem {
   needsConfirmation: boolean
 }
 
+/** 草稿节点编辑请求（字段为空表示保持原值） */
+export interface PaperGraphNodeUpdatePayload {
+  parentId?: number | null
+  board?: string | null
+  knowledgeType?: string
+  title?: string
+  summary?: string | null
+  content?: string | null
+  claimNature?: string
+  methodNature?: string | null
+  attributes?: PaperGraphAttributes
+  needsConfirmation?: boolean
+  sortOrder?: number
+}
+
+/** 草稿语义关联编辑请求 */
+export interface PaperGraphRelationUpdatePayload {
+  sourceNodeId?: number
+  targetNodeId?: number
+  relationType?: string
+  description?: string
+  evidenceNature?: string | null
+  confidence?: number | null
+  needsConfirmation?: boolean
+}
+
+/** 草稿证据新增/编辑请求 */
+export interface PaperGraphEvidencePayload {
+  nodeId?: number | null
+  relationId?: number | null
+  evidenceNature?: string
+  sourceKind?: string
+  chunkId?: number | null
+  pageNumber?: number | null
+  section?: string | null
+  evidenceText?: string | null
+  reasoning?: string | null
+  evidenceLevel?: string | null
+  needsConfirmation?: boolean
+}
+
 /** 节点简要信息中的受控语义关联视图模型 */
 export interface PaperGraphSemanticRelationItem {
   id: number

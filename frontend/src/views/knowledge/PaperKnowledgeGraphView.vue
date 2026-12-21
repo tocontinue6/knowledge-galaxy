@@ -6,13 +6,15 @@ import { fetchProjects } from '@/api/project'
 import { fetchPaper, fetchProjectPapers } from '@/api/paper'
 import {
   approvePaperGraphDraft,
+  deletePaperGraphDraftEvidence,
+  deletePaperGraphDraftNode,
+  deletePaperGraphDraftRelation,
   fetchLatestPaperGraphDraft,
   fetchPaperGraphFormal,
   requestPaperGraphDraft,
+  updatePaperGraphDraftEvidence,
   updatePaperGraphDraftNode,
   updatePaperGraphDraftRelation,
-  updatePaperGraphFormalNode,
-  updatePaperGraphFormalRelation,
 } from '@/api/paperGraph'
 import { isApiError } from '@/request/error'
 import { usePreferredProject } from '@/composables/usePreferredProject'
@@ -21,8 +23,11 @@ import type { Project } from '@/types/project'
 import type {
   PaperGraphDetail,
   PaperGraphEvidenceItem,
+  PaperGraphEvidencePayload,
   PaperGraphNodeItem,
+  PaperGraphNodeUpdatePayload,
   PaperGraphRelationItem,
+  PaperGraphRelationUpdatePayload,
   PaperGraphSemanticRelationItem,
 } from '@/types/paperGraph'
 import {
@@ -86,7 +91,6 @@ const projects = ref<Project[]>([])
 const papers = ref<ProjectPaperItem[]>([])
 const selectedPaperId = ref<number | null>(null)
 const paperDetail = ref<Paper | null>(null)
-const infoCollapsed = ref(false)
 
 const projectsLoading = ref(false)
 const papersLoading = ref(false)
@@ -102,6 +106,10 @@ const graphLoading = ref(false)
 const graphError = ref('')
 const reviewingNodeId = ref<number | null>(null)
 const reviewingRelationId = ref<number | null>(null)
+const savingNodeId = ref<number | null>(null)
+const deletingNodeId = ref<number | null>(null)
+const savingRelationId = ref<number | null>(null)
+const deletingRelationId = ref<number | null>(null)
 const approvingDraft = ref(false)
 const regenerating = ref(false)
 
@@ -233,6 +241,8 @@ const canApproveDraft = computed(() => {
     graph.draftId !== null
   )
 })
+
+const graphEditable = computed(() => canApproveDraft.value)
 
 const pendingReviewCount = computed(() => {
   const graph = currentGraph.value
@@ -607,7 +617,7 @@ function nodeClasses(item: PaperGraphLayoutNode): Record<string, boolean> {
       (selectedRelation.value.sourceNodeId === node.id ||
         selectedRelation.value.targetNodeId === node.id),
     'is-expanded': item.expanded,
-    'is-pending': node.needsConfirmation,
+    'is-pending': node.needsConfirmation && graphEditable.value,
     'is-ai': node.claimNature === 'AI_ANALYSIS',
   }
 }
@@ -872,7 +882,7 @@ function switchSource(source: 'formal' | 'draft'): void {
 
 async function confirmNode(nodeId: number): Promise<void> {
   const graph = currentGraph.value
-  if (!graph || reviewingNodeId.value !== null) {
+  if (!graph || graph.scope !== 'DRAFT' || graph.draftId === null || reviewingNodeId.value !== null) {
     return
   }
   const node = graph.nodes.find((item) => item.id === nodeId)
@@ -881,22 +891,11 @@ async function confirmNode(nodeId: number): Promise<void> {
   }
   reviewingNodeId.value = nodeId
   try {
-    if (graph.scope === 'DRAFT') {
-      if (graph.draftId === null) {
-        throw new Error('当前草稿缺少草稿标识')
-      }
-      await updatePaperGraphDraftNode(projectId.value, graph.draftId, nodeId, {
-        needsConfirmation: false,
-      })
-    } else {
-      await updatePaperGraphFormalNode(projectId.value, graph.paperId, nodeId, {
-        needsConfirmation: false,
-      })
-    }
+    await updatePaperGraphDraftNode(projectId.value, graph.draftId, nodeId, {
+      needsConfirmation: false,
+    })
     node.needsConfirmation = false
-    ElMessage.success(
-      graph.scope === 'DRAFT' ? '已确认该节点，草稿修改已保存' : '已确认该节点并自动保存',
-    )
+    ElMessage.success('已确认该节点，草稿修改已保存')
   } catch (error) {
     ElMessage.error(resolveErrorMessage(error, '节点确认失败，请稍后重试'))
   } finally {
@@ -906,7 +905,7 @@ async function confirmNode(nodeId: number): Promise<void> {
 
 async function confirmRelation(relationId: number): Promise<void> {
   const graph = currentGraph.value
-  if (!graph || reviewingRelationId.value !== null) {
+  if (!graph || graph.scope !== 'DRAFT' || graph.draftId === null || reviewingRelationId.value !== null) {
     return
   }
   const relation = graph.relations.find(
@@ -917,26 +916,246 @@ async function confirmRelation(relationId: number): Promise<void> {
   }
   reviewingRelationId.value = relationId
   try {
-    if (graph.scope === 'DRAFT') {
-      if (graph.draftId === null) {
-        throw new Error('当前草稿缺少草稿标识')
-      }
-      await updatePaperGraphDraftRelation(projectId.value, graph.draftId, relationId, {
-        needsConfirmation: false,
-      })
-    } else {
-      await updatePaperGraphFormalRelation(projectId.value, graph.paperId, relationId, {
-        needsConfirmation: false,
-      })
-    }
+    await updatePaperGraphDraftRelation(projectId.value, graph.draftId, relationId, {
+      needsConfirmation: false,
+    })
     relation.needsConfirmation = false
-    ElMessage.success(
-      graph.scope === 'DRAFT' ? '已确认该语义关联，草稿修改已保存' : '已确认该语义关联并自动保存',
-    )
+    ElMessage.success('已确认该语义关联，草稿修改已保存')
   } catch (error) {
     ElMessage.error(resolveErrorMessage(error, '语义关联确认失败，请稍后重试'))
   } finally {
     reviewingRelationId.value = null
+  }
+}
+
+function replaceNodeInGraph(graph: PaperGraphDetail, updated: PaperGraphNodeItem): void {
+  const index = graph.nodes.findIndex((item) => item.id === updated.id)
+  if (index >= 0) {
+    graph.nodes.splice(index, 1, updated)
+  }
+}
+
+function replaceRelationInGraph(graph: PaperGraphDetail, updated: PaperGraphRelationItem): void {
+  const index = graph.relations.findIndex((item) => item.id === updated.id)
+  if (index >= 0) {
+    graph.relations.splice(index, 1, updated)
+  }
+}
+
+function replaceEvidenceInGraph(graph: PaperGraphDetail, updated: PaperGraphEvidenceItem): void {
+  const index = graph.evidence.findIndex((item) => item.id === updated.id)
+  if (index >= 0) {
+    graph.evidence.splice(index, 1, updated)
+  }
+}
+
+function syncGraphCounts(graph: PaperGraphDetail): void {
+  graph.nodeCount = graph.nodes.length
+  graph.relationCount = graph.relations.length
+  graph.evidenceCount = graph.evidence.length
+}
+
+function removeNodesFromGraph(graph: PaperGraphDetail, deletedIds: number[]): void {
+  const deletedSet = new Set(deletedIds)
+  if (deletedSet.size === 0) {
+    return
+  }
+  const removedRelationIds = new Set<number>()
+  for (const relation of graph.relations) {
+    if (deletedSet.has(relation.sourceNodeId) || deletedSet.has(relation.targetNodeId)) {
+      removedRelationIds.add(relation.id)
+    }
+  }
+  graph.nodes = graph.nodes.filter((node) => !deletedSet.has(node.id))
+  graph.relations = graph.relations.filter((relation) => !removedRelationIds.has(relation.id))
+  graph.evidence = graph.evidence.filter(
+    (evidence) =>
+      !(evidence.nodeId !== null && deletedSet.has(evidence.nodeId)) &&
+      !(evidence.relationId !== null && removedRelationIds.has(evidence.relationId)),
+  )
+  for (const id of deletedSet) {
+    expandedIds.value.delete(id)
+    childLimits.value.delete(id)
+  }
+  if (selectedNodeId.value !== null && deletedSet.has(selectedNodeId.value)) {
+    selectedNodeId.value = null
+  }
+  if (selectedRelationId.value !== null && removedRelationIds.has(selectedRelationId.value)) {
+    selectedRelationId.value = null
+  }
+  syncGraphCounts(graph)
+}
+
+function removeRelationFromGraph(graph: PaperGraphDetail, relationId: number): void {
+  graph.relations = graph.relations.filter((relation) => relation.id !== relationId)
+  graph.evidence = graph.evidence.filter((evidence) => evidence.relationId !== relationId)
+  if (selectedRelationId.value === relationId) {
+    selectedRelationId.value = null
+  }
+  syncGraphCounts(graph)
+}
+
+async function handleUpdateNode(payload: PaperGraphNodeUpdatePayload): Promise<void> {
+  const graph = currentGraph.value
+  if (
+    !graph ||
+    graph.scope !== 'DRAFT' ||
+    graph.draftId === null ||
+    !selectedNode.value ||
+    savingNodeId.value !== null
+  ) {
+    return
+  }
+  const nodeId = selectedNode.value.id
+  savingNodeId.value = nodeId
+  try {
+    const updated = await updatePaperGraphDraftNode(projectId.value, graph.draftId, nodeId, payload)
+    replaceNodeInGraph(graph, updated)
+    ElMessage.success('节点已保存')
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '节点保存失败，请稍后重试'))
+  } finally {
+    savingNodeId.value = null
+  }
+}
+
+async function handleDeleteNode(nodeId: number): Promise<void> {
+  const graph = currentGraph.value
+  if (!graph || graph.scope !== 'DRAFT' || graph.draftId === null || deletingNodeId.value !== null) {
+    return
+  }
+  const node = graph.nodes.find((item) => item.id === nodeId)
+  if (!node) {
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `删除节点「${node.title}」将同时删除其子节点、相关语义关联与证据，且不可恢复。`,
+      '删除节点',
+      { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  deletingNodeId.value = nodeId
+  try {
+    const deletedIds = await deletePaperGraphDraftNode(projectId.value, graph.draftId, nodeId)
+    removeNodesFromGraph(graph, deletedIds)
+    ElMessage.success(`已删除 ${deletedIds.length} 个节点`)
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '节点删除失败，请稍后重试'))
+  } finally {
+    deletingNodeId.value = null
+  }
+}
+
+async function handleUpdateRelation(payload: PaperGraphRelationUpdatePayload): Promise<void> {
+  const graph = currentGraph.value
+  if (
+    !graph ||
+    graph.scope !== 'DRAFT' ||
+    graph.draftId === null ||
+    !selectedRelation.value ||
+    savingRelationId.value !== null
+  ) {
+    return
+  }
+  const relationId = selectedRelation.value.id
+  savingRelationId.value = relationId
+  try {
+    const updated = await updatePaperGraphDraftRelation(
+      projectId.value,
+      graph.draftId,
+      relationId,
+      payload,
+    )
+    replaceRelationInGraph(graph, updated)
+    ElMessage.success('语义关联已保存')
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '语义关联保存失败，请稍后重试'))
+  } finally {
+    savingRelationId.value = null
+  }
+}
+
+async function handleDeleteRelation(relationId: number): Promise<void> {
+  const graph = currentGraph.value
+  if (
+    !graph ||
+    graph.scope !== 'DRAFT' ||
+    graph.draftId === null ||
+    deletingRelationId.value !== null
+  ) {
+    return
+  }
+  const relation = graph.relations.find((item) => item.id === relationId)
+  if (!relation) {
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      '删除该语义关联将同时删除其绑定证据，且不可恢复。',
+      '删除语义关联',
+      { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  deletingRelationId.value = relationId
+  try {
+    await deletePaperGraphDraftRelation(projectId.value, graph.draftId, relationId)
+    removeRelationFromGraph(graph, relationId)
+    ElMessage.success('已删除语义关联')
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '语义关联删除失败，请稍后重试'))
+  } finally {
+    deletingRelationId.value = null
+  }
+}
+
+async function handleUpdateEvidence(
+  evidenceId: number,
+  payload: PaperGraphEvidencePayload,
+): Promise<void> {
+  const graph = currentGraph.value
+  if (!graph || graph.scope !== 'DRAFT' || graph.draftId === null) {
+    return
+  }
+  try {
+    const updated = await updatePaperGraphDraftEvidence(
+      projectId.value,
+      graph.draftId,
+      evidenceId,
+      payload,
+    )
+    replaceEvidenceInGraph(graph, updated)
+    ElMessage.success('证据已保存')
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '证据保存失败，请稍后重试'))
+  }
+}
+
+async function handleDeleteEvidence(evidenceId: number): Promise<void> {
+  const graph = currentGraph.value
+  if (!graph || graph.scope !== 'DRAFT' || graph.draftId === null) {
+    return
+  }
+  try {
+    await ElMessageBox.confirm('确定删除该条证据吗？删除后不可恢复。', '删除证据', {
+      confirmButtonText: '确认删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  try {
+    await deletePaperGraphDraftEvidence(projectId.value, graph.draftId, evidenceId)
+    graph.evidence = graph.evidence.filter((item) => item.id !== evidenceId)
+    syncGraphCounts(graph)
+    ElMessage.success('已删除证据')
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '证据删除失败，请稍后重试'))
   }
 }
 
@@ -948,8 +1167,8 @@ async function handleApproveDraft(): Promise<void> {
   const pendingCount = pendingReviewCount.value
   const message =
     pendingCount > 0
-      ? `当前仍有 ${pendingCount} 项标记为「待确认」。审核通过后，当前草稿将生成正式图谱。`
-      : '审核通过后，当前草稿将生成正式图谱，草稿不会进入检索。'
+      ? `当前草稿仍有 ${pendingCount} 项待核对标注。审核通过后将视为已确认，生成正式图谱并清除全部待确认标记，无需再逐项审核。`
+      : '审核通过后将生成正式图谱，草稿不会进入检索，正式图谱中不再保留待确认标记。'
   try {
     await ElMessageBox.confirm(message, '整图审核通过', {
       confirmButtonText: '确认通过',
@@ -1367,6 +1586,13 @@ function selectRelationNode(nodeId: number): void {
   focusRelationNode(nodeId)
 }
 
+function openProjectGraph(): void {
+  if (!selectedProjectId.value) {
+    return
+  }
+  void router.push({ name: 'project-graph-overview', params: { id: selectedProjectId.value } })
+}
+
 function openEvidenceLocation(evidence: PaperGraphEvidenceItem): void {
   const paperId = selectedPaperId.value
   if (!paperId) {
@@ -1569,6 +1795,13 @@ onBeforeUnmount(() => {
         </p>
       </div>
       <div class="header-actions">
+        <el-button
+          v-if="selectedProjectId > 0"
+          data-feature="project-graph.entry"
+          @click="openProjectGraph"
+        >
+          项目图谱
+        </el-button>
         <el-select
           v-if="!isProjectContext"
           v-model="selectedProjectId"
@@ -1817,7 +2050,7 @@ onBeforeUnmount(() => {
                 <template v-else-if="item.node.knowledgeType === 'BOARD'">
                   <div class="node-head">
                     <span class="node-type">一级板块</span>
-                    <span v-if="item.node.needsConfirmation" class="mini-badge is-pending">待确认</span>
+                    <span v-if="item.node.needsConfirmation && graphEditable" class="mini-badge is-pending">待确认</span>
                   </div>
                   <span class="node-title">{{ item.node.title }}</span>
                   <div class="node-foot">
@@ -1856,7 +2089,7 @@ onBeforeUnmount(() => {
                     <span class="node-type">{{ nodeTypeLabel(item.node) }}</span>
                     <span class="node-badges">
                       <span v-if="item.node.claimNature === 'AI_ANALYSIS'" class="mini-badge is-ai">AI 分析</span>
-                      <span v-if="item.node.needsConfirmation" class="mini-badge is-pending">待确认</span>
+                      <span v-if="item.node.needsConfirmation && graphEditable" class="mini-badge is-pending">待确认</span>
                     </span>
                   </div>
                   <span class="node-title">{{ item.node.title }}</span>
@@ -1998,7 +2231,7 @@ onBeforeUnmount(() => {
                   <template v-else-if="item.node.knowledgeType === 'BOARD'">
                     <div class="node-head">
                       <span class="node-type">一级板块</span>
-                      <span v-if="item.node.needsConfirmation" class="mini-badge is-pending">待确认</span>
+                      <span v-if="item.node.needsConfirmation && graphEditable" class="mini-badge is-pending">待确认</span>
                     </div>
                     <span class="node-title">{{ item.node.title }}</span>
                     <div class="node-foot">
@@ -2010,7 +2243,7 @@ onBeforeUnmount(() => {
                       <span class="node-type">{{ nodeTypeLabel(item.node) }}</span>
                       <span class="node-badges">
                         <span v-if="item.node.claimNature === 'AI_ANALYSIS'" class="mini-badge is-ai">AI 分析</span>
-                        <span v-if="item.node.needsConfirmation" class="mini-badge is-pending">待确认</span>
+                        <span v-if="item.node.needsConfirmation && graphEditable" class="mini-badge is-pending">待确认</span>
                       </span>
                     </div>
                     <span class="node-title">{{ item.node.title }}</span>
@@ -2072,8 +2305,8 @@ onBeforeUnmount(() => {
                   <span class="legend-line is-undirected" aria-hidden="true"></span>比较（无向）
                 </span>
               </template>
-              <span class="legend-entry">
-                <span class="legend-pending" aria-hidden="true"></span>待确认
+              <span v-if="graphEditable" class="legend-entry">
+                <span class="legend-pending" aria-hidden="true"></span>待确认（草稿）
               </span>
               <span class="legend-entry">
                 <span class="legend-ai" aria-hidden="true">AI</span>AI 分析
@@ -2256,7 +2489,6 @@ onBeforeUnmount(() => {
       <aside class="detail-panel">
         <div class="panel-head">
           <span class="panel-eyebrow">{{ selectedRelation ? '语义关联' : panelEyebrow }}</span>
-          <button type="button" class="panel-collapse" @click="infoCollapsed = true">收起</button>
         </div>
 
         <PaperGraphRelationPanel
@@ -2266,10 +2498,17 @@ onBeforeUnmount(() => {
           :target-node="selectedRelationTargetNode"
           :evidences="selectedRelationEvidences"
           :reviewing="reviewingRelationId === selectedRelation.id"
+          :editable="graphEditable"
+          :saving="savingRelationId === selectedRelation.id"
+          :deleting="deletingRelationId === selectedRelation.id"
           @select-node="focusRelationNode"
           @close="selectedRelationId = null"
           @locate-evidence="openEvidenceLocation"
           @confirm-relation="confirmRelation"
+          @update-relation="handleUpdateRelation"
+          @delete-relation="handleDeleteRelation"
+          @update-evidence="handleUpdateEvidence"
+          @delete-evidence="handleDeleteEvidence"
         />
 
         <template v-else-if="selectedNode && selectedNode.knowledgeType === 'PAPER'">
@@ -2313,9 +2552,7 @@ onBeforeUnmount(() => {
           <p class="panel-desc">
             {{ selectedNode.summary || selectedNode.content || boardFallbackSummary(selectedNode) }}
           </p>
-          <div v-if="selectedNode.needsConfirmation" class="panel-pending">
-            <span class="mini-badge is-pending">待确认</span>
-            <span class="pending-text">该板块仍有待人工确认的内容，请结合原文核实。</span>
+          <div v-if="selectedNode.needsConfirmation && graphEditable" class="graph-actions">
             <button
               type="button"
               class="confirm-btn"
@@ -2334,7 +2571,7 @@ onBeforeUnmount(() => {
                   <button type="button" class="child-link" @click="revealAndSelect(child.id)">
                     <span class="child-dot" :class="nodeToneClass(child)"></span>
                     <span class="child-title">{{ child.title }}</span>
-                    <span v-if="child.needsConfirmation" class="mini-badge is-pending">待确认</span>
+                    <span v-if="child.needsConfirmation && graphEditable" class="mini-badge is-pending">待确认</span>
                     <span v-else-if="child.claimNature === 'AI_ANALYSIS'" class="mini-badge is-ai">AI</span>
                   </button>
                 </li>
@@ -2360,10 +2597,17 @@ onBeforeUnmount(() => {
           :expanded="expandedIds.has(selectedNode.id)"
           :has-children="selectedChildren.length > 0"
           :reviewing="reviewingNodeId === selectedNode.id"
+          :editable="graphEditable"
+          :saving="savingNodeId === selectedNode.id"
+          :deleting="deletingNodeId === selectedNode.id"
           @select-node="revealAndSelect"
           @toggle-branch="toggleNode"
           @locate-evidence="openEvidenceLocation"
           @confirm-node="confirmNode"
+          @update-node="handleUpdateNode"
+          @delete-node="handleDeleteNode"
+          @update-evidence="handleUpdateEvidence"
+          @delete-evidence="handleDeleteEvidence"
         />
 
         <template v-else>
@@ -2398,22 +2642,13 @@ onBeforeUnmount(() => {
           <div class="panel-section">
             <p class="panel-section-title">节点状态</p>
             <ul class="tips-list">
-              <li>待确认：虚线边框与“待确认”标记，表示仍需人工核实。</li>
+              <li>待确认（仅草稿阶段）：虚线边框与“待确认”标记表示建议人工核对，可直接修改或删除，审核通过后自动清除。</li>
               <li>AI 分析：节点或内容为 AI 综合推断，需结合原文证据审阅。</li>
               <li>层级视图仅展示层级归属连线；重要语义关联在节点简要信息中查看。</li>
             </ul>
           </div>
         </template>
       </aside>
-
-      <button
-        v-if="infoCollapsed"
-        type="button"
-        class="panel-expand"
-        @click="infoCollapsed = false"
-      >
-        展开详情
-      </button>
     </div>
   </section>
 </template>
@@ -3359,20 +3594,6 @@ onBeforeUnmount(() => {
   color: var(--color-text-tertiary);
 }
 
-.panel-collapse {
-  padding: 0;
-  font-family: inherit;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-  cursor: pointer;
-  background: none;
-  border: none;
-}
-
-.panel-collapse:hover {
-  color: var(--color-primary);
-}
-
 .panel-title-row {
   display: flex;
   flex-wrap: wrap;
@@ -3441,34 +3662,22 @@ onBeforeUnmount(() => {
   border-color: var(--color-border-strong);
 }
 
-.panel-pending {
+.graph-actions {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-base);
-  color: var(--color-warning);
-  background-color: var(--color-bg-subtle);
-  border: 1px dashed var(--color-warning);
-  border-radius: var(--radius-md);
-}
-
-.pending-text {
-  flex: 1 1 140px;
-  min-width: 0;
 }
 
 .confirm-btn {
   flex: none;
-  padding: 3px 10px;
+  padding: 5px 12px;
   font-family: inherit;
   font-size: var(--font-size-xs);
-  color: var(--color-primary);
+  color: var(--color-warning);
   cursor: pointer;
   background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-primary-light-5);
+  border: 1px solid var(--color-warning);
   border-radius: var(--radius-md);
   transition:
     color var(--duration-fast) var(--ease-standard),
@@ -3476,7 +3685,7 @@ onBeforeUnmount(() => {
 }
 
 .confirm-btn:hover:not(:disabled) {
-  background-color: var(--color-primary-soft);
+  background-color: var(--color-bg-subtle);
 }
 
 .confirm-btn:disabled {
@@ -3864,26 +4073,6 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-xs);
   line-height: 1.5;
   color: var(--color-text-tertiary);
-}
-
-.panel-expand {
-  position: absolute;
-  top: var(--space-4);
-  right: var(--space-4);
-  padding: 5px 12px;
-  font-family: inherit;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
-}
-
-.panel-expand:hover {
-  color: var(--color-primary);
-  border-color: var(--color-primary-light-5);
 }
 
 .tone-background {

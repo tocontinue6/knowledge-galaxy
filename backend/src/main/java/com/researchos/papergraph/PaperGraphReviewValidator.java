@@ -50,7 +50,7 @@ final class PaperGraphReviewValidator {
             pending += evidence.needsConfirmation() ? 1 : 0;
         }
         if (pending > 0) {
-            warnings.add("仍有 " + pending + " 项标记为待确认，请确认是否已人工核实");
+            warnings.add("仍有 " + pending + " 项标记为待核对，审核通过后将视为已确认并清除标注");
         }
 
         validateNodes(snapshot, nodeById, errors);

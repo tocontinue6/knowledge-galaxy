@@ -443,6 +443,7 @@ public class PaperGraphReviewService {
         List<PaperGraphNode> draftNodes = draftNodes(draftId);
         List<PaperGraphRelation> draftRelations = draftRelations(draftId);
         List<PaperGraphEvidence> draftEvidences = draftEvidence(draftId);
+        int pendingCleared = countPendingConfirmation(draftNodes, draftRelations, draftEvidences);
 
         LocalDateTime now = LocalDateTime.now();
         PaperGraphFormal formal;
@@ -492,10 +493,14 @@ public class PaperGraphReviewService {
         after.put("nodeCount", draftNodes.size());
         after.put("relationCount", draftRelations.size());
         after.put("evidenceCount", draftEvidences.size());
+        after.put("pendingCleared", pendingCleared);
         after.put("diff", diff);
-        String summary = note == null || note.isBlank()
+        String baseSummary = note == null || note.isBlank()
                 ? "整图审核通过，生成正式图谱（修订 " + formal.getRevision() + "）"
-                : truncate(note.trim(), MAX_NOTE);
+                : note.trim();
+        String summary = pendingCleared > 0
+                ? truncate(baseSummary + "；清除 " + pendingCleared + " 项待确认标注", MAX_NOTE)
+                : truncate(baseSummary, MAX_NOTE);
         logChange(projectId, draft.getPaperId(), draftId, formal.getId(), SCOPE_FORMAL,
                 "GRAPH", formal.getId(), "APPROVE", summary, before, after, userId);
 
@@ -507,6 +512,7 @@ public class PaperGraphReviewService {
         auditDetail.put("nodeCount", draftNodes.size());
         auditDetail.put("relationCount", draftRelations.size());
         auditDetail.put("evidenceCount", draftEvidences.size());
+        auditDetail.put("pendingCleared", pendingCleared);
         auditService.record(userId, "PAPER_GRAPH_APPROVE", "PROJECT", projectId, auditDetail);
         projectGraphUpdateService.onFormalApproved(projectId, draft.getPaperId());
 
@@ -534,7 +540,7 @@ public class PaperGraphReviewService {
             copy.setMethodNature(node.getMethodNature());
             copy.setAttributesJson(node.getAttributesJson());
             copy.setConfidence(node.getConfidence());
-            copy.setNeedsConfirmation(node.getNeedsConfirmation() == null ? 0 : node.getNeedsConfirmation());
+            copy.setNeedsConfirmation(0);
             copy.setSortOrder(node.getSortOrder() == null ? 0 : node.getSortOrder());
             copy.setCreatedBy(userId);
             copy.setUpdatedBy(userId);
@@ -573,7 +579,7 @@ public class PaperGraphReviewService {
             copy.setDescription(relation.getDescription());
             copy.setEvidenceNature(relation.getEvidenceNature());
             copy.setConfidence(relation.getConfidence());
-            copy.setNeedsConfirmation(relation.getNeedsConfirmation() == null ? 0 : relation.getNeedsConfirmation());
+            copy.setNeedsConfirmation(0);
             copy.setCreatedBy(userId);
             copy.setUpdatedBy(userId);
             formalRelationMapper.insert(copy);
@@ -602,10 +608,32 @@ public class PaperGraphReviewService {
             copy.setEvidenceText(evidence.getEvidenceText());
             copy.setReasoning(evidence.getReasoning());
             copy.setEvidenceLevel(evidence.getEvidenceLevel());
-            copy.setNeedsConfirmation(evidence.getNeedsConfirmation() == null ? 0 : evidence.getNeedsConfirmation());
+            copy.setNeedsConfirmation(0);
             copy.setUpdatedBy(userId);
             formalEvidenceMapper.insert(copy);
         }
+    }
+
+    private int countPendingConfirmation(List<PaperGraphNode> nodes,
+                                         List<PaperGraphRelation> relations,
+                                         List<PaperGraphEvidence> evidences) {
+        int count = 0;
+        for (PaperGraphNode node : nodes) {
+            if (isTrue(node.getNeedsConfirmation())) {
+                count++;
+            }
+        }
+        for (PaperGraphRelation relation : relations) {
+            if (isTrue(relation.getNeedsConfirmation())) {
+                count++;
+            }
+        }
+        for (PaperGraphEvidence evidence : evidences) {
+            if (isTrue(evidence.getNeedsConfirmation())) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private void softDeleteFormalChildren(Long formalId) {
@@ -744,7 +772,7 @@ public class PaperGraphReviewService {
         relation.setDescription(plan.description());
         relation.setEvidenceNature(plan.evidenceNature());
         relation.setConfidence(plan.confidence());
-        relation.setNeedsConfirmation(plan.needsConfirmation());
+        relation.setNeedsConfirmation(0);
         relation.setUpdatedBy(userId);
         formalRelationMapper.updateById(relation);
         touchFormal(formal, userId);
@@ -1072,7 +1100,7 @@ public class PaperGraphReviewService {
         entity.setClaimNature(plan.claimNature());
         entity.setMethodNature(plan.methodNature());
         entity.setAttributesJson(plan.attributesJson());
-        entity.setNeedsConfirmation(plan.needsConfirmation() == null ? 0 : plan.needsConfirmation());
+        entity.setNeedsConfirmation(0);
         entity.setSortOrder(plan.sortOrder() == null ? 0 : plan.sortOrder());
     }
 
@@ -1182,7 +1210,7 @@ public class PaperGraphReviewService {
         entity.setDescription(plan.description());
         entity.setEvidenceNature(plan.evidenceNature());
         entity.setConfidence(plan.confidence());
-        entity.setNeedsConfirmation(plan.needsConfirmation());
+        entity.setNeedsConfirmation(0);
     }
 
     private void validateRelationEndpoints(List<NodeRef> refs, Long sourceId, Long targetId) {
@@ -1804,7 +1832,7 @@ public class PaperGraphReviewService {
         entity.setEvidenceText(fields.evidenceText());
         entity.setReasoning(fields.reasoning());
         entity.setEvidenceLevel(fields.evidenceLevel());
-        entity.setNeedsConfirmation(fields.needsConfirmation());
+        entity.setNeedsConfirmation(0);
         entity.setUpdatedBy(userId);
         formalEvidenceMapper.insert(entity);
         return entity;
@@ -1831,7 +1859,7 @@ public class PaperGraphReviewService {
         entity.setEvidenceText(fields.evidenceText());
         entity.setReasoning(fields.reasoning());
         entity.setEvidenceLevel(fields.evidenceLevel());
-        entity.setNeedsConfirmation(fields.needsConfirmation());
+        entity.setNeedsConfirmation(0);
     }
 
     // ------------------------------------------------------------------ 响应组装

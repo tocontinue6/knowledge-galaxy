@@ -181,6 +181,52 @@ export function paperGraphKnowledgeTypeLabel(type: string | null | undefined): s
   return PAPER_GRAPH_KNOWLEDGE_TYPE_LABELS[normalized] ?? type
 }
 
+/** 各板块允许的知识类型（与后端 PaperGraphSchema 保持一致） */
+export const PAPER_GRAPH_BOARD_KNOWLEDGE_TYPES: Record<string, readonly string[]> = {
+  BACKGROUND: ['BACKGROUND', 'PROBLEM', 'MOTIVATION'],
+  METHOD: [
+    'THEORY',
+    'CONCEPT',
+    'THEORY_APPLICATION',
+    'EXISTING_METHOD',
+    'METHOD',
+    'MODEL',
+    'MODEL_MODULE',
+    'ALGORITHM',
+    'ALGORITHM_STEP',
+    'MECHANISM',
+    'DATA_PROCESSING',
+    'DATA_OPERATION',
+    'IMPROVEMENT',
+  ],
+  EXPERIMENT: ['EXPERIMENT', 'DATASET', 'METRIC', 'FINDING', 'CONCLUSION'],
+  LIMITATION: ['LIMITATION', 'FUTURE_DIRECTION'],
+}
+
+export function paperGraphKnowledgeTypesForBoard(board: string | null | undefined): string[] {
+  if (!board) {
+    return []
+  }
+  return [...(PAPER_GRAPH_BOARD_KNOWLEDGE_TYPES[board.trim().toUpperCase()] ?? [])]
+}
+
+const PAPER_GRAPH_METHOD_NATURE_REQUIRED_TYPES = new Set([
+  'EXISTING_METHOD',
+  'METHOD',
+  'MODEL',
+  'MODEL_MODULE',
+  'ALGORITHM',
+  'DATA_PROCESSING',
+  'IMPROVEMENT',
+])
+
+export function paperGraphRequiresMethodNature(type: string | null | undefined): boolean {
+  if (!type) {
+    return false
+  }
+  return PAPER_GRAPH_METHOD_NATURE_REQUIRED_TYPES.has(type.trim().toUpperCase())
+}
+
 /** 方法性质：原创提出 / 改进已有 / 直接采用 / 参考借鉴 */
 export const PAPER_GRAPH_METHOD_NATURE_LABELS: Record<string, string> = {
   ORIGINAL: '原创提出',

@@ -1,19 +1,27 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import PaperGraphFormDialog from './PaperGraphFormDialog.vue'
 import type {
   PaperGraphDetail,
   PaperGraphEvidenceItem,
+  PaperGraphEvidencePayload,
   PaperGraphNodeItem,
+  PaperGraphNodeUpdatePayload,
   PaperGraphSemanticRelationItem,
 } from '@/types/paperGraph'
 import {
   PAPER_GRAPH_EVIDENCE_LEVEL_LABELS,
   PAPER_GRAPH_EVIDENCE_NATURE_LABELS,
   PAPER_GRAPH_EVIDENCE_SOURCE_LABELS,
+  PAPER_GRAPH_METHOD_NATURE_LABELS,
   paperGraphBoardKeyFromCode,
   paperGraphBoardLabelFromCode,
   paperGraphClaimNatureLabel,
+  paperGraphKnowledgeTypeLabel,
+  paperGraphKnowledgeTypesForBoard,
   paperGraphMethodNatureLabel,
+  paperGraphRequiresMethodNature,
 } from '@/utils/paperGraph'
 import {
   buildPaperGraphNodeDetail,
@@ -41,6 +49,9 @@ const props = defineProps<{
   expanded: boolean
   hasChildren: boolean
   reviewing?: boolean
+  editable?: boolean
+  saving?: boolean
+  deleting?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -48,9 +59,133 @@ const emit = defineEmits<{
   (event: 'toggle-branch', nodeId: number): void
   (event: 'locate-evidence', evidence: PaperGraphEvidenceItem): void
   (event: 'confirm-node', nodeId: number): void
+  (event: 'update-node', payload: PaperGraphNodeUpdatePayload): void
+  (event: 'delete-node', nodeId: number): void
+  (event: 'update-evidence', evidenceId: number, payload: PaperGraphEvidencePayload): void
+  (event: 'delete-evidence', evidenceId: number): void
 }>()
 
 const modelView = ref<'composition' | 'workflow'>('composition')
+const editing = ref(false)
+const editTitle = ref('')
+const editSummary = ref('')
+const editContent = ref('')
+const editKnowledgeType = ref('')
+const editClaimNature = ref('AUTHOR_EXPLICIT')
+const editMethodNature = ref('')
+const editingEvidenceId = ref<number | null>(null)
+const evidenceForm = ref({
+  evidenceNature: 'DIRECT',
+  sourceKind: 'PARAGRAPH',
+  pageNumber: '',
+  section: '',
+  evidenceText: '',
+  reasoning: '',
+  evidenceLevel: '',
+})
+
+const knowledgeTypeOptions = computed(() => {
+  const options = paperGraphKnowledgeTypesForBoard(props.node.board)
+  if (props.node.knowledgeType && !options.includes(props.node.knowledgeType)) {
+    return [props.node.knowledgeType, ...options]
+  }
+  return options
+})
+const methodNatureRequired = computed(() => paperGraphRequiresMethodNature(editKnowledgeType.value))
+const evidenceDialogVisible = computed({
+  get: () => editingEvidenceId.value !== null,
+  set: (value: boolean) => {
+    if (!value) {
+      editingEvidenceId.value = null
+    }
+  },
+})
+
+watch(
+  () => props.node,
+  () => {
+    editing.value = false
+    editingEvidenceId.value = null
+  },
+)
+
+watch(
+  () => props.evidences,
+  () => {
+    editingEvidenceId.value = null
+  },
+)
+
+function startNodeEdit(): void {
+  editTitle.value = props.node.title ?? ''
+  editSummary.value = props.node.summary ?? ''
+  editContent.value = props.node.content ?? ''
+  editKnowledgeType.value = props.node.knowledgeType ?? ''
+  editClaimNature.value = props.node.claimNature ?? 'AUTHOR_EXPLICIT'
+  editMethodNature.value = props.node.methodNature ?? ''
+  editing.value = true
+}
+
+function saveNodeEdit(): void {
+  const title = editTitle.value.trim()
+  if (!title) {
+    ElMessage.warning('节点标题不能为空')
+    return
+  }
+  if (methodNatureRequired.value && !editMethodNature.value) {
+    ElMessage.warning('请选择方法性质')
+    return
+  }
+  emit('update-node', {
+    title,
+    summary: editSummary.value.trim() || null,
+    content: editContent.value.trim() || null,
+    knowledgeType: editKnowledgeType.value,
+    claimNature: editClaimNature.value,
+    methodNature: methodNatureRequired.value ? editMethodNature.value : null,
+    needsConfirmation: false,
+  })
+}
+
+function startEvidenceEdit(evidence: PaperGraphEvidenceItem): void {
+  editingEvidenceId.value = evidence.id
+  evidenceForm.value = {
+    evidenceNature: evidence.evidenceNature ?? 'DIRECT',
+    sourceKind: evidence.sourceKind ?? 'PARAGRAPH',
+    pageNumber: evidence.pageNumber === null || evidence.pageNumber === undefined ? '' : String(evidence.pageNumber),
+    section: evidence.section ?? '',
+    evidenceText: evidence.evidenceText ?? '',
+    reasoning: evidence.reasoning ?? '',
+    evidenceLevel: evidence.evidenceLevel ?? '',
+  }
+}
+
+function saveEvidenceEdit(): void {
+  const evidenceId = editingEvidenceId.value
+  if (evidenceId === null) {
+    return
+  }
+  const rawPage = String(evidenceForm.value.pageNumber).trim()
+  let pageNumber: number | null = null
+  if (rawPage) {
+    const parsed = Number(rawPage)
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      ElMessage.warning('证据页码必须为正整数')
+      return
+    }
+    pageNumber = parsed
+  }
+  emit('update-evidence', evidenceId, {
+    evidenceNature: evidenceForm.value.evidenceNature,
+    sourceKind: evidenceForm.value.sourceKind,
+    pageNumber,
+    section: evidenceForm.value.section.trim() || null,
+    evidenceText: evidenceForm.value.evidenceText.trim() || null,
+    reasoning: evidenceForm.value.reasoning.trim() || null,
+    evidenceLevel: evidenceForm.value.evidenceLevel || null,
+    needsConfirmation: false,
+  })
+}
 
 const detail = computed(() => buildPaperGraphNodeDetail(props.node, props.graph))
 
@@ -198,16 +333,24 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
         <span v-if="detail.layer" class="panel-chip is-layer" :class="`is-${detail.layer.key}`">
           {{ detail.layer.label }}
         </span>
-        <span v-if="node.needsConfirmation" class="mini-badge is-pending">待确认</span>
+        <span v-if="node.needsConfirmation && editable" class="mini-badge is-pending">待确认</span>
       </div>
       <div v-if="detail.layer" class="experiment-layer" :class="`is-${detail.layer.key}`">
         <span class="experiment-layer-label">{{ detail.layer.label }}</span>
         <span>{{ detail.layer.description }}</span>
       </div>
-      <div v-if="node.needsConfirmation" class="panel-pending">
-        <span class="mini-badge is-pending">待确认</span>
-        <span class="pending-text">该节点仍有待人工确认的内容，请结合原文证据核实。</span>
+      <div v-if="editable" class="edit-actions-bar">
+        <button type="button" class="panel-action" @click="startNodeEdit">编辑节点</button>
         <button
+          type="button"
+          class="panel-action"
+          :disabled="deleting"
+          @click="emit('delete-node', node.id)"
+        >
+          {{ deleting ? '删除中…' : '删除节点' }}
+        </button>
+        <button
+          v-if="node.needsConfirmation"
           type="button"
           class="confirm-btn"
           :disabled="reviewing"
@@ -920,7 +1063,7 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
             <div v-if="evidence.evidenceLevel" class="evidence-level">
               证据程度：{{ evidenceLevelLabel(evidence.evidenceLevel) }}
             </div>
-            <div v-if="evidence.needsConfirmation" class="evidence-pending">
+            <div v-if="evidence.needsConfirmation && editable" class="evidence-pending">
               <span class="mini-badge is-pending">待确认</span>
               <span>证据位置或原文待确认，仅定位页码，不自动高亮。</span>
             </div>
@@ -934,6 +1077,18 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
                 {{ paperGraphEvidenceLocateLabel(evidence) }} →
               </button>
               <span v-else class="evidence-no-locate">未记录页码，无法定位</span>
+              <template v-if="editable">
+                <button type="button" class="evidence-edit" @click="startEvidenceEdit(evidence)">
+                  编辑
+                </button>
+                <button
+                  type="button"
+                  class="evidence-delete"
+                  @click="emit('delete-evidence', evidence.id)"
+                >
+                  删除
+                </button>
+              </template>
             </div>
           </li>
         </ul>
@@ -948,7 +1103,7 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
               <button type="button" class="child-link" @click="selectNode(child.id)">
                 <span class="child-dot" :class="boardToneClass"></span>
                 <span class="child-title">{{ child.title }}</span>
-                <span v-if="child.needsConfirmation" class="mini-badge is-pending">待确认</span>
+                <span v-if="child.needsConfirmation && editable" class="mini-badge is-pending">待确认</span>
                 <span v-else-if="child.claimNature === 'AI_ANALYSIS'" class="mini-badge is-ai">AI</span>
               </button>
             </li>
@@ -962,6 +1117,124 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
           {{ branchActionLabel }}
         </button>
       </div>
+
+      <PaperGraphFormDialog
+        v-model:visible="editing"
+        title="编辑节点"
+        width="min(820px, 92vw)"
+        :saving="saving"
+        @submit="saveNodeEdit"
+      >
+        <el-form label-position="top" @submit.prevent="saveNodeEdit">
+          <el-form-item label="节点标题" required>
+            <el-input v-model="editTitle" maxlength="255" show-word-limit placeholder="请输入节点标题" />
+          </el-form-item>
+          <el-form-item label="摘要">
+            <el-input
+              v-model="editSummary"
+              type="textarea"
+              :rows="3"
+              maxlength="1000"
+              show-word-limit
+              placeholder="简要说明该节点内容"
+            />
+          </el-form-item>
+          <el-form-item label="内容">
+            <el-input
+              v-model="editContent"
+              type="textarea"
+              :rows="10"
+              maxlength="8000"
+              show-word-limit
+              placeholder="节点详细内容"
+            />
+          </el-form-item>
+          <el-form-item label="知识类型">
+            <el-select v-model="editKnowledgeType" style="width: 100%">
+              <el-option
+                v-for="type in knowledgeTypeOptions"
+                :key="type"
+                :label="paperGraphKnowledgeTypeLabel(type)"
+                :value="type"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="陈述性质">
+            <el-select v-model="editClaimNature" style="width: 100%">
+              <el-option label="作者明确陈述" value="AUTHOR_EXPLICIT" />
+              <el-option label="AI 分析" value="AI_ANALYSIS" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="methodNatureRequired" label="方法性质" required>
+            <el-select v-model="editMethodNature" style="width: 100%" placeholder="请选择方法性质">
+              <el-option
+                v-for="(label, value) in PAPER_GRAPH_METHOD_NATURE_LABELS"
+                :key="value"
+                :label="label"
+                :value="value"
+              />
+            </el-select>
+          </el-form-item>
+        </el-form>
+      </PaperGraphFormDialog>
+
+      <PaperGraphFormDialog
+        v-model:visible="evidenceDialogVisible"
+        title="编辑证据"
+        width="min(720px, 92vw)"
+        :saving="saving"
+        @submit="saveEvidenceEdit"
+      >
+        <el-form label-position="top" @submit.prevent="saveEvidenceEdit">
+          <el-form-item label="证据性质">
+            <el-select v-model="evidenceForm.evidenceNature" style="width: 100%">
+              <el-option label="直接证据" value="DIRECT" />
+              <el-option label="推理证据" value="INFERRED" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="来源类型">
+            <el-select v-model="evidenceForm.sourceKind" style="width: 100%">
+              <el-option label="原文段落" value="PARAGRAPH" />
+              <el-option label="图片 / 结构图" value="FIGURE" />
+              <el-option label="表格" value="TABLE" />
+              <el-option label="公式" value="FORMULA" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="页码">
+            <el-input v-model="evidenceForm.pageNumber" type="number" min="1" placeholder="例如：3" />
+          </el-form-item>
+          <el-form-item label="章节">
+            <el-input v-model="evidenceForm.section" maxlength="255" show-word-limit placeholder="例如：Introduction" />
+          </el-form-item>
+          <el-form-item label="原文片段">
+            <el-input
+              v-model="evidenceForm.evidenceText"
+              type="textarea"
+              :rows="5"
+              maxlength="4000"
+              show-word-limit
+              placeholder="论文原文片段"
+            />
+          </el-form-item>
+          <el-form-item label="推理依据（推理证据必填）">
+            <el-input
+              v-model="evidenceForm.reasoning"
+              type="textarea"
+              :rows="3"
+              maxlength="4000"
+              show-word-limit
+              placeholder="说明推理依据"
+            />
+          </el-form-item>
+          <el-form-item label="证据程度">
+            <el-select v-model="evidenceForm.evidenceLevel" style="width: 100%">
+              <el-option label="不设置" value="" />
+              <el-option label="有证据支持" value="SUPPORTED" />
+              <el-option label="待进一步验证" value="TO_VERIFY" />
+            </el-select>
+          </el-form-item>
+        </el-form>
+      </PaperGraphFormDialog>
   </div>
 </template>
 
@@ -1074,34 +1347,22 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
   border-color: var(--color-primary-light-7);
 }
 
-.panel-pending {
+.graph-actions {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-base);
-  color: var(--color-warning);
-  background-color: var(--color-bg-subtle);
-  border: 1px dashed var(--color-warning);
-  border-radius: var(--radius-md);
-}
-
-.pending-text {
-  flex: 1 1 140px;
-  min-width: 0;
 }
 
 .confirm-btn {
   flex: none;
-  padding: 3px 10px;
+  padding: 5px 12px;
   font-family: inherit;
   font-size: var(--font-size-xs);
-  color: var(--color-primary);
+  color: var(--color-warning);
   cursor: pointer;
   background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-primary-light-5);
+  border: 1px solid var(--color-warning);
   border-radius: var(--radius-md);
   transition:
     color var(--duration-fast) var(--ease-standard),
@@ -1109,7 +1370,7 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
 }
 
 .confirm-btn:hover:not(:disabled) {
-  background-color: var(--color-primary-soft);
+  background-color: var(--color-bg-subtle);
 }
 
 .confirm-btn:disabled {
@@ -1737,6 +1998,37 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
 .evidence-no-locate {
   font-size: var(--font-size-2xs);
   color: var(--color-text-tertiary);
+}
+
+.evidence-actions {
+  gap: var(--space-2);
+}
+
+.evidence-edit,
+.evidence-delete {
+  padding: 2px 8px;
+  font-family: inherit;
+  font-size: var(--font-size-2xs);
+  line-height: 18px;
+  cursor: pointer;
+  background-color: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.evidence-edit {
+  color: var(--color-primary);
+}
+
+.evidence-delete {
+  color: var(--color-danger);
+  border-color: var(--color-danger-light-5, var(--color-border));
+}
+
+.edit-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
 .tone-background {

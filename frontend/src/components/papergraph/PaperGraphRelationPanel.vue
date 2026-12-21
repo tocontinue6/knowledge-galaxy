@@ -1,14 +1,19 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import PaperGraphFormDialog from './PaperGraphFormDialog.vue'
 import type {
   PaperGraphEvidenceItem,
+  PaperGraphEvidencePayload,
   PaperGraphNodeItem,
   PaperGraphRelationItem,
+  PaperGraphRelationUpdatePayload,
 } from '@/types/paperGraph'
 import {
   PAPER_GRAPH_EVIDENCE_LEVEL_LABELS,
   PAPER_GRAPH_EVIDENCE_NATURE_LABELS,
   PAPER_GRAPH_EVIDENCE_SOURCE_LABELS,
+  PAPER_GRAPH_SEMANTIC_RELATIONS,
   getPaperGraphRelation,
   paperGraphKnowledgeTypeLabel,
 } from '@/utils/paperGraph'
@@ -23,6 +28,9 @@ const props = defineProps<{
   targetNode: PaperGraphNodeItem | null
   evidences: PaperGraphEvidenceItem[]
   reviewing?: boolean
+  editable?: boolean
+  saving?: boolean
+  deleting?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -30,7 +38,110 @@ const emit = defineEmits<{
   (event: 'close'): void
   (event: 'locate-evidence', evidence: PaperGraphEvidenceItem): void
   (event: 'confirm-relation', relationId: number): void
+  (event: 'update-relation', payload: PaperGraphRelationUpdatePayload): void
+  (event: 'delete-relation', relationId: number): void
+  (event: 'update-evidence', evidenceId: number, payload: PaperGraphEvidencePayload): void
+  (event: 'delete-evidence', evidenceId: number): void
 }>()
+
+const editing = ref(false)
+const editRelationType = ref('')
+const editDescription = ref('')
+const editEvidenceNature = ref('DIRECT')
+const editingEvidenceId = ref<number | null>(null)
+const evidenceForm = ref({
+  evidenceNature: 'DIRECT',
+  sourceKind: 'PARAGRAPH',
+  pageNumber: '',
+  section: '',
+  evidenceText: '',
+  reasoning: '',
+  evidenceLevel: '',
+})
+const evidenceDialogVisible = computed({
+  get: () => editingEvidenceId.value !== null,
+  set: (value: boolean) => {
+    if (!value) {
+      editingEvidenceId.value = null
+    }
+  },
+})
+
+watch(
+  () => props.relation,
+  () => {
+    editing.value = false
+    editingEvidenceId.value = null
+  },
+)
+
+watch(
+  () => props.evidences,
+  () => {
+    editingEvidenceId.value = null
+  },
+)
+
+function startRelationEdit(): void {
+  editRelationType.value = props.relation.relationType ?? ''
+  editDescription.value = props.relation.description ?? ''
+  editEvidenceNature.value = props.relation.evidenceNature ?? 'DIRECT'
+  editing.value = true
+}
+
+function saveRelationEdit(): void {
+  const description = editDescription.value.trim()
+  if (!description) {
+    ElMessage.warning('请填写关系说明')
+    return
+  }
+  emit('update-relation', {
+    relationType: editRelationType.value,
+    description,
+    evidenceNature: editEvidenceNature.value,
+    needsConfirmation: false,
+  })
+}
+
+function startEvidenceEdit(evidence: PaperGraphEvidenceItem): void {
+  editingEvidenceId.value = evidence.id
+  evidenceForm.value = {
+    evidenceNature: evidence.evidenceNature ?? 'DIRECT',
+    sourceKind: evidence.sourceKind ?? 'PARAGRAPH',
+    pageNumber: evidence.pageNumber === null || evidence.pageNumber === undefined ? '' : String(evidence.pageNumber),
+    section: evidence.section ?? '',
+    evidenceText: evidence.evidenceText ?? '',
+    reasoning: evidence.reasoning ?? '',
+    evidenceLevel: evidence.evidenceLevel ?? '',
+  }
+}
+
+function saveEvidenceEdit(): void {
+  const evidenceId = editingEvidenceId.value
+  if (evidenceId === null) {
+    return
+  }
+  const rawPage = String(evidenceForm.value.pageNumber).trim()
+  let pageNumber: number | null = null
+  if (rawPage) {
+    const parsed = Number(rawPage)
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      ElMessage.warning('证据页码必须为正整数')
+      return
+    }
+    pageNumber = parsed
+  }
+  emit('update-evidence', evidenceId, {
+    evidenceNature: evidenceForm.value.evidenceNature,
+    sourceKind: evidenceForm.value.sourceKind,
+    pageNumber,
+    section: evidenceForm.value.section.trim() || null,
+    evidenceText: evidenceForm.value.evidenceText.trim() || null,
+    reasoning: evidenceForm.value.reasoning.trim() || null,
+    evidenceLevel: evidenceForm.value.evidenceLevel || null,
+    needsConfirmation: false,
+  })
+}
 
 const definition = computed(() => getPaperGraphRelation(props.relation.relationType))
 const relationLabel = computed(
@@ -101,13 +212,21 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
       <span v-if="relation.evidenceNature" class="panel-chip is-evidence">
         {{ evidenceNatureLabel(relation.evidenceNature) }}证据
       </span>
-      <span v-if="relation.needsConfirmation" class="mini-badge is-pending">待确认</span>
+      <span v-if="relation.needsConfirmation && editable" class="mini-badge is-pending">待确认</span>
     </div>
-    <p v-if="relationDescription" class="relation-description">{{ relationDescription }}</p>
-    <div v-if="relation.needsConfirmation" class="relation-pending">
-      <span class="mini-badge is-pending">待确认</span>
-      <span class="pending-text">该语义关联仍标记为待确认，请结合下方证据人工核实。</span>
+    <p v-if="relationDescription && !editing" class="relation-description">{{ relationDescription }}</p>
+    <div v-if="editable" class="edit-actions-bar">
+      <button type="button" class="panel-action" @click="startRelationEdit">编辑关联</button>
       <button
+        type="button"
+        class="panel-action"
+        :disabled="deleting"
+        @click="emit('delete-relation', relation.id)"
+      >
+        {{ deleting ? '删除中…' : '删除关联' }}
+      </button>
+      <button
+        v-if="relation.needsConfirmation"
         type="button"
         class="confirm-btn"
         :disabled="reviewing"
@@ -172,7 +291,7 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
           <div v-if="evidence.evidenceLevel" class="evidence-level">
             证据程度：{{ evidenceLevelLabel(evidence.evidenceLevel) }}
           </div>
-          <div v-if="evidence.needsConfirmation" class="evidence-pending">
+          <div v-if="evidence.needsConfirmation && editable" class="evidence-pending">
             <span class="mini-badge is-pending">待确认</span>
             <span>证据原文或位置仍需人工确认，仅定位页码，不自动高亮。</span>
           </div>
@@ -186,11 +305,118 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
               {{ paperGraphEvidenceLocateLabel(evidence) }} →
             </button>
             <span v-else class="evidence-no-locate">未记录页码，无法定位</span>
+            <template v-if="editable">
+              <button type="button" class="evidence-edit" @click="startEvidenceEdit(evidence)">
+                编辑
+              </button>
+              <button
+                type="button"
+                class="evidence-delete"
+                @click="emit('delete-evidence', evidence.id)"
+              >
+                删除
+              </button>
+            </template>
           </div>
         </li>
       </ul>
       <p v-else class="panel-hint">该语义关联暂无绑定证据，请谨慎使用。</p>
     </section>
+
+    <PaperGraphFormDialog
+      v-model:visible="editing"
+      title="编辑语义关联"
+      width="min(720px, 92vw)"
+      :saving="saving"
+      @submit="saveRelationEdit"
+    >
+      <el-form label-position="top" @submit.prevent="saveRelationEdit">
+        <el-form-item label="关联类型" required>
+          <el-select v-model="editRelationType" style="width: 100%">
+            <el-option
+              v-for="item in PAPER_GRAPH_SEMANTIC_RELATIONS"
+              :key="item.code"
+              :label="item.label"
+              :value="item.code"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="关系说明" required>
+          <el-input
+            v-model="editDescription"
+            type="textarea"
+            :rows="4"
+            maxlength="1000"
+            show-word-limit
+            placeholder="说明两个知识节点之间的关系"
+          />
+        </el-form-item>
+        <el-form-item label="证据性质">
+          <el-select v-model="editEvidenceNature" style="width: 100%">
+            <el-option label="直接证据" value="DIRECT" />
+            <el-option label="推理证据" value="INFERRED" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+    </PaperGraphFormDialog>
+
+    <PaperGraphFormDialog
+      v-model:visible="evidenceDialogVisible"
+      title="编辑证据"
+      width="min(720px, 92vw)"
+      :saving="saving"
+      @submit="saveEvidenceEdit"
+    >
+      <el-form label-position="top" @submit.prevent="saveEvidenceEdit">
+        <el-form-item label="证据性质">
+          <el-select v-model="evidenceForm.evidenceNature" style="width: 100%">
+            <el-option label="直接证据" value="DIRECT" />
+            <el-option label="推理证据" value="INFERRED" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="来源类型">
+          <el-select v-model="evidenceForm.sourceKind" style="width: 100%">
+            <el-option label="原文段落" value="PARAGRAPH" />
+            <el-option label="图片 / 结构图" value="FIGURE" />
+            <el-option label="表格" value="TABLE" />
+            <el-option label="公式" value="FORMULA" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="页码">
+          <el-input v-model="evidenceForm.pageNumber" type="number" min="1" placeholder="例如：3" />
+        </el-form-item>
+        <el-form-item label="章节">
+          <el-input v-model="evidenceForm.section" maxlength="255" show-word-limit placeholder="例如：Introduction" />
+        </el-form-item>
+        <el-form-item label="原文片段">
+          <el-input
+            v-model="evidenceForm.evidenceText"
+            type="textarea"
+            :rows="5"
+            maxlength="4000"
+            show-word-limit
+            placeholder="论文原文片段"
+          />
+        </el-form-item>
+        <el-form-item label="推理依据（推理证据必填）">
+          <el-input
+            v-model="evidenceForm.reasoning"
+            type="textarea"
+            :rows="3"
+            maxlength="4000"
+            show-word-limit
+            placeholder="说明推理依据"
+          />
+        </el-form-item>
+        <el-form-item label="证据程度">
+          <el-select v-model="evidenceForm.evidenceLevel" style="width: 100%">
+            <el-option label="不设置" value="" />
+            <el-option label="有证据支持" value="SUPPORTED" />
+            <el-option label="待进一步验证" value="TO_VERIFY" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+    </PaperGraphFormDialog>
   </div>
 </template>
 
@@ -298,33 +524,22 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
   border-radius: var(--radius-md);
 }
 
-.relation-pending {
+.graph-actions {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--font-size-xs);
-  color: var(--color-warning);
-  background-color: var(--color-bg-subtle);
-  border: 1px dashed var(--color-warning);
-  border-radius: var(--radius-md);
-}
-
-.pending-text {
-  flex: 1 1 140px;
-  min-width: 0;
 }
 
 .confirm-btn {
   flex: none;
-  padding: 3px 10px;
+  padding: 5px 12px;
   font-family: inherit;
   font-size: var(--font-size-xs);
-  color: var(--color-primary);
+  color: var(--color-warning);
   cursor: pointer;
   background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-primary-light-5);
+  border: 1px solid var(--color-warning);
   border-radius: var(--radius-md);
   transition:
     color var(--duration-fast) var(--ease-standard),
@@ -332,7 +547,7 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
 }
 
 .confirm-btn:hover:not(:disabled) {
-  background-color: var(--color-primary-soft);
+  background-color: var(--color-bg-subtle);
 }
 
 .confirm-btn:disabled {
@@ -526,4 +741,63 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
   font-size: var(--font-size-2xs);
   color: var(--color-text-tertiary);
 }
+
+.evidence-actions {
+  gap: var(--space-2);
+}
+
+.evidence-edit,
+.evidence-delete {
+  padding: 2px 8px;
+  font-family: inherit;
+  font-size: var(--font-size-2xs);
+  line-height: 18px;
+  cursor: pointer;
+  background-color: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.evidence-edit {
+  color: var(--color-primary);
+}
+
+.evidence-delete {
+  color: var(--color-danger);
+  border-color: var(--color-danger-light-5, var(--color-border));
+}
+
+.edit-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.panel-action {
+  align-self: flex-start;
+  padding: 5px 12px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.panel-action:hover:not(:disabled) {
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-light-5);
+}
+
+.panel-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 </style>

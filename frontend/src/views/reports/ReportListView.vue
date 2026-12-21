@@ -2,8 +2,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { deleteReport, fetchReports } from '@/api/report'
+import { fetchProjectPapers } from '@/api/paper'
+import { fetchProjects } from '@/api/project'
+import { deleteReport, fetchReports, generateReport } from '@/api/report'
 import { isApiError } from '@/request/error'
+import type { ProjectPaperItem } from '@/types/paper'
+import type { Project } from '@/types/project'
 import type { AnalysisReport, ReportType } from '@/types/report'
 import { REPORT_TYPE_LABELS } from '@/types/report'
 import { formatDateTime } from '@/utils/format'
@@ -33,6 +37,29 @@ const isEmpty = computed(
   () => !loading.value && !errorMessage.value && reports.value.length === 0,
 )
 
+const projects = ref<Project[]>([])
+const projectsLoading = ref(false)
+const projectError = ref('')
+const selectedProjectId = ref<number | null>(null)
+const projectPapers = ref<ProjectPaperItem[]>([])
+const papersLoading = ref(false)
+const paperError = ref('')
+const generateType = ref<ReportType>('PAPER_ANALYSIS')
+const selectedPaperId = ref<number | null>(null)
+const selectedCompareIds = ref<number[]>([])
+const generating = ref(false)
+const generateError = ref('')
+
+const canGenerate = computed(() => {
+  if (generating.value || selectedProjectId.value === null) {
+    return false
+  }
+  if (generateType.value === 'PAPER_ANALYSIS') {
+    return selectedPaperId.value !== null
+  }
+  return selectedCompareIds.value.length >= 2 && selectedCompareIds.value.length <= 4
+})
+
 function messageOf(error: unknown, fallback: string): string {
   return isApiError(error) && error.message ? error.message : fallback
 }
@@ -60,6 +87,101 @@ async function loadReports(): Promise<void> {
 function handleFilterChange(): void {
   pageNum.value = 1
   void loadReports()
+}
+
+async function loadProjects(): Promise<void> {
+  projectsLoading.value = true
+  projectError.value = ''
+  try {
+    const result = await fetchProjects({ pageNum: 1, pageSize: 100 })
+    projects.value = result.records
+  } catch (error) {
+    projects.value = []
+    projectError.value = messageOf(error, '项目列表加载失败，请稍后重试')
+  } finally {
+    projectsLoading.value = false
+  }
+}
+
+async function loadProjectPapers(projectId: number): Promise<ProjectPaperItem[]> {
+  const all: ProjectPaperItem[] = []
+  let currentPage = 1
+  while (currentPage <= 20) {
+    const result = await fetchProjectPapers(projectId, { pageNum: currentPage, pageSize: 100 })
+    all.push(...result.records)
+    if (all.length >= result.total || result.records.length === 0) {
+      break
+    }
+    currentPage += 1
+  }
+  return all
+}
+
+async function handleProjectChange(): Promise<void> {
+  selectedPaperId.value = null
+  selectedCompareIds.value = []
+  generateError.value = ''
+  projectPapers.value = []
+  paperError.value = ''
+  const projectId = selectedProjectId.value
+  if (projectId === null) {
+    return
+  }
+  papersLoading.value = true
+  try {
+    projectPapers.value = await loadProjectPapers(projectId)
+  } catch (error) {
+    paperError.value = messageOf(error, '项目文献加载失败，请稍后重试')
+  } finally {
+    papersLoading.value = false
+  }
+}
+
+function handleGenerateTypeChange(): void {
+  selectedPaperId.value = null
+  selectedCompareIds.value = []
+  generateError.value = ''
+}
+
+function handleCompareCheck(paperId: number, checked: unknown): void {
+  if (Boolean(checked)) {
+    if (selectedCompareIds.value.includes(paperId)) {
+      return
+    }
+    if (selectedCompareIds.value.length >= 4) {
+      ElMessage.warning('多文献比较最多选择 4 篇文献')
+      return
+    }
+    selectedCompareIds.value = [...selectedCompareIds.value, paperId]
+  } else {
+    selectedCompareIds.value = selectedCompareIds.value.filter((id) => id !== paperId)
+  }
+}
+
+async function handleGenerate(): Promise<void> {
+  if (!canGenerate.value || selectedProjectId.value === null) {
+    return
+  }
+  const paperIds =
+    generateType.value === 'PAPER_ANALYSIS'
+      ? [selectedPaperId.value as number]
+      : [...selectedCompareIds.value]
+  generating.value = true
+  generateError.value = ''
+  try {
+    const report = await generateReport({
+      projectId: selectedProjectId.value,
+      reportType: generateType.value,
+      paperIds,
+    })
+    ElMessage.success('分析报告已生成')
+    await loadReports()
+    void router.push({ name: 'report-detail', params: { id: report.id } })
+  } catch (error) {
+    generateError.value = messageOf(error, '分析报告生成失败，请稍后重试')
+  } finally {
+    generating.value = false
+  }
 }
 
 function openReport(row: AnalysisReport): void {
@@ -91,7 +213,10 @@ async function handleDelete(row: AnalysisReport): Promise<void> {
   }
 }
 
-onMounted(loadReports)
+onMounted(() => {
+  void loadReports()
+  void loadProjects()
+})
 </script>
 
 <template>
@@ -99,9 +224,144 @@ onMounted(loadReports)
     <header class="page-header">
       <h2 class="page-title">分析报告</h2>
       <p class="page-desc">
-        AI 完成文献分析或多文献比较后会自动归档到这里，可编辑、批注、查看历史版本并导出。
+        选择项目和文献后主动生成单篇分析或多文献比较报告，生成后可编辑、批注、查看历史版本并导出。
       </p>
     </header>
+
+    <el-card shadow="never" class="generate-card">
+      <template #header>
+        <div class="generate-header">
+          <span class="generate-title">生成分析报告</span>
+          <span class="generate-hint">先选择项目，再选择单篇论文或勾选多篇论文，点击生成按钮</span>
+        </div>
+      </template>
+      <div class="generate-form">
+        <div class="generate-field">
+          <label>报告类型</label>
+          <el-radio-group v-model="generateType" @change="handleGenerateTypeChange">
+            <el-radio-button value="PAPER_ANALYSIS">单篇文献分析</el-radio-button>
+            <el-radio-button value="PAPER_COMPARE">多文献比较</el-radio-button>
+          </el-radio-group>
+        </div>
+
+        <div class="generate-field">
+          <label>选择项目</label>
+          <el-select
+            v-model="selectedProjectId"
+            filterable
+            placeholder="请选择项目"
+            :loading="projectsLoading"
+            class="generate-select"
+            @change="handleProjectChange"
+          >
+            <el-option
+              v-for="project in projects"
+              :key="project.id"
+              :label="project.name"
+              :value="project.id"
+            />
+          </el-select>
+          <span v-if="projectError" class="generate-error">{{ projectError }}</span>
+          <span v-else-if="!projectsLoading && projects.length === 0" class="generate-hint">
+            暂无项目，请先在工作台创建项目并上传文献
+          </span>
+        </div>
+
+        <div v-if="selectedProjectId !== null" class="generate-field generate-field-wide">
+          <label>{{ generateType === 'PAPER_ANALYSIS' ? '选择论文' : '勾选论文（2–4 篇）' }}</label>
+          <template v-if="generateType === 'PAPER_ANALYSIS'">
+            <span class="generate-hint">
+              单篇报告直接汇总该论文已有的知识图谱与你的阅读批注生成，不再重新分析文章。
+            </span>
+            <el-select
+              v-model="selectedPaperId"
+              filterable
+              placeholder="请选择已解析完成的论文"
+              :loading="papersLoading"
+              class="generate-select"
+            >
+              <el-option
+                v-for="paper in projectPapers"
+                :key="paper.paperId"
+                :label="paper.title"
+                :value="paper.paperId"
+                :disabled="paper.parseStatus !== 'COMPLETED'"
+              >
+                <div class="paper-option">
+                  <span class="paper-option-title">{{ paper.title }}</span>
+                  <span class="paper-option-meta">
+                    {{
+                      paper.parseStatus === 'COMPLETED'
+                        ? paper.publicationYear
+                          ? `需已生成图谱 · ${paper.publicationYear} 年`
+                          : '需已生成图谱'
+                        : '未解析完成'
+                    }}
+                  </span>
+                </div>
+              </el-option>
+            </el-select>
+            <span v-if="paperError" class="generate-error">{{ paperError }}</span>
+            <span v-else-if="!papersLoading && projectPapers.length === 0" class="generate-hint">
+              当前项目暂无文献
+            </span>
+          </template>
+          <template v-else>
+            <div class="paper-checklist">
+              <div class="paper-checklist-head">
+                <span>仅已解析完成的论文可参与比较</span>
+                <span>已选 {{ selectedCompareIds.length }} / 4</span>
+              </div>
+              <div v-if="papersLoading" class="paper-checklist-state">正在加载项目文献…</div>
+              <div v-else-if="paperError" class="generate-error">{{ paperError }}</div>
+              <div v-else-if="projectPapers.length === 0" class="paper-checklist-state">
+                当前项目暂无文献
+              </div>
+              <div v-else class="paper-check-list">
+                <label
+                  v-for="paper in projectPapers"
+                  :key="paper.paperId"
+                  class="paper-check-item"
+                  :class="{ 'is-disabled': paper.parseStatus !== 'COMPLETED' }"
+                >
+                  <el-checkbox
+                    :model-value="selectedCompareIds.includes(paper.paperId)"
+                    :disabled="
+                      paper.parseStatus !== 'COMPLETED' ||
+                      (!selectedCompareIds.includes(paper.paperId) &&
+                        selectedCompareIds.length >= 4)
+                    "
+                    @change="handleCompareCheck(paper.paperId, $event)"
+                  />
+                  <span class="paper-check-title">{{ paper.title }}</span>
+                  <span class="paper-check-meta">
+                    {{
+                      paper.parseStatus === 'COMPLETED'
+                        ? paper.publicationYear
+                          ? `${paper.publicationYear} 年`
+                          : '已解析'
+                        : '未解析完成'
+                    }}
+                  </span>
+                </label>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <div class="generate-actions">
+          <el-button
+            type="primary"
+            :loading="generating"
+            :disabled="!canGenerate"
+            @click="handleGenerate"
+          >
+            {{ generating ? '生成中…' : '生成报告' }}
+          </el-button>
+          <span v-if="generateError" class="generate-error">{{ generateError }}</span>
+        </div>
+      </div>
+    </el-card>
 
     <div class="toolbar">
       <el-radio-group v-model="typeFilter" @change="handleFilterChange">
@@ -202,6 +462,145 @@ onMounted(loadReports)
   margin: 0;
   font-size: var(--font-size-sm);
   color: var(--color-text-tertiary);
+}
+
+.generate-header {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.generate-title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+.generate-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.generate-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.generate-field > label {
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+.generate-select {
+  width: 100%;
+  max-width: 480px;
+}
+
+.generate-field-wide {
+  width: 100%;
+}
+
+.paper-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.paper-option-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paper-option-meta {
+  flex-shrink: 0;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.paper-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-subtle);
+}
+
+.paper-checklist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.paper-checklist-state {
+  padding: var(--space-2) 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.paper-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.paper-check-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.paper-check-item:hover {
+  background-color: var(--color-bg-surface);
+}
+
+.paper-check-item.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.paper-check-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paper-check-meta {
+  flex-shrink: 0;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.generate-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.generate-error {
+  font-size: var(--font-size-2xs);
+  color: var(--color-danger);
 }
 
 .toolbar {

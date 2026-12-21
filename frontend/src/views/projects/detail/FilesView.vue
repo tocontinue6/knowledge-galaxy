@@ -212,6 +212,10 @@ async function openReader(file: FileItem): Promise<void> {
   }
 }
 
+function openProjectGraph(): void {
+  void router.push({ name: 'project-graph-overview', params: { id: projectId.value } })
+}
+
 async function handleDelete(file: FileItem): Promise<void> {
   try {
     await ElMessageBox.confirm(
@@ -308,6 +312,12 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
           <span class="stat-divider"></span>
           <span class="stat"><strong>{{ total }}</strong> 篇文献</span>
         </div>
+        <el-button data-feature="project-graph.entry" @click="openProjectGraph">
+          <template #icon>
+            <NavIcon name="graph" :size="14" />
+          </template>
+          项目图谱
+        </el-button>
         <el-button type="primary" @click="openUpload">
           <template #icon>
             <NavIcon name="plus" :size="14" />

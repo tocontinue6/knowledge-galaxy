@@ -77,6 +77,7 @@ public class LiteratureAnalysisService {
     private final AgentRunService agentRunService;
     private final PaperGraphReviewService paperGraphReviewService;
     private final AnnotationService annotationService;
+    private final com.researchos.crosspaper.CrossPaperReportService crossPaperReportService;
 
     public LiteratureAnalysisService(PaperMapper paperMapper, PaperChunkMapper paperChunkMapper,
                                      PaperSummaryMapper paperSummaryMapper, PaperService paperService,
@@ -87,7 +88,8 @@ public class LiteratureAnalysisService {
                                      MemoryContextService memoryContextService,
                                      AgentRunService agentRunService,
                                      PaperGraphReviewService paperGraphReviewService,
-                                     AnnotationService annotationService) {
+                                     AnnotationService annotationService,
+                                     com.researchos.crosspaper.CrossPaperReportService crossPaperReportService) {
         this.paperMapper = paperMapper;
         this.paperChunkMapper = paperChunkMapper;
         this.paperSummaryMapper = paperSummaryMapper;
@@ -102,6 +104,7 @@ public class LiteratureAnalysisService {
         this.agentRunService = agentRunService;
         this.paperGraphReviewService = paperGraphReviewService;
         this.annotationService = annotationService;
+        this.crossPaperReportService = crossPaperReportService;
     }
 
     /**
@@ -624,60 +627,8 @@ public class LiteratureAnalysisService {
             throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION,
                     "一次最多比较 4 篇文献");
         }
-
-        Map<Long, String> titles = new LinkedHashMap<>();
-        StringBuilder contextBuilder = new StringBuilder();
-        for (Long paperId : paperIds) {
-            Paper paper = paperService.requireAccessibleInProject(projectId, paperId,
-                    userId, roleCode);
-            if (!"COMPLETED".equals(paper.getParseStatus())) {
-                throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION,
-                        "文献《" + safe(paper.getTitle()) + "》尚未解析完成，请取消选择后再生成");
-            }
-            titles.put(paperId, paper.getTitle());
-            contextBuilder.append("\n=== 文献 ").append(paperId).append(" ===\n")
-                    .append("标题：").append(safe(paper.getTitle())).append('\n');
-            if (paper.getPublicationYear() != null) {
-                contextBuilder.append("年份：").append(paper.getPublicationYear()).append('\n');
-            }
-            contextBuilder.append("摘要：").append(truncate(safe(paper.getAbstractText()), 800))
-                    .append('\n')
-                    .append(buildPaperContext(paper, COMPARE_CONTEXT_CHARS)).append('\n');
-        }
-
-        EffectiveModelResolver.ResolvedModel model =
-                modelResolver.resolve(userId, null, projectId, null);
-        String userPrompt = "参与比较的文献 ID：" + paperIds + "\n" + contextBuilder;
-        ModelCallContext.open(userId, null, null, "SUMMARIZE");
-        String raw;
-        Map<String, Object> parsed;
-        try {
-            raw = model.client().complete(promptTemplates.compare(), userPrompt);
-            parsed = tryParseJson(raw);
-            if (parsed == null || !parsed.containsKey("dimensions")) {
-                raw = model.client().complete(promptTemplates.compare(), userPrompt);
-                parsed = tryParseJson(raw);
-            }
-        } finally {
-            ModelCallContext.clear();
-        }
-
-        Object content;
-        if (parsed != null && parsed.containsKey("dimensions")) {
-            content = parsed;
-        } else {
-            Map<String, Object> fallback = new LinkedHashMap<>();
-            fallback.put("rawText", raw);
-            fallback.put("notice", "模型输出不是合法结构化 JSON，已保留原文供人工查看");
-            content = fallback;
-        }
-        String joined = paperIds.stream()
-                .map(id -> "《" + safe(titles.get(id)) + "》")
-                .reduce((left, right) -> left + "、" + right)
-                .orElse("多篇文献");
-        AnalysisReport saved = reportService.saveAuto(userId, projectId, "PAPER_COMPARE",
-                "多文献比较：" + joined, paperIds, content, model.modelName());
-        return reportService.get(saved.getId(), userId);
+        // 多文献比较报告只使用所选论文的正式知识图谱与跨论文关联索引，不再读取全文分块重新分析
+        return crossPaperReportService.generate(projectId, paperIds, userId, roleCode);
     }
 
     /**

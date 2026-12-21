@@ -62,9 +62,11 @@ public class AnalysisReportController {
     public Result<PageResult<ReportResponse>> list(@AuthenticationPrincipal AuthPrincipal principal,
                                                    @RequestParam(required = false) String type,
                                                    @RequestParam(required = false) Long projectId,
+                                                   @RequestParam(required = false) String keyword,
                                                    @RequestParam(defaultValue = "1") int pageNum,
                                                    @RequestParam(defaultValue = "20") int pageSize) {
-        return Result.success(reportService.list(principal.userId(), type, projectId, pageNum, pageSize));
+        return Result.success(reportService.list(principal.userId(), type, projectId, keyword,
+                pageNum, pageSize));
     }
 
     @Operation(summary = "分析报告详情")

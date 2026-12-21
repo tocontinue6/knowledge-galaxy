@@ -81,6 +81,10 @@ const evidenceQuoteText = computed(() => queryText(route.query.quote).trim())
 const evidencePending = computed(() => queryText(route.query.pending) === '1')
 const evidenceNature = computed(() => queryText(route.query.nature) || 'DIRECT')
 const evidenceSourceKind = computed(() => queryText(route.query.sourceKind) || 'PARAGRAPH')
+/** 从单篇论文图谱证据跳转进入时，返回按钮回到对应图谱与论文 */
+const fromPaperGraph = computed(() => queryText(route.query.from) === 'paper-graph')
+const fromGlobalGraph = computed(() => queryText(route.query.fromGlobal) === '1')
+const backLabel = computed(() => (fromPaperGraph.value ? '返回图谱' : '返回文献列表'))
 const hasEvidenceRequest = computed(() =>
   Boolean(
     queryText(route.query.evidence) ||
@@ -682,8 +686,33 @@ function fitWidth(): void {
   zoom.value = 1
 }
 
-/** 从项目文献页进入时返回项目文献，否则返回全局文献列表 */
+/** 从图谱证据进入时返回图谱；否则从项目文献页返回项目文献，或返回全局文献列表 */
 function backToLiterature(): void {
+  if (fromPaperGraph.value) {
+    const project = projectId.value
+    const paper = paperId.value
+    if (project > 0 && paper > 0) {
+      if (fromGlobalGraph.value) {
+        void router.push({
+          name: 'knowledge-graph',
+          query: { projectId: String(project), paperId: String(paper) },
+        })
+      } else {
+        void router.push({
+          name: 'project-graph',
+          params: { id: String(project) },
+          query: { paperId: String(paper) },
+        })
+      }
+      return
+    }
+    if (project > 0) {
+      void router.push({ name: 'project-graph', params: { id: String(project) } })
+    } else {
+      void router.push({ name: 'knowledge-graph' })
+    }
+    return
+  }
   if (projectId.value) {
     void router.push(`/projects/${projectId.value}/literature`)
     return
@@ -747,7 +776,7 @@ onBeforeUnmount(() => {
 
     <div v-else-if="paperError" class="reader-state">
       <ErrorState :message="paperError" @retry="loadPaper" />
-      <el-button class="state-back" size="small" @click="backToLiterature">返回文献列表</el-button>
+      <el-button class="state-back" size="small" @click="backToLiterature">{{ backLabel }}</el-button>
     </div>
 
     <div v-else-if="unparsed" class="reader-state">
@@ -755,13 +784,13 @@ onBeforeUnmount(() => {
         title="文献尚未解析完成"
         description="请等待解析任务结束后再进入阅读器，或前往任务中心查看进度"
       />
-      <el-button class="state-back" size="small" @click="backToLiterature">返回文献列表</el-button>
+      <el-button class="state-back" size="small" @click="backToLiterature">{{ backLabel }}</el-button>
     </div>
 
     <template v-else-if="paper">
       <header class="reader-topbar">
         <div class="topbar-identity">
-          <button type="button" class="back-button" title="返回文献列表" @click="backToLiterature">
+          <button type="button" class="back-button" :title="backLabel" @click="backToLiterature">
             ←
           </button>
           <div class="title-block">
@@ -953,7 +982,7 @@ onBeforeUnmount(() => {
               <el-button size="small" type="primary" plain @click="loadPdf(paper.fileId)">
                 重新加载
               </el-button>
-              <el-button size="small" @click="backToLiterature">返回文献列表</el-button>
+              <el-button size="small" @click="backToLiterature">{{ backLabel }}</el-button>
             </div>
           </div>
           <div v-else-if="pdfSkipped" class="canvas-placeholder">

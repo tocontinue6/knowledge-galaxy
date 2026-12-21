@@ -88,6 +88,7 @@ public class PaperGraphReviewService {
     private final PaperGraphChangeLogMapper changeLogMapper;
     private final AuditService auditService;
     private final com.researchos.projectgraph.service.ProjectGraphUpdateService projectGraphUpdateService;
+    private final com.researchos.crosspaper.CrossPaperMatchService crossPaperMatchService;
 
     public PaperGraphReviewService(ProjectAccessGuard accessGuard, PaperService paperService,
                                    PaperGraphDraftMapper draftMapper, PaperGraphNodeMapper nodeMapper,
@@ -99,7 +100,8 @@ public class PaperGraphReviewService {
                                    PaperGraphFormalEvidenceMapper formalEvidenceMapper,
                                    PaperGraphChangeLogMapper changeLogMapper,
                                    AuditService auditService,
-                                   com.researchos.projectgraph.service.ProjectGraphUpdateService projectGraphUpdateService) {
+                                   com.researchos.projectgraph.service.ProjectGraphUpdateService projectGraphUpdateService,
+                                   com.researchos.crosspaper.CrossPaperMatchService crossPaperMatchService) {
         this.accessGuard = accessGuard;
         this.paperService = paperService;
         this.draftMapper = draftMapper;
@@ -113,6 +115,7 @@ public class PaperGraphReviewService {
         this.changeLogMapper = changeLogMapper;
         this.auditService = auditService;
         this.projectGraphUpdateService = projectGraphUpdateService;
+        this.crossPaperMatchService = crossPaperMatchService;
     }
 
     // ------------------------------------------------------------------ 查询
@@ -515,6 +518,8 @@ public class PaperGraphReviewService {
         auditDetail.put("pendingCleared", pendingCleared);
         auditService.record(userId, "PAPER_GRAPH_APPROVE", "PROJECT", projectId, auditDetail);
         projectGraphUpdateService.onFormalApproved(projectId, draft.getPaperId());
+        // 单篇正式图谱达到可用状态后自动触发跨论文知识关联增量匹配（失败不影响审核主流程）
+        crossPaperMatchService.triggerForPaper(projectId, draft.getPaperId(), userId);
 
         PaperGraphFormal refreshed = formalMapper.selectById(formal.getId());
         return formalDetail(refreshed);

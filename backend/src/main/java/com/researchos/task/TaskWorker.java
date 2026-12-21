@@ -1,6 +1,7 @@
 package com.researchos.task;
 
 import com.researchos.agent.document.DocumentArtifactService;
+import com.researchos.crosspaper.CrossPaperMatchService;
 import com.researchos.file.StoredFile;
 import com.researchos.file.mapper.FileMapper;
 import com.researchos.papergraph.PaperGraphDraftService;
@@ -47,6 +48,7 @@ public class TaskWorker {
     private final DocxParsePipeline docxParsePipeline;
     private final GraphBackfillService graphBackfillService;
     private final NotificationService notificationService;
+    private final CrossPaperMatchService crossPaperMatchService;
 
     public TaskWorker(TaskService taskService, FileMapper fileMapper, PaperMapper paperMapper,
                       PdfParsePipeline parsePipeline,
@@ -59,7 +61,8 @@ public class TaskWorker {
                       DocumentTranslationService translationService,
                       DocumentLinkService linkService, DocxParsePipeline docxParsePipeline,
                       GraphBackfillService graphBackfillService,
-                      NotificationService notificationService) {
+                      NotificationService notificationService,
+                      CrossPaperMatchService crossPaperMatchService) {
         this.taskService = taskService;
         this.fileMapper = fileMapper;
         this.paperMapper = paperMapper;
@@ -75,6 +78,7 @@ public class TaskWorker {
         this.docxParsePipeline = docxParsePipeline;
         this.graphBackfillService = graphBackfillService;
         this.notificationService = notificationService;
+        this.crossPaperMatchService = crossPaperMatchService;
     }
 
     @Scheduled(fixedDelayString = "${app.task.poll-interval-ms:1500}", initialDelay = 3000)
@@ -104,6 +108,8 @@ public class TaskWorker {
                 extractKnowledge(task);
             } else if ("PAPER_GRAPH".equals(task.getTaskType())) {
                 buildPaperGraph(task);
+            } else if ("CROSS_PAPER_MATCH".equals(task.getTaskType())) {
+                crossPaperMatchService.execute(task);
             } else if ("PROJECT_GRAPH_BUILD".equals(task.getTaskType())) {
                 projectGraphBuildService.execute(task);
             } else if ("KNOWLEDGE_GRAPH".equals(task.getTaskType())) {

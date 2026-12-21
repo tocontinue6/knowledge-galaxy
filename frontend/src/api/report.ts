@@ -18,6 +18,7 @@ export function generateReport(payload: ReportGeneratePayload): Promise<Analysis
 export function fetchReports(params: {
   type?: ReportType | ''
   projectId?: number | null
+  keyword?: string
   pageNum?: number
   pageSize?: number
 }): Promise<PageResult<AnalysisReport>> {
@@ -30,6 +31,9 @@ export function fetchReports(params: {
   }
   if (params.projectId) {
     query.projectId = params.projectId
+  }
+  if (params.keyword && params.keyword.trim()) {
+    query.keyword = params.keyword.trim()
   }
   return http.get<PageResult<AnalysisReport>>('/v1/reports', query)
 }

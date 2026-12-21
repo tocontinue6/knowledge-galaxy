@@ -69,16 +69,18 @@ public class AnalysisReportService {
         return report;
     }
 
-    public PageResult<ReportResponse> list(Long userId, String type, Long projectId,
+    public PageResult<ReportResponse> list(Long userId, String type, Long projectId, String keyword,
                                            int pageNum, int pageSize) {
         int safePageNum = Math.max(pageNum, 1);
         int safePageSize = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
         String normalized = type == null || type.isBlank() ? null : normalizeType(type);
+        String normalizedKeyword = keyword == null || keyword.isBlank() ? null : clip(keyword.trim());
         LambdaQueryWrapper<AnalysisReport> wrapper = new LambdaQueryWrapper<AnalysisReport>()
                 .eq(AnalysisReport::getUserId, userId)
                 .eq(AnalysisReport::getDeleted, 0L)
                 .eq(normalized != null, AnalysisReport::getReportType, normalized)
                 .eq(projectId != null, AnalysisReport::getProjectId, projectId)
+                .like(normalizedKeyword != null, AnalysisReport::getTitle, normalizedKeyword)
                 .orderByDesc(AnalysisReport::getId);
         Page<AnalysisReport> page = reportMapper.selectPage(new Page<>(safePageNum, safePageSize), wrapper);
         List<ReportResponse> records = page.getRecords().stream().map(this::toResponse).toList();

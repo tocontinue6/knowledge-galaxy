@@ -32,6 +32,9 @@ public class PromptTemplates {
     private final String paperGraphValidateTemplate;
     private final String projectGraphResolveTemplate;
     private final String projectGraphRelationsTemplate;
+    private final String crossPaperMatchTemplate;
+    private final String crossPaperCompareTemplate;
+    private final String crossPaperReportTemplate;
 
     public PromptTemplates() {
         this.summaryTemplate = load("prompts/literature-summary.md");
@@ -54,6 +57,9 @@ public class PromptTemplates {
         this.paperGraphValidateTemplate = load("prompts/paper-graph-validate.md");
         this.projectGraphResolveTemplate = load("prompts/project-graph-resolve.md");
         this.projectGraphRelationsTemplate = load("prompts/project-graph-relations.md");
+        this.crossPaperMatchTemplate = load("prompts/cross-paper-match.md");
+        this.crossPaperCompareTemplate = load("prompts/cross-paper-compare.md");
+        this.crossPaperReportTemplate = load("prompts/cross-paper-report.md");
     }
 
     public String summary() {
@@ -154,6 +160,23 @@ public class PromptTemplates {
     /** 跨论文语义关系抽取 */
     public String projectGraphRelations() {
         return projectGraphRelationsTemplate;
+    }
+
+    // ---- 跨论文知识关联与联合阅读 prompt ----
+
+    /** 跨论文实体/知识体系判定（只输出 JSON 决策，不修改原始图谱） */
+    public String crossPaperMatch() {
+        return crossPaperMatchTemplate;
+    }
+
+    /** 联合阅读多论文原文对照分析（仅基于已定位原文证据） */
+    public String crossPaperCompare() {
+        return crossPaperCompareTemplate;
+    }
+
+    /** 多文献比较报告：仅基于所选论文正式知识图谱与跨论文关联生成 */
+    public String crossPaperReport() {
+        return crossPaperReportTemplate;
     }
 
     private String load(String path) {

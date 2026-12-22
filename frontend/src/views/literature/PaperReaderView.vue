@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { downloadPaperPdf, fetchPaper, fetchPaperOutline, updateProjectPaper } from '@/api/paper'
+import { fetchReferenceReaderContext } from '@/api/referencePaper'
+import type { ReferenceReaderContext } from '@/types/referencePaper'
 import {
   createPaperAnnotation,
   deletePaperAnnotation,
@@ -322,11 +324,19 @@ function annotationSyncLabel(annotation: PaperAnnotation): string {
   }
 }
 
+/** 引用论文在当前项目中的引用上下文与摘要，仅引用论文文件有数据 */
+const referenceContext = ref<ReferenceReaderContext | null>(null)
+const hasReferenceContext = computed(
+  () =>
+    Boolean(referenceContext.value?.citationContexts?.length) ||
+    Boolean(referenceContext.value?.abstractText?.trim()),
+)
+
 /** 目录默认展开、助手抽屉默认收起，让正文占满阅读区 */
 const outlineVisible = ref(true)
 const assistantVisible = ref(false)
-/** 左侧面板：目录与标注共用同一位置，通过标题页签切换 */
-const sideTab = ref<'OUTLINE' | 'ANNOTATIONS'>('OUTLINE')
+/** 左侧面板：目录、标注与引用上下文共用同一位置，通过标题页签切换 */
+const sideTab = ref<'OUTLINE' | 'ANNOTATIONS' | 'REFERENCE'>('OUTLINE')
 
 /** AI 助手浮窗：独立于阅读布局，可拖动，位置记忆在本地 */
 const ASSISTANT_WIDTH = 380
@@ -555,6 +565,28 @@ async function loadOutline(): Promise<void> {
     outlineError.value = resolveErrorMessage(error, '目录加载失败，请稍后重试')
   } finally {
     outlineLoading.value = false
+  }
+}
+
+/** 引用论文阅读时载入引用上下文与摘要；存在数据时自动展开并切到「引用」页签 */
+async function loadReferenceContext(): Promise<void> {
+  referenceContext.value = null
+  if (!projectId.value || !paperId.value) {
+    return
+  }
+  try {
+    const result = await fetchReferenceReaderContext(projectId.value, paperId.value)
+    referenceContext.value = result
+    if (
+      result &&
+      (result.citationContexts.length > 0 || Boolean(result.abstractText && result.abstractText.trim()))
+    ) {
+      sideTab.value = 'REFERENCE'
+      outlineVisible.value = true
+    }
+  } catch {
+    // 引用上下文属于辅助信息，加载失败不阻塞正常阅读
+    referenceContext.value = null
   }
 }
 
@@ -799,6 +831,7 @@ async function loadPaper(): Promise<void> {
   outline.value = []
   annotations.value = []
   annotationsError.value = ''
+  referenceContext.value = null
   activeAnnotationId.value = null
   selection.value = null
   pageNumber.value = 1
@@ -810,6 +843,7 @@ async function loadPaper(): Promise<void> {
     paper.value = result
     // 元数据到手先渲染框架，PDF 二进制在中间区域单独展示加载态
     paperLoading.value = false
+    void loadReferenceContext()
     if (result.parseStatus !== 'COMPLETED') {
       return
     }
@@ -1056,8 +1090,53 @@ onBeforeUnmount(() => {
                 >
                   标注<span v-if="annotations.length" class="side-tab-count">{{ annotations.length }}</span>
                 </button>
+                <button
+                  v-if="hasReferenceContext"
+                  type="button"
+                  class="side-tab side-tab--reference"
+                  :class="{ 'is-active': sideTab === 'REFERENCE' }"
+                  title="查看引用上下文与摘要"
+                  @click="sideTab = 'REFERENCE'"
+                >
+                  引用<span
+                    v-if="referenceContext?.citationContexts.length"
+                    class="side-tab-count"
+                  >{{ referenceContext.citationContexts.length }}</span>
+                </button>
               </div>
             </header>
+
+            <div
+              v-if="hasReferenceContext"
+              v-show="sideTab === 'REFERENCE'"
+              class="side-body side-reference-context"
+            >
+              <section
+                v-if="referenceContext?.citationContexts.length"
+                class="ref-context-section"
+              >
+                <div class="ref-context-heading">
+                  <span class="ref-context-badge">引用上下文</span>
+                  <span class="ref-context-source">来自核心论文的引用位置</span>
+                </div>
+                <blockquote
+                  v-for="(context, contextIndex) in referenceContext.citationContexts"
+                  :key="contextIndex"
+                  class="ref-context-quote"
+                >
+                  {{ context }}
+                </blockquote>
+              </section>
+              <section
+                v-if="referenceContext?.abstractText"
+                class="ref-context-section ref-abstract-section"
+              >
+                <div class="ref-context-heading">
+                  <span class="ref-context-badge is-abstract">摘要</span>
+                </div>
+                <p class="ref-abstract-text">{{ referenceContext.abstractText }}</p>
+              </section>
+            </div>
 
             <div v-show="sideTab === 'OUTLINE'" class="side-body">
               <PdfOutlinePanel
@@ -1597,6 +1676,79 @@ onBeforeUnmount(() => {
 .side-annotations {
   padding: var(--space-2);
   overflow: auto;
+}
+
+.side-tab--reference.is-active {
+  color: #7a5200;
+}
+
+.side-reference-context {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px;
+  overflow: auto;
+}
+
+.ref-context-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ref-context-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ref-context-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #7a5200;
+  background-color: #ffefb3;
+  border-radius: 999px;
+}
+
+.ref-context-badge.is-abstract {
+  color: #4b5563;
+  background-color: #e8e6df;
+}
+
+.ref-context-source {
+  font-size: 11px;
+  color: #9a917d;
+}
+
+.ref-context-quote {
+  position: relative;
+  margin: 0;
+  padding: 10px 12px 10px 14px;
+  font-size: 13px;
+  line-height: 1.75;
+  color: #3a3020;
+  overflow-wrap: anywhere;
+  background: linear-gradient(100deg, #fff1b8 0%, #ffe9a3 55%, #fff4cc 100%);
+  border-left: 3px solid #d3a019;
+  border-radius: 0 8px 8px 0;
+  box-shadow: inset 0 -1px 0 rgba(211, 160, 25, 0.14);
+}
+
+.ref-abstract-section {
+  padding-top: 2px;
+}
+
+.ref-abstract-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #6d6555;
+  overflow-wrap: anywhere;
 }
 
 .reader-main {

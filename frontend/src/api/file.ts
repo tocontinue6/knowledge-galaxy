@@ -52,6 +52,11 @@ export function removeFile(fileId: number): Promise<null> {
   return http.delete<null>(`/v1/files/${fileId}`)
 }
 
+/** 下载文件内容（用于引用论文 PDF 等未解析文件） */
+export function downloadProjectFile(fileId: number): Promise<ArrayBuffer> {
+  return http.download(`/v1/files/${fileId}/download`)
+}
+
 /** 重新提交解析：仅失败文件可用，返回对应的任务对象 */
 export function retryFile(fileId: number): Promise<TaskItem> {
   return http.post<TaskItem>(`/v1/files/${fileId}/retry`)

@@ -58,6 +58,7 @@ public class FolderService {
         folder.setParentId(parentId);
         folder.setName(request.name().trim());
         folder.setSortOrder(0);
+        folder.setFolderType("CUSTOM");
         folder.setCreatedBy(userId);
         folder.setUpdatedBy(userId);
         folderMapper.insert(folder);

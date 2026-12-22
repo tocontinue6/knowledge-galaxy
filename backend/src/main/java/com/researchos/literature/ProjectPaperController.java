@@ -5,6 +5,7 @@ import com.researchos.common.aspect.WebLog;
 import com.researchos.common.result.PageResult;
 import com.researchos.common.result.Result;
 import com.researchos.literature.dto.LinkPaperRequest;
+import com.researchos.literature.dto.PaperDirectoryItem;
 import com.researchos.literature.dto.ProjectPaperItem;
 import com.researchos.literature.dto.ProjectPaperUpdateRequest;
 import io.swagger.v3.oas.annotations.Operation;
@@ -47,6 +48,15 @@ public class ProjectPaperController {
                                                      @RequestParam(defaultValue = "20") int pageSize) {
         return Result.success(projectPaperService.listByProject(projectId, principal.userId(),
                 principal.roleCode(), keyword, readingStatus, favorite, pageNum, pageSize));
+    }
+
+    @Operation(summary = "项目论文目录树（核心论文 / 关联文献引用论文）")
+    @WebLog
+    @GetMapping("/projects/{projectId}/papers/directory")
+    public Result<java.util.List<PaperDirectoryItem>> directory(@AuthenticationPrincipal AuthPrincipal principal,
+                                                                @PathVariable Long projectId) {
+        return Result.success(projectPaperService.listPaperDirectory(projectId, principal.userId(),
+                principal.roleCode()));
     }
 
     @Operation(summary = "关联已有文献到项目")

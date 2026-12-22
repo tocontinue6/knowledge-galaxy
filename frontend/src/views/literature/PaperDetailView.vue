@@ -15,6 +15,7 @@ import PaperSummaryPanel from './components/PaperSummaryPanel.vue'
 import CitationPanel from './components/CitationPanel.vue'
 import PaperReferencesPanel from './components/PaperReferencesPanel.vue'
 import PaperVersionsPanel from './components/PaperVersionsPanel.vue'
+import ReferencePaperDialog from '@/components/reference/ReferencePaperDialog.vue'
 
 interface PaperFormModel {
   title: string
@@ -37,6 +38,7 @@ const route = useRoute()
 const router = useRouter()
 
 const paperId = computed(() => Number(route.params.paperId ?? 0))
+const referenceDialogVisible = ref(false)
 
 const paper = ref<Paper | null>(null)
 const extraTab = ref('citation')
@@ -217,6 +219,20 @@ function backToLiterature(): void {
         </div>
       </header>
 
+      <el-card v-if="projectId > 0" shadow="never" class="detail-card">
+        <div class="reference-entry">
+          <div class="reference-entry-text">
+            <p class="reference-entry-title">引用论文自动获取</p>
+            <p class="reference-entry-desc">
+              提取本文参考文献，检索真实元数据与摘要，生成 AI 重要程度推荐并选择需要获取全文的引用文献。
+            </p>
+          </div>
+          <el-button type="primary" plain @click="referenceDialogVisible = true">
+            打开引用论文选择
+          </el-button>
+        </div>
+      </el-card>
+
       <el-card shadow="never" class="detail-card">
         <el-descriptions :column="3" border>
           <el-descriptions-item label="解析状态">
@@ -342,6 +358,14 @@ function backToLiterature(): void {
           </div>
         </el-form>
       </el-card>
+
+      <ReferencePaperDialog
+        v-if="projectId > 0"
+        v-model:visible="referenceDialogVisible"
+        :project-id="projectId"
+        :paper-id="paperId"
+        :paper-title="paper.title"
+      />
     </template>
   </section>
 </template>
@@ -396,6 +420,35 @@ function backToLiterature(): void {
 .detail-card {
   margin-bottom: var(--space-4);
   border-radius: var(--radius-lg);
+}
+
+.reference-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.reference-entry-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.reference-entry-title {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.reference-entry-desc {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
+  color: var(--color-text-tertiary);
 }
 
 .card-header {

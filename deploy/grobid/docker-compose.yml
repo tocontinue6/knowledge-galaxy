@@ -1,0 +1,27 @@
+# GROBID 0.9.1（CRF 模型版）独立部署，用于参考文献与正文引用上下文提取。
+# 启动：cd deploy/grobid && docker compose up -d
+# 健康检查：curl http://127.0.0.1:8070/api/isalive
+# 说明：
+#   1. 仅绑定 127.0.0.1，不向公网暴露；
+#   2. 镜像固定为 0.9.1-crf 并锁定 digest，避免上游标签漂移；如需完整深度学习模型可改用 0.9.1-full；
+#   3. 提取接口使用 POST /api/processFulltextDocument（multipart 字段 input，参数 includeRawCitations=1），
+#      不使用 processReferences，以保留正文引用上下文；
+#   4. 容器无状态，模型已内置镜像；下载的离线镜像包保存在 deploy/grobid/images/（不提交仓库）。
+services:
+  grobid:
+    image: ${GROBID_IMAGE:-grobid/grobid:0.9.1-crf@sha256:223957791ac2bbe48609dcc58a689b16b60baeae13a8734ef440ae6bfb38f4cd}
+    container_name: ${GROBID_CONTAINER_NAME:-researchos-grobid}
+    restart: unless-stopped
+    environment:
+      JAVA_OPTS: ${GROBID_JAVA_OPTS:--Xms1g -Xmx3g}
+    ports:
+      - "127.0.0.1:${GROBID_PORT:-8070}:8070"
+    mem_limit: ${GROBID_MEM_LIMIT:-4g}
+    ulimits:
+      core: 0
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8070/api/isalive | grep -q true"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 90s

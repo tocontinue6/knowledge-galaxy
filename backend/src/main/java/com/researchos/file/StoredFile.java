@@ -23,6 +23,12 @@ public class StoredFile {
     private String storageKey;
     private String checksum;
     private String processStatus;
+    /** 文件来源：UPLOAD / REFERENCE_DOWNLOAD */
+    private String source;
+    /** 引用论文版本类型：PUBLISHER / REPOSITORY / PREPRINT */
+    private String versionType;
+    /** 关联 biz_reference_paper.id（引用论文下载文件） */
+    private Long referencePaperId;
     private Integer pageCount;
     private String errorMessage;
     private LocalDateTime createdAt;
@@ -102,6 +108,30 @@ public class StoredFile {
 
     public void setProcessStatus(String processStatus) {
         this.processStatus = processStatus;
+    }
+
+    public String getSource() {
+        return source;
+    }
+
+    public void setSource(String source) {
+        this.source = source;
+    }
+
+    public String getVersionType() {
+        return versionType;
+    }
+
+    public void setVersionType(String versionType) {
+        this.versionType = versionType;
+    }
+
+    public Long getReferencePaperId() {
+        return referencePaperId;
+    }
+
+    public void setReferencePaperId(Long referencePaperId) {
+        this.referencePaperId = referencePaperId;
     }
 
     public Integer getPageCount() {

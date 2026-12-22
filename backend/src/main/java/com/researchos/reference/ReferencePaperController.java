@@ -1,0 +1,218 @@
+package com.researchos.reference;
+
+import com.researchos.auth.AuthPrincipal;
+import com.researchos.common.aspect.WebLog;
+import com.researchos.common.result.Result;
+import com.researchos.reference.analysis.ReferenceAnalysisService;
+import com.researchos.reference.download.ReferenceDownloadService;
+import com.researchos.reference.download.batch.ReferenceDownloadBatchService;
+import com.researchos.reference.download.consistency.ReferenceDownloadConsistencyService;
+import com.researchos.reference.dto.ReferenceAnalyzeRequest;
+import com.researchos.reference.dto.ReferenceConsistencyReportResponse;
+import com.researchos.reference.dto.ReferenceDownloadBatchRequest;
+import com.researchos.reference.dto.ReferenceDownloadTaskResponse;
+import com.researchos.reference.dto.ReferenceExtractionResponse;
+import com.researchos.reference.dto.ReferencePaperResponse;
+import com.researchos.reference.dto.ReferenceSearchBatchResponse;
+import com.researchos.reference.dto.ReferenceSearchItemResponse;
+import com.researchos.reference.dto.ReferenceSearchRequest;
+import com.researchos.reference.search.ReferenceSearchService;
+import com.researchos.task.TaskRecord;
+import com.researchos.task.TaskService;
+import com.researchos.task.dto.TaskResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/**
+ * 引用论文接口：基于 GROBID 提取直接参考文献（阶段 2）、多源学术检索（阶段 3）、
+ * 匹配定级与 AI 重要程度分析任务（阶段 4）。
+ * 路径与旧文献增强接口 /api/v1/papers/{id}/references 隔离，避免语义冲突。
+ */
+@Tag(name = "引用论文")
+@RestController
+@RequestMapping("/api/v1/projects/{projectId}/papers/{paperId}/reference-papers")
+public class ReferencePaperController {
+
+    private final ReferencePaperService referencePaperService;
+    private final ReferenceSearchService referenceSearchService;
+    private final ReferenceAnalysisService referenceAnalysisService;
+    private final ReferenceDownloadService referenceDownloadService;
+    private final ReferenceDownloadBatchService referenceDownloadBatchService;
+    private final ReferenceDownloadConsistencyService referenceDownloadConsistencyService;
+    private final TaskService taskService;
+
+    public ReferencePaperController(ReferencePaperService referencePaperService,
+                                    ReferenceSearchService referenceSearchService,
+                                    ReferenceAnalysisService referenceAnalysisService,
+                                    ReferenceDownloadService referenceDownloadService,
+                                    ReferenceDownloadBatchService referenceDownloadBatchService,
+                                    ReferenceDownloadConsistencyService referenceDownloadConsistencyService,
+                                    TaskService taskService) {
+        this.referencePaperService = referencePaperService;
+        this.referenceSearchService = referenceSearchService;
+        this.referenceAnalysisService = referenceAnalysisService;
+        this.referenceDownloadService = referenceDownloadService;
+        this.referenceDownloadBatchService = referenceDownloadBatchService;
+        this.referenceDownloadConsistencyService = referenceDownloadConsistencyService;
+        this.taskService = taskService;
+    }
+
+    @Operation(summary = "提取核心论文的直接参考文献（GROBID 全文本解析并入库）")
+    @WebLog
+    @PostMapping("/extract")
+    public Result<ReferenceExtractionResponse> extract(@AuthenticationPrincipal AuthPrincipal principal,
+                                                       @PathVariable Long projectId,
+                                                       @PathVariable Long paperId) {
+        return Result.success(referencePaperService.extract(projectId, paperId,
+                principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "已提取的引用文献列表")
+    @WebLog
+    @GetMapping
+    public Result<List<ReferencePaperResponse>> list(@AuthenticationPrincipal AuthPrincipal principal,
+                                                     @PathVariable Long projectId,
+                                                     @PathVariable Long paperId) {
+        return Result.success(referencePaperService.list(projectId, paperId,
+                principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "批量学术检索引用文献（Crossref / OpenAlex / Semantic Scholar / Unpaywall）")
+    @WebLog
+    @PostMapping("/search")
+    public Result<ReferenceSearchBatchResponse> searchBatch(@AuthenticationPrincipal AuthPrincipal principal,
+                                                            @PathVariable Long projectId,
+                                                            @PathVariable Long paperId,
+                                                            @RequestBody(required = false) ReferenceSearchRequest request) {
+        List<Long> referenceIds = request == null ? null : request.referenceIds();
+        return Result.success(referenceSearchService.searchBatch(projectId, paperId, referenceIds,
+                principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "单条引用文献学术检索")
+    @WebLog
+    @PostMapping("/{referenceId}/search")
+    public Result<ReferenceSearchItemResponse> searchOne(@AuthenticationPrincipal AuthPrincipal principal,
+                                                         @PathVariable Long projectId,
+                                                         @PathVariable Long paperId,
+                                                         @PathVariable Long referenceId) {
+        return Result.success(referenceSearchService.searchOne(projectId, paperId, referenceId,
+                principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "发起引用文献匹配定级与 AI 重要程度分析（异步任务）")
+    @WebLog
+    @PostMapping("/analyze")
+    public Result<TaskResponse> analyze(@AuthenticationPrincipal AuthPrincipal principal,
+                                        @PathVariable Long projectId,
+                                        @PathVariable Long paperId,
+                                        @RequestBody(required = false) ReferenceAnalyzeRequest request) {
+        List<Long> referenceIds = request == null ? null : request.referenceIds();
+        TaskRecord task = referenceAnalysisService.requestAnalysis(projectId, paperId, referenceIds,
+                principal.userId(), principal.roleCode());
+        return Result.success(taskService.toResponse(task));
+    }
+
+    @Operation(summary = "下载单篇引用论文 PDF（查找来源、校验、保存并更新状态）")
+    @WebLog
+    @PostMapping("/{referenceId}/download")
+    public Result<ReferencePaperResponse> download(@AuthenticationPrincipal AuthPrincipal principal,
+                                                   @PathVariable Long projectId,
+                                                   @PathVariable Long paperId,
+                                                   @PathVariable Long referenceId) {
+        return Result.success(referenceDownloadService.download(projectId, paperId, referenceId,
+                principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "发起引用论文后台批量下载任务（页面关闭后继续执行，前端轮询进度）")
+    @WebLog
+    @PostMapping("/download-batch")
+    public Result<ReferenceDownloadTaskResponse> startDownloadBatch(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long projectId,
+            @PathVariable Long paperId,
+            @RequestBody(required = false) ReferenceDownloadBatchRequest request) {
+        List<Long> referenceIds = request == null ? null : request.referenceIds();
+        return Result.success(referenceDownloadBatchService.requestBatch(projectId, paperId, referenceIds,
+                principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "查询当前核心论文进行中的批量下载任务")
+    @WebLog
+    @GetMapping("/download-batch/active")
+    public Result<ReferenceDownloadTaskResponse> activeDownloadBatch(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long projectId,
+            @PathVariable Long paperId) {
+        return Result.success(referenceDownloadBatchService.getActiveTask(projectId, paperId,
+                principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "查询批量下载任务进度与明细")
+    @WebLog
+    @GetMapping("/download-batch/{taskId}")
+    public Result<ReferenceDownloadTaskResponse> getDownloadBatch(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long projectId,
+            @PathVariable Long paperId,
+            @PathVariable Long taskId) {
+        return Result.success(referenceDownloadBatchService.getTask(projectId, paperId, taskId,
+                principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "重试批量下载任务中的失败条目")
+    @WebLog
+    @PostMapping("/download-batch/{taskId}/items/{itemId}/retry")
+    public Result<ReferenceDownloadTaskResponse> retryDownloadBatchItem(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long projectId,
+            @PathVariable Long paperId,
+            @PathVariable Long taskId,
+            @PathVariable Long itemId) {
+        return Result.success(referenceDownloadBatchService.retryItem(projectId, paperId, taskId, itemId,
+                principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "检查引用论文文件与状态一致性")
+    @WebLog
+    @GetMapping("/consistency")
+    public Result<ReferenceConsistencyReportResponse> checkConsistency(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long projectId,
+            @PathVariable Long paperId) {
+        return Result.success(referenceDownloadConsistencyService.check(projectId, paperId,
+                principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "修复引用论文文件与状态一致性问题")
+    @WebLog
+    @PostMapping("/consistency/repair")
+    public Result<ReferenceConsistencyReportResponse> repairConsistency(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long projectId,
+            @PathVariable Long paperId) {
+        return Result.success(referenceDownloadConsistencyService.repair(projectId, paperId,
+                principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "尝试将已获取全文升级为更高优先级来源版本（不降低当前版本）")
+    @WebLog
+    @PostMapping("/{referenceId}/version/upgrade")
+    public Result<ReferencePaperResponse> upgradeReferenceVersion(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long projectId,
+            @PathVariable Long paperId,
+            @PathVariable Long referenceId) {
+        return Result.success(referenceDownloadService.upgradeVersion(projectId, paperId, referenceId,
+                principal.userId(), principal.roleCode()).reference());
+    }
+}

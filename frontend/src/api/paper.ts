@@ -5,6 +5,7 @@ import type {
   GlobalPaperQuery,
   OutlineItem,
   Paper,
+  PaperDirectoryItem,
   PaperPage,
   PaperParagraphItem,
   PaperUpdatePayload,
@@ -63,6 +64,11 @@ export function fetchProjectPapers(
     params.favorite = true
   }
   return http.get<PageResult<ProjectPaperItem>>(`/v1/projects/${projectId}/papers`, params)
+}
+
+/** 知识图谱论文目录树：核心论文及其关联文献引用论文 */
+export function fetchPaperDirectory(projectId: number): Promise<PaperDirectoryItem[]> {
+  return http.get<PaperDirectoryItem[]>(`/v1/projects/${projectId}/papers/directory`)
 }
 
 /** 关联已有文献到项目，重复关联返回 40900 */

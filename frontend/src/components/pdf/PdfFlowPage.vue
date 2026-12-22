@@ -5,13 +5,15 @@ import { ElMessage } from 'element-plus'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import type {
   AnnotationColor,
+  AnnotationType,
+  NormalizedPoint,
   NormalizedRect,
   PaperAnnotation,
   PdfEvidenceFocus,
   PdfTextSelection,
   SelectionToolbarAction,
 } from '@/types/annotation'
-import { annotationColorOf } from '@/types/annotation'
+import { ANNOTATION_TYPE_LABELS, annotationColorOf } from '@/types/annotation'
 import { assistPaperSelection, saveSelectionKnowledge } from '@/api/annotation'
 import { isApiError } from '@/request/error'
 import PdfSelectionToolbar from './PdfSelectionToolbar.vue'
@@ -35,12 +37,15 @@ interface Props {
   annotations?: PaperAnnotation[]
   /** 图谱证据定位：仅在文本层真实匹配到摘录时高亮 */
   evidenceFocus?: PdfEvidenceFocus | null
+  /** 当前批注绘制工具：区域框选 / 墨迹，null 表示普通阅读模式 */
+  activeTool?: 'AREA' | 'INK' | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
   annotations: () => [],
   projectId: 0,
   evidenceFocus: null,
+  activeTool: null,
 })
 
 const emit = defineEmits<{
@@ -48,6 +53,10 @@ const emit = defineEmits<{
   selectAnnotation: [annotation: PaperAnnotation]
   action: [action: SelectionToolbarAction]
   highlight: [color: AnnotationColor]
+  create: [type: AnnotationType]
+  drawArea: [pageNumber: number, rect: NormalizedRect]
+  drawInk: [pageNumber: number, points: NormalizedPoint[]]
+  annotationFallback: [annotationId: number, status: 'matched' | 'not-found']
   rendered: [pageNumber: number, height: number]
   evidenceStatus: [pageNumber: number, status: 'matched' | 'not-found', count: number]
 }>()
@@ -66,6 +75,21 @@ const rendered = ref(false)
 const rendering = ref(false)
 const renderError = ref('')
 const evidenceRects = ref<NormalizedRect[]>([])
+/** 当前页 PDF 点尺寸（未缩放），用于批注锚点记录与降级换算 */
+const pageSize = ref<{ width: number; height: number }>({ width: 0, height: 0 })
+/** 坐标缺失时按原文锚点在文本层匹配出的降级矩形：annotationId -> rects */
+const fallbackRects = ref<Record<number, NormalizedRect[]>>({})
+
+/** 区域框选/墨迹绘制状态 */
+const drawing = ref(false)
+const draftArea = ref<NormalizedRect | null>(null)
+const draftInk = ref<NormalizedPoint[]>([])
+let drawStart: NormalizedPoint | null = null
+const draftInkPoints = computed(() =>
+  draftInk.value
+    .map((point) => `${(point.x * 100).toFixed(3)},${(point.y * 100).toFixed(3)}`)
+    .join(' '),
+)
 
 const selectionVisible = ref(false)
 const selectionLeft = ref(0)
@@ -74,8 +98,8 @@ const selectionTop = ref(0)
 const selectionBelow = ref(false)
 const pendingSelection = ref<PdfTextSelection | null>(null)
 
-/** 浮动工具条尺寸估值，用于左右边界夹紧 */
-const TOOLBAR_HALF_WIDTH = 170
+/** 浮动工具条尺寸估值，用于左右边界夹紧（含类型按钮组） */
+const TOOLBAR_HALF_WIDTH = 250
 const TOOLBAR_HEIGHT = 44
 const VIEWPORT_PADDING = 8
 
@@ -297,6 +321,9 @@ function scheduleAutoTranslate(selection: Selection): void {
 }
 
 function handleSelectionChange(): void {
+  if (props.activeTool) {
+    return
+  }
   const selection = window.getSelection()
   if (!selection || selection.isCollapsed) {
     window.clearTimeout(translateTimer)
@@ -342,30 +369,105 @@ async function saveTranslationAsKnowledge(): Promise<void> {
   }
 }
 
-/** 页内高亮矩形：坐标归一化，颜色取自动批注色板 */
+/** 页内批注几何：按类型渲染高亮/下划线/文字批注/区域框选；便签无页内几何，墨迹单独用 SVG 渲染 */
 const highlightRects = computed(() => {
   const result: Array<{
     key: string
     annotation: PaperAnnotation
     style: Record<string, string>
+    kind: string
+    isFallback: boolean
   }> = []
   for (const annotation of props.annotations) {
     if (annotation.pageNumber !== props.pageNumber) {
       continue
     }
+    const type: AnnotationType = annotation.annotationType ?? 'HIGHLIGHT'
+    if (type === 'NOTE' || type === 'INK') {
+      continue
+    }
+    const ownRects = annotation.rects && annotation.rects.length > 0 ? annotation.rects : []
+    // 坐标缺失时使用文本锚点降级匹配结果，仍无结果则不渲染（由侧栏提示定位失效）
+    const rects = ownRects.length > 0 ? ownRects : (fallbackRects.value[annotation.id] ?? [])
+    if (rects.length === 0) {
+      continue
+    }
+    const isFallback = ownRects.length === 0
     const color = annotationColorOf(annotation.color)
-    annotation.rects.forEach((rect, index) => {
+    rects.forEach((rect, index) => {
+      const style: Record<string, string> = {
+        left: `${rect.x * 100}%`,
+        top: `${rect.y * 100}%`,
+        width: `${rect.width * 100}%`,
+        height: `${rect.height * 100}%`,
+      }
+      if (type === 'UNDERLINE') {
+        style.backgroundColor = 'transparent'
+        style.borderBottom = `2px solid ${color.solid}`
+      } else if (type === 'AREA') {
+        style.backgroundColor = color.tint
+        style.boxShadow = `inset 0 0 0 1.5px ${color.solid}`
+      } else if (type === 'TEXT') {
+        style.backgroundColor = color.tint
+        style.boxShadow = `inset 0 0 0 1px ${color.solid}`
+      } else {
+        style.backgroundColor = color.tint
+      }
       result.push({
         key: `${annotation.id}-${index}`,
         annotation,
-        style: {
-          left: `${rect.x * 100}%`,
-          top: `${rect.y * 100}%`,
-          width: `${rect.width * 100}%`,
-          height: `${rect.height * 100}%`,
-          backgroundColor: color.tint,
-        },
+        style,
+        kind: type.toLowerCase(),
+        isFallback,
       })
+    })
+  }
+  return result
+})
+
+/** 墨迹批注：extra.inkPaths 为归一化点序列，转成 viewBox 0-100 的 SVG 折线 */
+const inkPaths = computed(() => {
+  const result: Array<{
+    key: string
+    annotation: PaperAnnotation
+    lines: string[]
+    color: string
+  }> = []
+  for (const annotation of props.annotations) {
+    if (annotation.pageNumber !== props.pageNumber) {
+      continue
+    }
+    if ((annotation.annotationType ?? 'HIGHLIGHT') !== 'INK') {
+      continue
+    }
+    const rawPaths = annotation.extra?.inkPaths
+    if (!Array.isArray(rawPaths)) {
+      continue
+    }
+    const lines: string[] = []
+    for (const rawPath of rawPaths) {
+      if (!Array.isArray(rawPath) || rawPath.length < 2) {
+        continue
+      }
+      const points = rawPath
+        .map((point) => {
+          const x = Number(point?.x ?? 0)
+          const y = Number(point?.y ?? 0)
+          return `${(x * 100).toFixed(3)},${(y * 100).toFixed(3)}`
+        })
+        .join(' ')
+      if (points) {
+        lines.push(points)
+      }
+    }
+    if (lines.length === 0) {
+      continue
+    }
+    result.push({
+      key: `ink-${annotation.id}`,
+      annotation,
+      lines,
+      color: annotationColorOf(annotation.color).solid,
     })
   }
   return result
@@ -450,6 +552,7 @@ async function renderPage(): Promise<void> {
       return
     }
     const baseViewport = page.getViewport({ scale: 1 })
+    pageSize.value = { width: baseViewport.width, height: baseViewport.height }
     const viewport = page.getViewport({ scale: props.width / baseViewport.width })
 
     const canvas = canvasRef.value
@@ -500,6 +603,7 @@ async function renderPage(): Promise<void> {
     rendered.value = true
     emit('rendered', props.pageNumber, viewport.height)
     applyEvidenceHighlight()
+    applyAnnotationFallback()
   } catch (error) {
     if (isRenderCancelled(error) || token !== renderToken) {
       return
@@ -527,6 +631,9 @@ function resetAndRender(): void {
 }
 
 function handleMouseUp(): void {
+  if (props.activeTool) {
+    return
+  }
   const root = rootRef.value
   const selection = window.getSelection()
   if (!root || !selection || selection.isCollapsed) {
@@ -556,8 +663,194 @@ function handleMouseUp(): void {
     ? firstRect.bottom - rootRect.top
     : firstRect.top - rootRect.top
   selectionVisible.value = true
-  pendingSelection.value = { text, pageNumber: props.pageNumber, rects }
+  const anchor = collectSelectionAnchor(selection)
+  pendingSelection.value = {
+    text,
+    pageNumber: props.pageNumber,
+    rects,
+    prefixText: anchor.prefixText,
+    suffixText: anchor.suffixText,
+    pageWidth: pageSize.value.width || undefined,
+    pageHeight: pageSize.value.height || undefined,
+  }
   emit('selection', pendingSelection.value)
+}
+
+/** 提取选区前后文锚点：仅取选区起止所在文本节点的相邻字符，供坐标失效时降级匹配 */
+function collectSelectionAnchor(selection: Selection): {
+  prefixText?: string
+  suffixText?: string
+} {
+  if (selection.rangeCount === 0) {
+    return {}
+  }
+  const range = selection.getRangeAt(0)
+  let prefixText = ''
+  let suffixText = ''
+  if (range.startContainer.nodeType === Node.TEXT_NODE) {
+    const data = (range.startContainer as Text).data
+    prefixText = data.slice(Math.max(0, range.startOffset - 40), range.startOffset)
+  }
+  if (range.endContainer.nodeType === Node.TEXT_NODE) {
+    const data = (range.endContainer as Text).data
+    suffixText = data.slice(range.endOffset, range.endOffset + 40)
+  }
+  return {
+    prefixText: prefixText || undefined,
+    suffixText: suffixText || undefined,
+  }
+}
+
+/** 页面事件转归一化点坐标（相对页面表面，0-1） */
+function toNormalizedPoint(event: MouseEvent): NormalizedPoint | null {
+  const pageElement = pageRef.value
+  if (!pageElement) {
+    return null
+  }
+  const rect = pageElement.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) {
+    return null
+  }
+  return {
+    x: clamp01((event.clientX - rect.left) / rect.width),
+    y: clamp01((event.clientY - rect.top) / rect.height),
+  }
+}
+
+function handleSurfaceMouseDown(event: MouseEvent): void {
+  hideSelection()
+  if (!props.activeTool || !rendered.value) {
+    return
+  }
+  const point = toNormalizedPoint(event)
+  if (!point) {
+    return
+  }
+  event.preventDefault()
+  window.getSelection()?.removeAllRanges()
+  drawing.value = true
+  drawStart = point
+  if (props.activeTool === 'AREA') {
+    draftArea.value = { x: point.x, y: point.y, width: 0, height: 0 }
+  } else {
+    draftInk.value = [point]
+  }
+  window.addEventListener('mousemove', handleDrawMove)
+  window.addEventListener('mouseup', handleDrawEnd)
+}
+
+function handleDrawMove(event: MouseEvent): void {
+  if (!drawing.value) {
+    return
+  }
+  const point = toNormalizedPoint(event)
+  if (!point) {
+    return
+  }
+  if (props.activeTool === 'AREA' && drawStart) {
+    draftArea.value = {
+      x: Math.min(drawStart.x, point.x),
+      y: Math.min(drawStart.y, point.y),
+      width: Math.abs(point.x - drawStart.x),
+      height: Math.abs(point.y - drawStart.y),
+    }
+  } else if (props.activeTool === 'INK') {
+    const last = draftInk.value[draftInk.value.length - 1]
+    if (!last || Math.hypot(point.x - last.x, point.y - last.y) > 0.002) {
+      draftInk.value = [...draftInk.value, point]
+    }
+  }
+}
+
+function handleDrawEnd(): void {
+  if (!drawing.value) {
+    return
+  }
+  drawing.value = false
+  window.removeEventListener('mousemove', handleDrawMove)
+  window.removeEventListener('mouseup', handleDrawEnd)
+  if (props.activeTool === 'AREA' && draftArea.value) {
+    const area = draftArea.value
+    draftArea.value = null
+    drawStart = null
+    if (area.width > 0.01 && area.height > 0.01) {
+      emit('drawArea', props.pageNumber, area)
+    }
+    return
+  }
+  if (props.activeTool === 'INK') {
+    const points = draftInk.value
+    draftInk.value = []
+    drawStart = null
+    if (points.length >= 2) {
+      emit('drawInk', props.pageNumber, points)
+    }
+  }
+}
+
+function resetDraft(): void {
+  drawing.value = false
+  draftArea.value = null
+  draftInk.value = []
+  drawStart = null
+  window.removeEventListener('mousemove', handleDrawMove)
+  window.removeEventListener('mouseup', handleDrawEnd)
+}
+
+/**
+ * 坐标缺失批注的降级定位：在文本层按原文锚点匹配，匹配到则生成淡色矩形，
+ * 匹配不到则上报 not-found 由阅读器提示定位失效，绝不伪造位置。
+ */
+function applyAnnotationFallback(): void {
+  const pageElement = pageRef.value
+  const layer = textLayerRef.value
+  if (!rendered.value || !pageElement || !layer) {
+    return
+  }
+  const candidates = props.annotations.filter((annotation) => {
+    if (annotation.pageNumber !== props.pageNumber) {
+      return false
+    }
+    const type = annotation.annotationType ?? 'HIGHLIGHT'
+    if (type === 'NOTE' || type === 'INK') {
+      return false
+    }
+    if (annotation.rects && annotation.rects.length > 0) {
+      return false
+    }
+    return Boolean(annotation.quote)
+  })
+  if (candidates.length === 0) {
+    fallbackRects.value = {}
+    return
+  }
+  const index = buildEvidenceTextIndex(layer)
+  const next: Record<number, NormalizedRect[]> = {}
+  for (const annotation of candidates) {
+    const needle = normalizeEvidenceText(annotation.quote ?? '')
+    if (!needle) {
+      emit('annotationFallback', annotation.id, 'not-found')
+      continue
+    }
+    const matchIndex = index.text.indexOf(needle)
+    if (matchIndex < 0) {
+      emit('annotationFallback', annotation.id, 'not-found')
+      continue
+    }
+    const start = index.chars[matchIndex]
+    const end = index.chars[matchIndex + needle.length - 1]
+    const range = document.createRange()
+    range.setStart(start.node, start.offset)
+    range.setEnd(end.node, end.offset + end.length)
+    const rects = normalizedRectsFromRange(range, pageElement)
+    if (rects.length === 0) {
+      emit('annotationFallback', annotation.id, 'not-found')
+      continue
+    }
+    next[annotation.id] = rects
+    emit('annotationFallback', annotation.id, 'matched')
+  }
+  fallbackRects.value = next
 }
 
 /** 判断鼠标是否落在阅读区滚动条上：点滚动条拖动不算点击空白处 */
@@ -621,6 +914,27 @@ function handleHighlight(color: AnnotationColor): void {
   }
   emit('highlight', color)
   hideSelection()
+}
+
+/** 工具条类型按钮：下划线 / 文字批注 / 便签，由阅读器打开对应类型弹窗 */
+function handleCreate(type: AnnotationType): void {
+  if (!pendingSelection.value) {
+    hideSelection()
+    return
+  }
+  emit('create', type)
+  hideSelection()
+}
+
+/** 批注悬停提示：优先批注内容，其次原文，最后类型名 */
+function annotationTitle(annotation: PaperAnnotation): string {
+  if (annotation.comment) {
+    return annotation.comment
+  }
+  if (annotation.quote) {
+    return annotation.quote
+  }
+  return ANNOTATION_TYPE_LABELS[annotation.annotationType ?? 'HIGHLIGHT'] ?? '批注'
 }
 
 function handleSelectAnnotation(annotation: PaperAnnotation): void {
@@ -794,6 +1108,24 @@ watch(
   },
 )
 
+watch(
+  () => props.activeTool,
+  () => {
+    resetDraft()
+    hideSelection()
+    window.getSelection()?.removeAllRanges()
+  },
+)
+
+watch(
+  () => props.annotations,
+  () => {
+    if (rendered.value) {
+      void nextTick(() => applyAnnotationFallback())
+    }
+  },
+)
+
 onMounted(() => {
   viewportEl = resolveViewportEl()
   document.addEventListener('mousedown', handleDocumentMouseDown)
@@ -817,6 +1149,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   renderToken += 1
   cancelRenderTask()
+  resetDraft()
   window.clearTimeout(translateTimer)
   if (scrollFrame) {
     window.cancelAnimationFrame(scrollFrame)
@@ -840,7 +1173,12 @@ defineExpose({ rootElement: rootRef })
     :style="{ width: `${width}px`, minHeight: rendered ? undefined : `${placeholderHeight}px` }"
     @mouseup="handleMouseUp"
   >
-    <div ref="pageRef" class="page-surface" @mousedown="hideSelection">
+    <div
+      ref="pageRef"
+      class="page-surface"
+      :class="{ 'is-drawing': !!activeTool }"
+      @mousedown="handleSurfaceMouseDown"
+    >
       <canvas ref="canvasRef" class="pdf-canvas-layer" />
       <div class="pdf-annotation-layer">
         <button
@@ -848,11 +1186,53 @@ defineExpose({ rootElement: rootRef })
           :key="item.key"
           type="button"
           class="pdf-highlight"
+          :class="[`is-${item.kind}`, { 'is-fallback': item.isFallback }]"
           :style="item.style"
-          :title="item.annotation.comment || item.annotation.quote || '批注'"
+          :title="annotationTitle(item.annotation)"
           @click="handleSelectAnnotation(item.annotation)"
         />
       </div>
+      <svg
+        v-if="inkPaths.length"
+        class="pdf-ink-layer"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <template v-for="item in inkPaths" :key="item.key">
+          <polyline
+            v-for="(line, index) in item.lines"
+            :key="`${item.key}-${index}`"
+            :points="line"
+            fill="none"
+            :stroke="item.color"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            vector-effect="non-scaling-stroke"
+            class="pdf-ink-stroke"
+            @click="handleSelectAnnotation(item.annotation)"
+          />
+        </template>
+      </svg>
+      <div v-if="draftArea" class="pdf-draft-area" :style="evidenceRectStyle(draftArea)" />
+      <svg
+        v-if="draftInk.length > 1"
+        class="pdf-ink-layer is-draft"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <polyline
+          :points="draftInkPoints"
+          fill="none"
+          stroke="#f0b429"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          vector-effect="non-scaling-stroke"
+        />
+      </svg>
       <div ref="textLayerRef" class="pdf-text-layer" />
       <div v-if="evidenceRects.length" class="pdf-evidence-layer" aria-hidden="true">
         <div
@@ -879,6 +1259,7 @@ defineExpose({ rootElement: rootRef })
       :below="selectionBelow"
       @action="handleToolbarAction"
       @highlight="handleHighlight"
+      @create="handleCreate"
       @close="hideSelection"
     />
 
@@ -938,6 +1319,43 @@ defineExpose({ rootElement: rootRef })
 
 .pdf-highlight:hover {
   filter: saturate(1.4) brightness(0.96);
+}
+
+/* 下划线不填充底色，仅保留底部描边 */
+.pdf-highlight.is-underline {
+  border-radius: 0;
+}
+
+/* 文本锚点降级定位：虚线描边提示非精确坐标 */
+.pdf-highlight.is-fallback {
+  outline: 1px dashed rgba(240, 180, 41, 0.85);
+  outline-offset: 1px;
+}
+
+.page-surface.is-drawing {
+  cursor: crosshair;
+  user-select: none;
+}
+
+.pdf-draft-area {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  background-color: rgba(240, 180, 41, 0.18);
+  border: 1.5px dashed #f0b429;
+}
+
+.pdf-ink-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.pdf-ink-stroke {
+  pointer-events: stroke;
+  cursor: pointer;
 }
 
 /*

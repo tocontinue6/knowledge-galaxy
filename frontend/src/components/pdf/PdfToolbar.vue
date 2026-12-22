@@ -9,15 +9,18 @@ interface Props {
   pageNumber: number
   pageCount: number
   zoom: number
+  /** 当前批注绘制工具：区域框选 / 墨迹，null 表示未进入绘制模式 */
+  activeTool?: 'AREA' | 'INK' | null
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { activeTool: null })
 
 const emit = defineEmits<{
   goto: [pageNumber: number]
   zoomIn: []
   zoomOut: []
   fitWidth: []
+  toggleTool: [tool: 'AREA' | 'INK']
 }>()
 
 const pageInput = ref(String(props.pageNumber))
@@ -64,6 +67,27 @@ function commitGoto(): void {
       <span class="zoom-value">{{ Math.round(zoom * 100) }}%</span>
       <button type="button" class="zoom-button" title="放大" @click="emit('zoomIn')">+</button>
       <button type="button" class="fit-button" @click="emit('fitWidth')">适宽</button>
+    </div>
+
+    <div class="draw-group" data-feature="reader.annotation.tools">
+      <button
+        type="button"
+        class="tool-button"
+        :class="{ 'is-active': activeTool === 'AREA' }"
+        title="在页面上拖拽框选区域"
+        @click="emit('toggleTool', 'AREA')"
+      >
+        区域框选
+      </button>
+      <button
+        type="button"
+        class="tool-button"
+        :class="{ 'is-active': activeTool === 'INK' }"
+        title="在页面上按住拖动绘制墨迹"
+        @click="emit('toggleTool', 'INK')"
+      >
+        墨迹
+      </button>
     </div>
   </div>
 </template>
@@ -158,5 +182,38 @@ function commitGoto(): void {
 .fit-button:hover {
   color: var(--color-text-primary);
   background-color: rgba(255, 255, 255, 0.8);
+}
+
+.draw-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tool-button {
+  padding: 3px 8px;
+  font-family: inherit;
+  font-size: 11px;
+  color: #5f584a;
+  white-space: nowrap;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid rgba(28, 32, 38, 0.12);
+  border-radius: 6px;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.tool-button:hover {
+  color: var(--color-text-primary);
+  background-color: rgba(255, 255, 255, 0.8);
+}
+
+.tool-button.is-active {
+  color: #14130f;
+  background-color: #fff;
+  border-color: rgba(28, 32, 38, 0.4);
 }
 </style>

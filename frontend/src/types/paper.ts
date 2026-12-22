@@ -75,6 +75,8 @@ export interface GlobalPaperItem {
   parseStatus: PaperParseStatus
   pageCount: number | null
   projectCount: number
+  /** 元数据来源：ZOTERO 表示从 Zotero 导入 */
+  metadataSource?: string | null
   createdAt: string
 }
 

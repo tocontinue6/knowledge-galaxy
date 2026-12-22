@@ -7,6 +7,8 @@ import com.researchos.file.mapper.FileMapper;
 import com.researchos.papergraph.PaperGraphDraftService;
 import com.researchos.projectgraph.service.ProjectGraphBuildService;
 import com.researchos.graph.projection.GraphBackfillService;
+import com.researchos.integration.zotero.service.ZoteroImportService;
+import com.researchos.integration.zotero.service.ZoteroSyncService;
 import com.researchos.knowledge.KnowledgeExtractionService;
 import com.researchos.links.DocumentLinkService;
 import com.researchos.literature.Paper;
@@ -49,6 +51,8 @@ public class TaskWorker {
     private final GraphBackfillService graphBackfillService;
     private final NotificationService notificationService;
     private final CrossPaperMatchService crossPaperMatchService;
+    private final ZoteroImportService zoteroImportService;
+    private final ZoteroSyncService zoteroSyncService;
 
     public TaskWorker(TaskService taskService, FileMapper fileMapper, PaperMapper paperMapper,
                       PdfParsePipeline parsePipeline,
@@ -62,7 +66,9 @@ public class TaskWorker {
                       DocumentLinkService linkService, DocxParsePipeline docxParsePipeline,
                       GraphBackfillService graphBackfillService,
                       NotificationService notificationService,
-                      CrossPaperMatchService crossPaperMatchService) {
+                      CrossPaperMatchService crossPaperMatchService,
+                      ZoteroImportService zoteroImportService,
+                      ZoteroSyncService zoteroSyncService) {
         this.taskService = taskService;
         this.fileMapper = fileMapper;
         this.paperMapper = paperMapper;
@@ -79,6 +85,8 @@ public class TaskWorker {
         this.graphBackfillService = graphBackfillService;
         this.notificationService = notificationService;
         this.crossPaperMatchService = crossPaperMatchService;
+        this.zoteroImportService = zoteroImportService;
+        this.zoteroSyncService = zoteroSyncService;
     }
 
     @Scheduled(fixedDelayString = "${app.task.poll-interval-ms:1500}", initialDelay = 3000)
@@ -122,6 +130,10 @@ public class TaskWorker {
                 collectLinks(task);
             } else if ("GRAPH_PROJECTION_BACKFILL".equals(task.getTaskType())) {
                 graphBackfillService.execute(task);
+            } else if ("ZOTERO_IMPORT".equals(task.getTaskType())) {
+                zoteroImportService.execute(task);
+            } else if ("ZOTERO_SYNC".equals(task.getTaskType())) {
+                zoteroSyncService.execute(task);
             } else {
                 taskService.markFailed(task.getId(), "未知任务类型：" + task.getTaskType());
             }

@@ -6,6 +6,7 @@ import type { UploadFile } from 'element-plus'
 import { importBatch } from '@/api/import'
 import type { BatchImportResult, BatchImportType } from '@/api/import'
 import { isApiError } from '@/request/error'
+import ZoteroImportPanel from '@/components/import/ZoteroImportPanel.vue'
 
 const route = useRoute()
 
@@ -36,6 +37,9 @@ const TEMPLATES: Record<BatchImportType, Record<ImportFormat, string>> = {
 }
 
 const projectId = computed(() => Number(route.params.id ?? 0))
+
+/** 导入方式：批量导入（CSV/JSON）或从 Zotero 导入 */
+const activeTab = ref<'BATCH' | 'ZOTERO'>('BATCH')
 
 const type = ref<BatchImportType>('PAPER')
 const format = ref<ImportFormat>('CSV')
@@ -120,12 +124,34 @@ async function handleSubmit(): Promise<void> {
 <template>
   <section class="import-page">
     <header class="page-header">
-      <h2 class="page-title">批量导入</h2>
+      <h2 class="page-title">导入文献</h2>
       <p class="page-desc">
-        支持论文元数据与参考文献的 CSV / JSON 批量导入。每行独立校验，重复与错误行不会阻断其它行，导入后会返回逐行回执。
+        支持论文元数据与参考文献的 CSV / JSON 批量导入，也可从已连接的 Zotero 文献库浏览并选择论文导入当前项目。
       </p>
     </header>
 
+    <div class="import-tabs" data-feature="import.tabs">
+      <button
+        type="button"
+        class="import-tab"
+        :class="{ 'is-active': activeTab === 'BATCH' }"
+        data-feature="import.tab.batch"
+        @click="activeTab = 'BATCH'"
+      >
+        批量导入
+      </button>
+      <button
+        type="button"
+        class="import-tab"
+        :class="{ 'is-active': activeTab === 'ZOTERO' }"
+        data-feature="import.tab.zotero"
+        @click="activeTab = 'ZOTERO'"
+      >
+        从 Zotero 导入
+      </button>
+    </div>
+
+    <template v-if="activeTab === 'BATCH'">
     <div class="toolbar">
       <span class="project-label">项目 #{{ projectId }}</span>
       <span class="limit-hint">单次最多 500 行 · 内容不超过 2MB</span>
@@ -210,6 +236,17 @@ async function handleSubmit(): Promise<void> {
         </el-table-column>
       </el-table>
     </el-card>
+    </template>
+
+    <el-card v-else shadow="never" class="import-card" data-feature="zotero.import.card">
+      <template #header>
+        <div class="result-header">
+          <span>从 Zotero 导入</span>
+          <span class="total">项目 #{{ projectId }}</span>
+        </div>
+      </template>
+      <ZoteroImportPanel :project-id="projectId" />
+    </el-card>
   </section>
 </template>
 
@@ -230,6 +267,42 @@ async function handleSubmit(): Promise<void> {
   margin: 0;
   font-size: var(--font-size-sm);
   color: var(--color-text-tertiary);
+}
+
+.import-tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  background-color: var(--color-bg-page);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.import-tab {
+  padding: 6px 14px;
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.import-tab:hover {
+  color: var(--color-primary);
+  background-color: var(--color-bg-surface);
+}
+
+.import-tab.is-active {
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+  background-color: var(--color-bg-surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
 }
 
 .toolbar {

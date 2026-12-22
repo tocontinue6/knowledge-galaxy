@@ -1,6 +1,7 @@
 import { http } from '@/request/http'
 import type {
   AnnotationCreatePayload,
+  AnnotationQuery,
   AnnotationUpdatePayload,
   PaperAnnotation,
   PaperAssistPayload,
@@ -16,19 +17,28 @@ import type {
   PaperReferenceItem,
 } from '@/types/literature-extra'
 
-/** 批注列表：不传 pageNumber 返回该文献下当前用户的全部批注 */
+/** 批注列表：不传 pageNumber 返回该文献下当前用户的全部批注，可按类型、来源、标签过滤 */
 export function fetchPaperAnnotations(
   paperId: number,
-  pageNumber?: number,
+  query: AnnotationQuery = {},
 ): Promise<PaperAnnotation[]> {
   const params: Record<string, unknown> = {}
-  if (pageNumber) {
-    params.pageNumber = pageNumber
+  if (query.pageNumber) {
+    params.pageNumber = query.pageNumber
+  }
+  if (query.type) {
+    params.type = query.type
+  }
+  if (query.source) {
+    params.source = query.source
+  }
+  if (query.tag) {
+    params.tag = query.tag
   }
   return http.get<PaperAnnotation[]>(`/v1/papers/${paperId}/annotations`, params)
 }
 
-/** 新增高亮批注 */
+/** 新增批注（六类：高亮/下划线/文字批注/便签/区域框选/墨迹） */
 export function createPaperAnnotation(
   paperId: number,
   payload: AnnotationCreatePayload,
@@ -36,7 +46,7 @@ export function createPaperAnnotation(
   return http.post<PaperAnnotation>(`/v1/papers/${paperId}/annotations`, payload)
 }
 
-/** 修改批注内容与颜色 */
+/** 修改批注内容、颜色与标签 */
 export function updatePaperAnnotation(
   annotationId: number,
   payload: AnnotationUpdatePayload,

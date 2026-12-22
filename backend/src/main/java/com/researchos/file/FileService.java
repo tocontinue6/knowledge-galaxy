@@ -135,6 +135,62 @@ public class FileService {
                 task.getId(), false);
     }
 
+    /**
+     * 由外部来源（如 Zotero 附件）写入 PDF 字节：复用上传的魔数校验、同项目哈希去重与落盘流程。
+     * 返回同 checksum 的已有文件或新落盘文件；解析任务由调用方按文件状态决定是否创建。
+     */
+    public StoredFile storePdfBytes(Long projectId, Long userId, String fileName, byte[] bytes) {
+        if (bytes == null || bytes.length == 0 || !hasPdfMagic(bytes)) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "附件不是有效的 PDF 文件");
+        }
+        long maxBytes = storageProperties.getUploadMaxSizeMb() * 1024 * 1024;
+        if (bytes.length > maxBytes) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION,
+                    "文件大小超过 " + storageProperties.getUploadMaxSizeMb() + "MB 限制");
+        }
+        String checksum = sha256(bytes);
+        List<StoredFile> duplicated = fileMapper.selectList(new LambdaQueryWrapper<StoredFile>()
+                .eq(StoredFile::getProjectId, projectId)
+                .eq(StoredFile::getChecksum, checksum)
+                .eq(StoredFile::getDeleted, 0L)
+                .ne(StoredFile::getProcessStatus, "FAILED")
+                .last("LIMIT 1"));
+        if (!duplicated.isEmpty()) {
+            return duplicated.get(0);
+        }
+        String originalName = sanitizeFileName(
+                fileName == null || fileName.isBlank() ? "zotero-attachment.pdf" : fileName);
+        if (!originalName.toLowerCase().endsWith(".pdf")) {
+            originalName = originalName + ".pdf";
+        }
+        if (originalName.length() > 255) {
+            originalName = originalName.substring(originalName.length() - 255);
+        }
+        String storageKey = "projects/" + projectId + "/files/"
+                + UUID.randomUUID().toString().replace("-", "") + ".pdf";
+        StoredFile record = new StoredFile();
+        record.setProjectId(projectId);
+        record.setFolderId(0L);
+        record.setFileName(originalName);
+        record.setFileType("PDF");
+        record.setFileSize((long) bytes.length);
+        record.setStorageKey(storageKey);
+        record.setChecksum(checksum);
+        record.setProcessStatus("UPLOADING");
+        record.setCreatedBy(userId);
+        record.setUpdatedBy(userId);
+        fileMapper.insert(record);
+        try {
+            storageService.store(storageKey, new ByteArrayInputStream(bytes));
+        } catch (RuntimeException ex) {
+            log.error("外部附件落盘失败 fileId={}", record.getId(), ex);
+            updateStatus(record.getId(), "FAILED", "文件保存失败：" + ex.getMessage());
+            throw new BusinessException(ResultCode.FILE_PROCESS_FAILED, "文件保存失败");
+        }
+        updateStatus(record.getId(), "UPLOADED", null);
+        return fileMapper.selectById(record.getId());
+    }
+
     public PageResult<FileResponse> list(Long projectId, Long userId, String roleCode,
                                          Long folderId, String keyword, int pageNum, int pageSize) {
         accessGuard.require(projectId, userId, roleCode);

@@ -71,7 +71,9 @@ public class AuthService {
 
     public AuthResponse login(LoginRequest request) {
         SysUser user = findByEmail(normalizeEmail(request.email()));
-        if (user == null || !passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+        // Zotero 首次登录自动创建的账号无密码，禁止用密码登录
+        if (user == null || user.getPasswordHash() == null || user.getPasswordHash().isBlank()
+                || !passwordEncoder.matches(request.password(), user.getPasswordHash())) {
             throw new BusinessException(ResultCode.AUTH_INVALID_CREDENTIALS);
         }
         if (!"ACTIVE".equals(user.getStatus())) {
@@ -130,6 +132,18 @@ public class AuthService {
             throw new BusinessException(ResultCode.AUTH_REQUIRED, "账号不存在或已注销");
         }
         return toProfile(user);
+    }
+
+    /** 第三方登录（Zotero 等）换取令牌：复用统一签发与刷新令牌机制 */
+    public AuthResponse issueTokensForUser(Long userId) {
+        SysUser user = findById(userId);
+        if (user == null) {
+            throw new BusinessException(ResultCode.AUTH_REQUIRED, "账号不存在或已注销");
+        }
+        if (!"ACTIVE".equals(user.getStatus())) {
+            throw new BusinessException(ResultCode.ACCOUNT_DISABLED);
+        }
+        return issueTokens(user);
     }
 
     /**

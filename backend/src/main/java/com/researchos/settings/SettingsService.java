@@ -12,6 +12,7 @@ import com.researchos.model.ModelProperties;
 import com.researchos.settings.dto.ChangePasswordRequest;
 import com.researchos.settings.dto.ExportSummaryResponse;
 import com.researchos.settings.dto.ModelSettingsResponse;
+import com.researchos.settings.dto.SetLoginEmailRequest;
 import com.researchos.settings.dto.SettingsProfileResponse;
 import com.researchos.settings.dto.TaskCleanupResponse;
 import com.researchos.settings.dto.UpdateProfileRequest;
@@ -82,18 +83,49 @@ public class SettingsService {
 
     public void changePassword(Long userId, ChangePasswordRequest request) {
         SysUser user = requireUser(userId);
-        if (!passwordEncoder.matches(request.oldPassword(), user.getPasswordHash())) {
-            throw new BusinessException(ResultCode.AUTH_INVALID_CREDENTIALS, "原密码错误");
-        }
-        if (request.oldPassword().equals(request.newPassword())) {
-            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "新密码不能与原密码相同");
+        String currentHash = user.getPasswordHash();
+        boolean hasPassword = currentHash != null && !currentHash.isBlank();
+        if (hasPassword) {
+            if (request.oldPassword() == null
+                    || !passwordEncoder.matches(request.oldPassword(), currentHash)) {
+                throw new BusinessException(ResultCode.AUTH_INVALID_CREDENTIALS, "原密码错误");
+            }
+            if (request.oldPassword().equals(request.newPassword())) {
+                throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "新密码不能与原密码相同");
+            }
         }
         SysUser patch = new SysUser();
         patch.setId(userId);
         patch.setPasswordHash(passwordEncoder.encode(request.newPassword()));
         patch.setUpdatedBy(userId);
         userMapper.updateById(patch);
-        auditService.record(userId, "PASSWORD_CHANGE", "USER", userId, Map.of("result", "success"));
+        auditService.record(userId, "PASSWORD_CHANGE", "USER", userId,
+                Map.of("result", "success", "firstSet", !hasPassword));
+    }
+
+    /**
+     * 补设登录邮箱：仅当前无邮箱的账号（Zotero 首次登录自动创建）可设置一次，
+     * 便于用户后续用邮箱+密码登录并满足解绑 Zotero 登录的保护条件。
+     */
+    public void setLoginEmail(Long userId, SetLoginEmailRequest request) {
+        SysUser user = requireUser(userId);
+        if (user.getEmail() != null && !user.getEmail().isBlank()) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "当前账号已设置登录邮箱，不支持直接修改");
+        }
+        String email = request.email().trim().toLowerCase();
+        Long exists = userMapper.selectCount(new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getEmail, email)
+                .ne(SysUser::getId, userId)
+                .eq(SysUser::getDeleted, 0L));
+        if (exists != null && exists > 0) {
+            throw new BusinessException(ResultCode.STATE_CONFLICT, "该邮箱已被其他账号使用");
+        }
+        SysUser patch = new SysUser();
+        patch.setId(userId);
+        patch.setEmail(email);
+        patch.setUpdatedBy(userId);
+        userMapper.updateById(patch);
+        auditService.record(userId, "LOGIN_EMAIL_SET", "USER", userId, Map.of("email", email));
     }
 
     public ModelSettingsResponse model() {

@@ -1,7 +1,14 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import * as authApi from '@/api/auth'
-import type { AuthTokens, LoginPayload, RegisterPayload, UserProfile, UserRole } from '@/types/auth'
+import type {
+  AuthTokens,
+  EmailCodeLoginPayload,
+  LoginPayload,
+  RegisterPayload,
+  UserProfile,
+  UserRole,
+} from '@/types/auth'
 
 const TOKEN_KEY = 'researchos.access-token'
 const REFRESH_TOKEN_KEY = 'researchos.refresh-token'
@@ -74,6 +81,21 @@ export const useSessionStore = defineStore('session', () => {
     applyAuthTokens(await authApi.register(payload))
   }
 
+  /** Zotero 登录回调：用一次性 code 换取令牌并写入会话 */
+  async function loginWithZotero(code: string): Promise<void> {
+    applyAuthTokens(await authApi.exchangeZoteroLoginCode(code))
+  }
+
+  /** 邮箱验证码登录：验证通过后直接写入会话 */
+  async function loginWithEmailCode(payload: EmailCodeLoginPayload): Promise<void> {
+    applyAuthTokens(await authApi.loginWithEmailCode(payload))
+  }
+
+  /** Google / GitHub 登录回调：用一次性 code 换取令牌并写入会话 */
+  async function loginWithOAuthCode(code: string): Promise<void> {
+    applyAuthTokens(await authApi.exchangeOAuthLoginCode(code))
+  }
+
   /** 登出：服务端失败也要清理本地状态，避免残留半登录态 */
   async function logout(): Promise<void> {
     const currentRefreshToken = refreshTokenState.value
@@ -115,6 +137,9 @@ export const useSessionStore = defineStore('session', () => {
     isAuthenticated,
     login,
     register,
+    loginWithZotero,
+    loginWithEmailCode,
+    loginWithOAuthCode,
     logout,
     restore,
     applyUser,

@@ -184,7 +184,22 @@ function openCompare(): void {
           @selection-change="handleSelectionChange"
         >
           <el-table-column type="selection" width="48" :selectable="canSelectRow" fixed />
-          <el-table-column prop="title" label="标题" min-width="240" show-overflow-tooltip />
+          <el-table-column label="标题" min-width="240" show-overflow-tooltip>
+            <template #default="{ row }">
+              <div class="title-cell">
+                <span class="title-text">{{ row.title }}</span>
+                <el-tag
+                  v-if="row.metadataSource === 'ZOTERO'"
+                  size="small"
+                  type="success"
+                  effect="plain"
+                  data-feature="paper.source.zotero"
+                >
+                  Zotero
+                </el-tag>
+              </div>
+            </template>
+          </el-table-column>
           <el-table-column label="作者" min-width="140" show-overflow-tooltip>
             <template #default="{ row }">{{ joinAuthors(row.authors) }}</template>
           </el-table-column>
@@ -259,6 +274,19 @@ function openCompare(): void {
   justify-content: space-between;
   gap: var(--space-4);
   margin-bottom: var(--space-5);
+}
+
+.title-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .page-title {

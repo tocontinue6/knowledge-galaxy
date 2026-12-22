@@ -45,6 +45,18 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/auth/ForgotPasswordView.vue'),
         meta: { title: '找回密码', public: true },
       },
+      {
+        path: 'zotero/callback',
+        name: 'auth-zotero-callback',
+        component: () => import('@/views/auth/ZoteroCallbackView.vue'),
+        meta: { title: 'Zotero 登录', public: true },
+      },
+      {
+        path: 'oauth/callback',
+        name: 'auth-oauth-callback',
+        component: () => import('@/views/auth/ZoteroCallbackView.vue'),
+        meta: { title: '第三方登录', public: true },
+      },
     ],
   },
   {

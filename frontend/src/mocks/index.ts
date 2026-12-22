@@ -107,6 +107,42 @@ const MOCK_ROUTES: Record<string, MockHandler> = {
   'POST /v1/auth/refresh': (request) => refreshMock(request.data),
   'POST /v1/auth/logout': (request) => logoutMock(request.data),
   'GET /v1/users/me': () => currentUserMock(),
+  // Zotero 集成：离线演示模式返回空连接与登录方式，授权类入口明确提示需真实后端
+  'GET /v1/zotero/connections': () => ({ connections: [], devApiKeyEnabled: false }),
+  'GET /v1/auth/zotero/identities': () => ({ identities: [], hasPassword: true, hasEmail: true }),
+  // 第三方登录：离线演示模式仅邮箱密码可用，其余入口关闭
+  'GET /v1/auth/providers': () => ({
+    password: true,
+    emailCode: false,
+    zotero: false,
+    google: false,
+    github: false,
+  }),
+  'GET /v1/auth/identities': () => ({ identities: [], hasPassword: true, hasEmail: true }),
+  'POST /v1/auth/oauth/google/bind': () => zoteroMockUnsupported(),
+  'POST /v1/auth/oauth/github/bind': () => zoteroMockUnsupported(),
+  'GET /v1/auth/oauth/google/authorize': () => zoteroMockUnsupported(),
+  'GET /v1/auth/oauth/github/authorize': () => zoteroMockUnsupported(),
+  'POST /v1/auth/oauth/exchange': () => zoteroMockUnsupported(),
+  'DELETE /v1/auth/identities/GOOGLE': () => zoteroMockUnsupported(),
+  'DELETE /v1/auth/identities/GITHUB': () => zoteroMockUnsupported(),
+  'GET /v1/auth/zotero/authorize': () => zoteroMockUnsupported(),
+  'POST /v1/auth/zotero/exchange': () => zoteroMockUnsupported(),
+  'POST /v1/auth/zotero/bind': () => zoteroMockUnsupported(),
+  'DELETE /v1/auth/zotero/bind': () => zoteroMockUnsupported(),
+  'POST /v1/zotero/connections/authorize': () => zoteroMockUnsupported(),
+  'POST /v1/zotero/connections/api-key': () => zoteroMockUnsupported(),
+}
+
+/** 离线演示模式不支持真实 Zotero OAuth 授权，给出明确可读提示 */
+function zoteroMockUnsupported(): never {
+  throw new ApiError({
+    code: ResultCode.BUSINESS_RULE_VIOLATION,
+    message: '离线演示模式不支持 Zotero 授权，请连接真实后端服务后使用',
+    status: 422,
+    traceId: createTraceId(),
+    data: null,
+  })
 }
 
 /** 路径参数路由：各方法的前缀均做完整锚定，匹配顺序不影响结果 */

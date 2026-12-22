@@ -37,7 +37,7 @@ public interface ProjectPaperMapper extends BaseMapper<ProjectPaper> {
      * 孤儿文献（全部关联被解除）对创建者仍然可见，否则会永久失联。
      */
     @Select("SELECT p.id, p.title, p.authors, p.publication_year, p.journal, p.parse_status, p.page_count, "
-            + "p.created_at, "
+            + "p.metadata_source, p.created_at, "
             + "(SELECT COUNT(*) FROM biz_project_paper pp2 "
             + " JOIN biz_project pr2 ON pr2.id = pp2.project_id AND pr2.deleted = 0 "
             + " WHERE pp2.paper_id = p.id AND pp2.deleted = 0 "

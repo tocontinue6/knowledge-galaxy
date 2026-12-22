@@ -93,6 +93,42 @@ app:
     code-ttl-minutes: ${MAIL_CODE_TTL_MINUTES:10}
     resend-seconds: ${MAIL_RESEND_SECONDS:60}
     max-attempts: ${MAIL_MAX_ATTEMPTS:5}
+  # 第三方 OAuth2 登录（Google / GitHub）：未配置凭证不阻塞启动，仅对应入口提示不可用；端点地址可覆盖用于本地 Mock 自检
+  oauth2:
+    state-ttl-seconds: ${OAUTH2_STATE_TTL_SECONDS:600}
+    http-timeout-ms: ${OAUTH2_HTTP_TIMEOUT_MS:15000}
+    frontend-base-url: ${OAUTH2_FRONTEND_BASE_URL:${ZOTERO_FRONTEND_BASE_URL:http://localhost:5173}}
+    google:
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+      authorize-url: ${GOOGLE_AUTHORIZE_URL:https://accounts.google.com/o/oauth2/v2/auth}
+      token-url: ${GOOGLE_TOKEN_URL:https://oauth2.googleapis.com/token}
+      userinfo-url: ${GOOGLE_USERINFO_URL:https://openidconnect.googleapis.com/v1/userinfo}
+      redirect-uri: ${GOOGLE_REDIRECT_URI:http://localhost:8080/api/v1/auth/oauth/google/callback}
+      scope: ${GOOGLE_SCOPE:openid email profile}
+    github:
+      client-id: ${GITHUB_CLIENT_ID:}
+      client-secret: ${GITHUB_CLIENT_SECRET:}
+      authorize-url: ${GITHUB_AUTHORIZE_URL:https://github.com/login/oauth/authorize}
+      token-url: ${GITHUB_TOKEN_URL:https://github.com/login/oauth/access_token}
+      userinfo-url: ${GITHUB_USERINFO_URL:https://api.github.com/user}
+      emails-url: ${GITHUB_EMAILS_URL:https://api.github.com/user/emails}
+      redirect-uri: ${GITHUB_REDIRECT_URI:http://localhost:8080/api/v1/auth/oauth/github/callback}
+      scope: ${GITHUB_SCOPE:read:user user:email}
+  # Zotero 集成：OAuth 1.0a 凭证、回调地址与 Web API 基址；未配置凭证不阻塞启动，仅相关入口提示不可用
+  zotero:
+    client-key: ${ZOTERO_CLIENT_KEY:}
+    client-secret: ${ZOTERO_CLIENT_SECRET:}
+    oauth-callback-url: ${ZOTERO_OAUTH_CALLBACK_URL:http://localhost:8080/api/v1/zotero/oauth/callback}
+    oauth-base-url: ${ZOTERO_OAUTH_BASE_URL:https://www.zotero.org}
+    api-base-url: ${ZOTERO_API_BASE_URL:https://api.zotero.org}
+    frontend-base-url: ${ZOTERO_FRONTEND_BASE_URL:http://localhost:5173}
+    # 开发/测试期手动 API Key 联调开关，prod 强制忽略
+    dev-api-key-enabled: ${ZOTERO_DEV_API_KEY_ENABLED:false}
+    oauth-state-ttl-seconds: ${ZOTERO_OAUTH_STATE_TTL_SECONDS:600}
+    http-timeout-ms: ${ZOTERO_HTTP_TIMEOUT_MS:15000}
+    import-batch-size: ${ZOTERO_IMPORT_BATCH_SIZE:25}
+    max-pdf-size-mb: ${ZOTERO_MAX_PDF_SIZE_MB:50}
   # 向量检索：local 使用数据库内向量扫描（带扫描上限）；qdrant 使用外部向量库，不可用时自动回退
   vector:
     provider: ${VECTOR_PROVIDER:local}

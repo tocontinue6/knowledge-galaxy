@@ -265,6 +265,62 @@ public class TaskService {
         return task;
     }
 
+    /**
+     * Zotero 导入任务：businessId = biz_zotero_import_job.id；
+     * 同一批次存在进行中任务时复用，项目级并发由导入服务在创建批次时拦截。
+     */
+    public TaskRecord createZoteroImportTask(Long projectId, Long userId, Long jobId) {
+        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "ZOTERO_IMPORT")
+                .eq(TaskRecord::getBusinessId, jobId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS)
+                .last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setTaskType("ZOTERO_IMPORT");
+        task.setBusinessId(jobId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(1);
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("Zotero 导入任务已创建 taskId={} jobId={} projectId={}", task.getId(), jobId, projectId);
+        return task;
+    }
+
+    /** Zotero 同步任务：businessId = biz_user_integration.id；同一连接存在进行中任务时复用 */
+    public TaskRecord createZoteroSyncTask(Long userId, Long integrationId) {
+        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "ZOTERO_SYNC")
+                .eq(TaskRecord::getBusinessId, integrationId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS)
+                .last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setTaskType("ZOTERO_SYNC");
+        task.setBusinessId(integrationId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(1);
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("Zotero 同步任务已创建 taskId={} integrationId={}", task.getId(), integrationId);
+        return task;
+    }
+
     /** 当前项目是否存在进行中的项目图谱构建任务 */
     public boolean hasActiveProjectGraphBuild(Long projectId) {
         Long count = taskMapper.selectCount(new LambdaQueryWrapper<TaskRecord>()

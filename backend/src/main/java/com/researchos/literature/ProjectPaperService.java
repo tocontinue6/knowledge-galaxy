@@ -144,7 +144,7 @@ public class ProjectPaperService {
         List<GlobalPaperItem> records = page.getRecords().stream()
                 .map(row -> new GlobalPaperItem(row.getId(), row.getTitle(), toList(row.getAuthors()),
                         row.getPublicationYear(), row.getJournal(), row.getParseStatus(), row.getPageCount(),
-                        row.getProjectCount(), row.getCreatedAt()))
+                        row.getProjectCount(), row.getMetadataSource(), row.getCreatedAt()))
                 .toList();
         return new PageResult<>(records, page.getTotal(), safePageNum, safePageSize);
     }

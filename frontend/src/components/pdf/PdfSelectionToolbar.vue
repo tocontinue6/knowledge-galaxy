@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { AnnotationColor, SelectionToolbarAction } from '@/types/annotation'
+import type { AnnotationColor, AnnotationType, SelectionToolbarAction } from '@/types/annotation'
 import { ANNOTATION_COLORS } from '@/types/annotation'
 
-/** 选中文本后的浮动工具条：先选颜色直接高亮，再提供 AI 动作 */
+/** 选中文本后的浮动工具条：先选颜色直接高亮，再选择批注类型与 AI 动作 */
 interface Props {
   visible: boolean
   left: number
@@ -16,6 +16,7 @@ const props = withDefaults(defineProps<Props>(), { below: false })
 const emit = defineEmits<{
   action: [action: SelectionToolbarAction]
   highlight: [color: AnnotationColor]
+  create: [type: AnnotationType]
   close: []
 }>()
 
@@ -26,7 +27,14 @@ const ACTIONS: ReadonlyArray<{ label: string; action: SelectionToolbarAction }> 
   { label: '存为知识', action: 'SAVE' },
 ]
 
-/** 工具条只展示七种彩色标注，墨色/灰色保留给批注弹窗的高级选择 */
+/** 选区工具条可直接发起的批注类型（区域框选与墨迹由页面工具进入） */
+const CREATE_TYPES: ReadonlyArray<{ label: string; title: string; type: AnnotationType }> = [
+  { label: '下划线', title: '创建下划线批注', type: 'UNDERLINE' },
+  { label: '文字批注', title: '创建文字批注', type: 'TEXT' },
+  { label: '便签', title: '创建便签', type: 'NOTE' },
+]
+
+/** 工具条只展示七种彩色标注，墨色/灰色与 Zotero 色保留给批注弹窗的高级选择 */
 const SWATCHES = ANNOTATION_COLORS.slice(0, 7)
 </script>
 
@@ -48,6 +56,20 @@ const SWATCHES = ANNOTATION_COLORS.slice(0, 7)
         :title="`${swatch.label}高亮`"
         @click.stop="emit('highlight', swatch.value)"
       />
+    </div>
+    <span class="toolbar-divider"></span>
+    <div class="actions">
+      <button
+        v-for="item in CREATE_TYPES"
+        :key="item.type"
+        type="button"
+        class="action"
+        :title="item.title"
+        :data-feature="`reader.annotation.${item.type.toLowerCase()}`"
+        @click.stop="emit('create', item.type)"
+      >
+        {{ item.label }}
+      </button>
     </div>
     <span class="toolbar-divider"></span>
     <div class="actions">

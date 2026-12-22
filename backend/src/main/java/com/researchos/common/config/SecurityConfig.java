@@ -47,6 +47,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/auth/**").permitAll()
                         // 支付宝异步通知由支付宝服务器回调，需匿名访问，内部通过 RSA2 验签保证可信
                         .requestMatchers("/api/v1/payment/alipay/notify").permitAll()
+                        // Zotero OAuth 统一回调（登录/连接/绑定共用），匿名访问，内部校验一次性 state
+                        .requestMatchers("/api/v1/zotero/oauth/callback").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .anyRequest().authenticated())

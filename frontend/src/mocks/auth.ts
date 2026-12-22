@@ -81,7 +81,7 @@ export function loginMock(data: unknown): AuthTokens {
   if (!email || !password) {
     raiseError(ResultCode.PARAM_VALIDATION_FAILED, '邮箱和密码不能为空', 400)
   }
-  const user = users.find((item) => item.email.toLowerCase() === email)
+  const user = users.find((item) => (item.email ?? '').toLowerCase() === email)
   if (!user || user.password !== password) {
     raiseError(ResultCode.AUTH_INVALID_CREDENTIALS, '邮箱或密码错误', 401)
   }
@@ -103,7 +103,7 @@ export function registerMock(data: unknown): AuthTokens {
   if (password.length < PASSWORD_MIN_LENGTH) {
     raiseError(ResultCode.PARAM_VALIDATION_FAILED, `密码至少 ${PASSWORD_MIN_LENGTH} 位`, 400)
   }
-  if (users.some((item) => item.email.toLowerCase() === email.toLowerCase())) {
+  if (users.some((item) => (item.email ?? '').toLowerCase() === email.toLowerCase())) {
     raiseError(ResultCode.STATE_CONFLICT, '该邮箱已注册', 409)
   }
   userSeq += 1

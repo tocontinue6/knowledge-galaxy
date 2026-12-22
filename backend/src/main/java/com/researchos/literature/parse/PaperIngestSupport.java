@@ -52,7 +52,11 @@ public class PaperIngestSupport {
 
     /** 文献解析完成后建立项目关联，已存在则跳过 */
     public void ensureProjectLink(StoredFile file, Long paperId, Long userId) {
-        Long projectId = file.getProjectId();
+        ensureProjectLink(file.getProjectId(), paperId, userId);
+    }
+
+    /** 按项目与文献建立关联，已存在则跳过（外部导入同样复用） */
+    public void ensureProjectLink(Long projectId, Long paperId, Long userId) {
         Long exists = projectPaperMapper.selectCount(new LambdaQueryWrapper<ProjectPaper>()
                 .eq(ProjectPaper::getProjectId, projectId)
                 .eq(ProjectPaper::getPaperId, paperId)

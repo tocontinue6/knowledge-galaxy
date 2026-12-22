@@ -105,8 +105,11 @@ class LiteratureAnalysisServiceTest {
                         "PARAGRAPH", null, 2, "引言", "原文证据", null, null, false)));
         when(paperGraphReviewService.getFormal(10L, 1L, 7L, "USER")).thenReturn(graph);
         AnnotationResponse annotation = new AnnotationResponse(1L, 1L, 2, "高亮原文",
-                "我的批注", "YELLOW", List.of(), null, null);
-        when(annotationService.list(1L, null, 7L, "USER")).thenReturn(List.of(annotation));
+                "我的批注", "YELLOW", "HIGHLIGHT", "LOCAL", "LOCAL_ONLY",
+                List.of(), null, List.of(), null, null, null, null, null, null, null, null,
+                null, null);
+        when(annotationService.list(1L, null, null, null, null, 7L, "USER"))
+                .thenReturn(List.of(annotation));
 
         AnalysisReport saved = new AnalysisReport();
         saved.setId(99L);

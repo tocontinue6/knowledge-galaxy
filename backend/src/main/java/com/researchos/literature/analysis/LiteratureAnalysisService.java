@@ -298,7 +298,7 @@ public class LiteratureAnalysisService {
                     "当前论文知识图谱暂无节点，无法生成报告");
         }
         List<AnnotationResponse> annotations =
-                annotationService.list(paperId, null, userId, roleCode);
+                annotationService.list(paperId, null, null, null, null, userId, roleCode);
         Map<String, Object> content = buildGraphAndAnnotationContent(paper, graph, annotations);
         AnalysisReport saved = reportService.saveAuto(userId, projectId, "PAPER_ANALYSIS",
                 "《" + safe(paper.getTitle()) + "》知识图谱与阅读批注报告",

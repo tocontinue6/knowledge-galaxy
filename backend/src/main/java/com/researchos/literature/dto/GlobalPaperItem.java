@@ -15,6 +15,7 @@ public record GlobalPaperItem(
         String parseStatus,
         Integer pageCount,
         Long projectCount,
+        String metadataSource,
         LocalDateTime createdAt
 ) {
 }

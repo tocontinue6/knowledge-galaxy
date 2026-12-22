@@ -6,4 +6,7 @@ package com.researchos.auth;
 public interface MailSender {
 
     void sendPasswordResetCode(String email, String code, int ttlMinutes);
+
+    /** 发送邮箱验证码登录的一次性验证码 */
+    void sendLoginCode(String email, String code, int ttlMinutes);
 }

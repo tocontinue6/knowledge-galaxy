@@ -3,6 +3,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type {
   AnnotationColor,
+  AnnotationType,
+  NormalizedPoint,
+  NormalizedRect,
   PaperAnnotation,
   PdfEvidenceFocus,
   PdfTextSelection,
@@ -25,6 +28,8 @@ interface Props {
   projectId?: number
   annotations?: PaperAnnotation[]
   evidenceFocus?: PdfEvidenceFocus | null
+  /** 当前批注绘制工具：区域框选 / 墨迹，null 表示普通阅读模式 */
+  activeTool?: 'AREA' | 'INK' | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -32,6 +37,7 @@ const props = withDefaults(defineProps<Props>(), {
   projectId: 0,
   annotations: () => [],
   evidenceFocus: null,
+  activeTool: null,
 })
 
 const emit = defineEmits<{
@@ -40,6 +46,10 @@ const emit = defineEmits<{
   selectAnnotation: [annotation: PaperAnnotation]
   action: [action: SelectionToolbarAction]
   highlight: [color: AnnotationColor]
+  create: [type: AnnotationType]
+  drawArea: [pageNumber: number, rect: NormalizedRect]
+  drawInk: [pageNumber: number, points: NormalizedPoint[]]
+  annotationFallback: [annotationId: number, status: 'matched' | 'not-found']
   evidenceStatus: [pageNumber: number, status: 'matched' | 'not-found', count: number]
 }>()
 
@@ -225,6 +235,22 @@ function forwardHighlight(color: AnnotationColor): void {
   emit('highlight', color)
 }
 
+function forwardCreate(type: AnnotationType): void {
+  emit('create', type)
+}
+
+function forwardDrawArea(pageNumber: number, rect: NormalizedRect): void {
+  emit('drawArea', pageNumber, rect)
+}
+
+function forwardDrawInk(pageNumber: number, points: NormalizedPoint[]): void {
+  emit('drawInk', pageNumber, points)
+}
+
+function forwardAnnotationFallback(annotationId: number, status: 'matched' | 'not-found'): void {
+  emit('annotationFallback', annotationId, status)
+}
+
 function forwardEvidenceStatus(
   pageNumber: number,
   status: 'matched' | 'not-found',
@@ -304,10 +330,15 @@ defineExpose({ scrollToPage })
         :project-id="projectId"
         :annotations="annotations"
         :evidence-focus="evidenceFocus"
+        :active-tool="activeTool"
         @selection="forwardSelection"
         @select-annotation="forwardSelectAnnotation"
         @action="forwardAction"
         @highlight="forwardHighlight"
+        @create="forwardCreate"
+        @draw-area="forwardDrawArea"
+        @draw-ink="forwardDrawInk"
+        @annotation-fallback="forwardAnnotationFallback"
         @rendered="handlePageRendered"
         @evidence-status="forwardEvidenceStatus"
       />

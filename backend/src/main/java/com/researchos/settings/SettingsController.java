@@ -6,6 +6,7 @@ import com.researchos.common.result.Result;
 import com.researchos.settings.dto.ChangePasswordRequest;
 import com.researchos.settings.dto.ExportSummaryResponse;
 import com.researchos.settings.dto.ModelSettingsResponse;
+import com.researchos.settings.dto.SetLoginEmailRequest;
 import com.researchos.settings.dto.SettingsProfileResponse;
 import com.researchos.settings.dto.TaskCleanupResponse;
 import com.researchos.settings.dto.UpdateProfileRequest;
@@ -57,6 +58,15 @@ public class SettingsController {
     public Result<Void> changePassword(@AuthenticationPrincipal AuthPrincipal principal,
                                        @Valid @RequestBody ChangePasswordRequest request) {
         settingsService.changePassword(principal.userId(), request);
+        return Result.success();
+    }
+
+    @Operation(summary = "补设登录邮箱（仅无邮箱账号可设置一次）")
+    @WebLog
+    @PutMapping("/login-email")
+    public Result<Void> setLoginEmail(@AuthenticationPrincipal AuthPrincipal principal,
+                                      @Valid @RequestBody SetLoginEmailRequest request) {
+        settingsService.setLoginEmail(principal.userId(), request);
         return Result.success();
     }
 

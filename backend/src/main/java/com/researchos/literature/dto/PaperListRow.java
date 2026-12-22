@@ -14,6 +14,8 @@ public class PaperListRow {
     private String journal;
     private String parseStatus;
     private Integer pageCount;
+    /** 元数据来源：ZOTERO 表示从 Zotero 导入，其余视为本地来源 */
+    private String metadataSource;
     private Long projectCount;
     private LocalDateTime createdAt;
 
@@ -71,6 +73,14 @@ public class PaperListRow {
 
     public void setPageCount(Integer pageCount) {
         this.pageCount = pageCount;
+    }
+
+    public String getMetadataSource() {
+        return metadataSource;
+    }
+
+    public void setMetadataSource(String metadataSource) {
+        this.metadataSource = metadataSource;
     }
 
     public Long getProjectCount() {

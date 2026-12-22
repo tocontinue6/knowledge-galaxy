@@ -17,4 +17,9 @@ public class LoggingMailSender implements MailSender {
     public void sendPasswordResetCode(String email, String code, int ttlMinutes) {
         log.info("【找回密码】邮箱 {} 的验证码为 {}，{} 分钟内有效", email, code, ttlMinutes);
     }
+
+    @Override
+    public void sendLoginCode(String email, String code, int ttlMinutes) {
+        log.info("【邮箱登录】邮箱 {} 的验证码为 {}，{} 分钟内有效", email, code, ttlMinutes);
+    }
 }

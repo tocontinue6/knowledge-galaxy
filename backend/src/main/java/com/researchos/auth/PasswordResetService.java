@@ -17,11 +17,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.time.LocalDateTime;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
@@ -33,7 +29,6 @@ import java.util.Map;
 public class PasswordResetService {
 
     private static final Logger log = LoggerFactory.getLogger(PasswordResetService.class);
-    private static final SecureRandom RANDOM = new SecureRandom();
     private static final String SUCCESS_MESSAGE = "如果该邮箱已注册，验证码已发送，请查收";
 
     private final SysUserMapper userMapper;
@@ -171,20 +166,14 @@ public class PasswordResetService {
     }
 
     private String normalizeEmail(String email) {
-        return email == null ? "" : email.trim().toLowerCase();
+        return VerificationCodeSupport.normalizeEmail(email);
     }
 
     private String generateCode() {
-        return String.format("%06d", RANDOM.nextInt(1_000_000));
+        return VerificationCodeSupport.generateCode();
     }
 
     private String hash(String email, String code) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] bytes = digest.digest((email + ":" + code).getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(bytes);
-        } catch (Exception ex) {
-            throw new IllegalStateException("验证码散列失败", ex);
-        }
+        return VerificationCodeSupport.hash(email, code);
     }
 }

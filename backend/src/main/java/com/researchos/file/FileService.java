@@ -1,7 +1,7 @@
 package com.researchos.file;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.PageResult;
@@ -39,6 +39,8 @@ public class FileService {
     private static final byte[] PDF_MAGIC = {0x25, 0x50, 0x44, 0x46, 0x2D};
     private static final byte[] ZIP_MAGIC = {0x50, 0x4B, 0x03, 0x04};
     private static final int MAX_PAGE_SIZE = 100;
+    private static final String SOURCE_UPLOAD = "UPLOAD";
+    private static final String SOURCE_REFERENCE_DOWNLOAD = "REFERENCE_DOWNLOAD";
 
     private final FileMapper fileMapper;
     private final FolderService folderService;
@@ -94,6 +96,7 @@ public class FileService {
                 .eq(StoredFile::getChecksum, checksum)
                 .eq(StoredFile::getDeleted, 0L)
                 .ne(StoredFile::getProcessStatus, "FAILED")
+                .ne(StoredFile::getSource, SOURCE_REFERENCE_DOWNLOAD)
                 .last("LIMIT 1"));
         if (!duplicated.isEmpty()) {
             StoredFile existing = duplicated.get(0);
@@ -115,6 +118,7 @@ public class FileService {
         record.setStorageKey(storageKey);
         record.setChecksum(checksum);
         record.setProcessStatus("UPLOADING");
+        record.setSource(SOURCE_UPLOAD);
         record.setCreatedBy(userId);
         record.setUpdatedBy(userId);
         fileMapper.insert(record);
@@ -141,11 +145,16 @@ public class FileService {
         int safePageNum = Math.max(pageNum, 1);
         int safePageSize = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
 
+        long targetFolderId = folderId == null ? 0L : folderId;
         LambdaQueryWrapper<StoredFile> wrapper = new LambdaQueryWrapper<StoredFile>()
                 .eq(StoredFile::getProjectId, projectId)
                 .eq(StoredFile::getDeleted, 0L)
-                .eq(StoredFile::getFolderId, folderId == null ? 0L : folderId)
+                .eq(StoredFile::getFolderId, targetFolderId)
                 .orderByDesc(StoredFile::getId);
+        // 根目录兜底排除尚未归入“关联文献”目录的历史引用下载文件
+        if (targetFolderId == 0L) {
+            wrapper.ne(StoredFile::getSource, SOURCE_REFERENCE_DOWNLOAD);
+        }
         if (keyword != null && !keyword.isBlank()) {
             wrapper.like(StoredFile::getFileName, keyword.trim());
         }
@@ -178,6 +187,7 @@ public class FileService {
 
     public void delete(Long fileId, Long userId, String roleCode) {
         StoredFile file = requireFile(fileId, userId, roleCode);
+        ensureNotReferenceDownloadFile(file, "删除");
         cancelActiveTasks(fileId, userId);
 
         StoredFile patch = new StoredFile();
@@ -191,6 +201,7 @@ public class FileService {
 
     public FileResponse move(Long fileId, Long folderId, Long userId, String roleCode) {
         StoredFile file = requireFile(fileId, userId, roleCode);
+        ensureNotReferenceDownloadFile(file, "移动");
         folderService.requireInProject(folderId, file.getProjectId());
 
         StoredFile patch = new StoredFile();
@@ -224,6 +235,13 @@ public class FileService {
         return task;
     }
 
+    private void ensureNotReferenceDownloadFile(StoredFile file, String action) {
+        if (SOURCE_REFERENCE_DOWNLOAD.equals(file.getSource())) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION,
+                    "引用论文下载文件由引用论文模块管理，不支持在文件列表中" + action);
+        }
+    }
+
     private void cancelActiveTasks(Long fileId, Long userId) {
         TaskRecord task = taskService.findLatestParseTask(fileId);
         if (task == null) {
@@ -235,10 +253,10 @@ public class FileService {
     }
 
     private void updateStatus(Long fileId, String status, String errorMessage) {
-        fileMapper.update(null, new LambdaUpdateWrapper<StoredFile>()
-                .eq(StoredFile::getId, fileId)
-                .set(StoredFile::getProcessStatus, status)
-                .set(StoredFile::getErrorMessage, errorMessage));
+        fileMapper.update(null, new UpdateWrapper<StoredFile>()
+                .eq("id", fileId)
+                .set("process_status", status)
+                .set("error_message", errorMessage));
     }
 
     private boolean hasPdfMagic(byte[] bytes) {
@@ -283,7 +301,7 @@ public class FileService {
 
     private FileResponse toResponse(StoredFile file) {
         return new FileResponse(file.getId(), file.getProjectId(), file.getFolderId(), file.getFileName(),
-                file.getFileType(), file.getFileSize(), file.getProcessStatus(), file.getPageCount(),
-                file.getErrorMessage(), file.getCreatedAt());
+                file.getFileType(), file.getFileSize(), file.getProcessStatus(), file.getSource(),
+                file.getPageCount(), file.getErrorMessage(), file.getCreatedAt());
     }
 }

@@ -13,6 +13,7 @@ public record FileResponse(
         String fileType,
         Long fileSize,
         String processStatus,
+        String source,
         Integer pageCount,
         String errorMessage,
         LocalDateTime createdAt

@@ -35,6 +35,7 @@ public class PromptTemplates {
     private final String crossPaperMatchTemplate;
     private final String crossPaperCompareTemplate;
     private final String crossPaperReportTemplate;
+    private final String referenceImportanceTemplate;
 
     public PromptTemplates() {
         this.summaryTemplate = load("prompts/literature-summary.md");
@@ -60,6 +61,7 @@ public class PromptTemplates {
         this.crossPaperMatchTemplate = load("prompts/cross-paper-match.md");
         this.crossPaperCompareTemplate = load("prompts/cross-paper-compare.md");
         this.crossPaperReportTemplate = load("prompts/cross-paper-report.md");
+        this.referenceImportanceTemplate = load("prompts/reference-importance.md");
     }
 
     public String summary() {
@@ -177,6 +179,11 @@ public class PromptTemplates {
     /** 多文献比较报告：仅基于所选论文正式知识图谱与跨论文关联生成 */
     public String crossPaperReport() {
         return crossPaperReportTemplate;
+    }
+
+    /** 引用文献 AI 重要程度分析（批次 JSON 输出，权重占位符由服务替换） */
+    public String referenceImportance() {
+        return referenceImportanceTemplate;
     }
 
     private String load(String path) {

@@ -198,7 +198,11 @@ async function handleMoveConfirm(parentId: number): Promise<void> {
       :expand-on-click-node="false"
       class="folder-tree"
       @node-click="handleNodeClick"
-    />
+    >
+      <template #default="{ data }">
+        <span class="folder-node-label" :title="data.name">{{ data.name }}</span>
+      </template>
+    </el-tree>
 
     <div class="panel-actions">
       <el-button size="small" :disabled="rootSelected" @click="handleRename">重命名</el-button>
@@ -245,6 +249,15 @@ async function handleMoveConfirm(parentId: number): Promise<void> {
   flex: 1;
   overflow: auto;
   background-color: transparent;
+}
+
+.folder-node-label {
+  display: inline-block;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 
 .panel-actions {

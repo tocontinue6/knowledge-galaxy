@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.PageResult;
 import com.researchos.common.result.ResultCode;
+import com.researchos.common.util.JsonUtils;
 import com.researchos.task.dto.TaskResponse;
 import com.researchos.task.mapper.TaskMapper;
 import org.slf4j.Logger;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -242,6 +244,44 @@ public class TaskService {
     }
 
     /**
+     * 引用文献匹配定级与 AI 重要程度分析任务（阶段 4）。
+     * 去重维度：项目 + 核心论文 + 模型快照；referenceIds 非空时写入 outputData 作为本次处理范围。
+     */
+    public TaskRecord createReferenceAnalysisTask(Long projectId, Long userId, Long paperId,
+                                                  Long modelProfileId, List<Long> referenceIds) {
+        LambdaQueryWrapper<TaskRecord> wrapper = new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "REFERENCE_ANALYSIS")
+                .eq(TaskRecord::getProjectId, projectId)
+                .eq(TaskRecord::getBusinessId, paperId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS);
+        applyModelFilter(wrapper, modelProfileId);
+        List<TaskRecord> existing = taskMapper.selectList(wrapper.last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setTaskType("REFERENCE_ANALYSIS");
+        task.setBusinessId(paperId);
+        task.setModelProfileId(modelProfileId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(2);
+        if (referenceIds != null && !referenceIds.isEmpty()) {
+            task.setOutputData(JsonUtils.toJson(Map.of("referenceIds", referenceIds)));
+        }
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("引用文献分析任务已创建 taskId={} projectId={} paperId={} referenceCount={}",
+                task.getId(), projectId, paperId, referenceIds == null ? "ALL" : referenceIds.size());
+        return task;
+    }
+
+    /**
      * 跨论文知识关联匹配任务：businessId = biz_cross_paper_task.id。
      * 幂等去重由调用方按项目/论文的进行中跨论文任务记录完成。
      */
@@ -466,6 +506,25 @@ public class TaskService {
     }
 
     // ---- Worker 使用的方法 ----
+
+    /** 启动恢复：查询上一个进程遗留的 RUNNING 任务 */
+    public List<TaskRecord> listRunningTasks() {
+        return taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getStatus, "RUNNING")
+                .eq(TaskRecord::getDeleted, 0L)
+                .orderByAsc(TaskRecord::getId));
+    }
+
+    /** 启动恢复：把被服务重启中断的 RUNNING 任务重新排队，允许从已保存阶段继续执行 */
+    public void requeueInterruptedTask(Long taskId) {
+        taskMapper.update(null, new LambdaUpdateWrapper<TaskRecord>()
+                .eq(TaskRecord::getId, taskId)
+                .eq(TaskRecord::getStatus, "RUNNING")
+                .set(TaskRecord::getStatus, "PENDING")
+                .set(TaskRecord::getProgress, 0)
+                .set(TaskRecord::getStartedAt, null)
+                .set(TaskRecord::getErrorMessage, null));
+    }
 
     public TaskRecord claimNext() {
         List<TaskRecord> pending = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()

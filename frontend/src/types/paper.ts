@@ -95,6 +95,21 @@ export interface GlobalPaperQuery {
   pageSize: number
 }
 
+/** 知识图谱论文目录：核心论文下的关联文献引用论文 */
+export interface PaperDirectoryReferenceItem {
+  paperId: number
+  title: string
+  parseStatus: PaperParseStatus
+}
+
+/** 知识图谱论文目录：核心论文节点及其关联文献 */
+export interface PaperDirectoryItem {
+  paperId: number
+  title: string
+  parseStatus: PaperParseStatus
+  references: PaperDirectoryReferenceItem[]
+}
+
 /** 更新项目内阅读属性请求体，只影响当前项目 */
 export interface ProjectPaperUpdatePayload {
   readingStatus?: PaperReadingStatus

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { fetchProjectFiles, moveFile, removeFile, retryFile } from '@/api/file'
+import { downloadProjectFile, fetchProjectFiles, moveFile, removeFile, retryFile } from '@/api/file'
 import { fetchFolders } from '@/api/folder'
 import { fetchPaperByFile } from '@/api/paper'
 import { fetchProject } from '@/api/project'
@@ -21,6 +21,7 @@ import NavIcon from '@/components/layout/NavIcon.vue'
 import FolderTreePanel from './components/FolderTreePanel.vue'
 import FolderPickerDialog from './components/FolderPickerDialog.vue'
 import FileUploadDialog from './components/FileUploadDialog.vue'
+import ReferencePaperDialog from '@/components/reference/ReferencePaperDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -36,6 +37,12 @@ const moveVisible = ref(false)
 const movingFile = ref<FileItem | null>(null)
 /** 正在换取 paperId 的文件，用于按钮 loading，避免重复点击 */
 const openingFileId = ref<number | null>(null)
+/** 引用论文选择弹窗 */
+const referenceDialogVisible = ref(false)
+const referencePaperId = ref(0)
+const referencePaperTitle = ref('')
+const openingReferenceFileId = ref<number | null>(null)
+const downloadingReferenceFileId = ref<number | null>(null)
 
 const { pageNum, pageSize, total, applyPage } = usePagination()
 
@@ -109,8 +116,10 @@ async function loadFiles(silent = false): Promise<void> {
   }
 }
 
-// 解析进行中每 2.5 秒静默刷新一次列表，完成后自动停止
-usePolling(hasProcessingFiles, () => loadFiles(true), 2500)
+// 解析进行中每 2.5 秒静默刷新文件列表与文件夹树，解析完成后核心论文目录会自动出现
+usePolling(hasProcessingFiles, async () => {
+  await Promise.all([loadFiles(true), loadFolders()])
+}, 2500)
 
 /** 切换目录后回到第一页，根目录展示 folderId=0 的文件 */
 watch(currentFolderId, () => {
@@ -212,6 +221,32 @@ async function openReader(file: FileItem): Promise<void> {
   }
 }
 
+/** 打开引用论文选择弹窗：先由文件 id 换取 paperId，再在当前项目上下文中加载 */
+async function openReferenceDialog(file: FileItem): Promise<void> {
+  if (file.processStatus !== 'COMPLETED') {
+    ElMessage.warning('文件解析完成后才能提取引用论文')
+    return
+  }
+  if (openingReferenceFileId.value === file.id) {
+    return
+  }
+  openingReferenceFileId.value = file.id
+  try {
+    const paper = await fetchPaperByFile(file.id)
+    referencePaperId.value = paper.id
+    referencePaperTitle.value = paper.title
+    referenceDialogVisible.value = true
+  } catch (error) {
+    if (isApiError(error) && error.code === ResultCode.NOT_FOUND) {
+      ElMessage.error('该文件尚未解析为文献，请稍后重试')
+    } else {
+      ElMessage.error(resolveErrorMessage(error, '获取文献信息失败，请稍后重试'))
+    }
+  } finally {
+    openingReferenceFileId.value = null
+  }
+}
+
 async function handleDelete(file: FileItem): Promise<void> {
   try {
     await ElMessageBox.confirm(
@@ -241,10 +276,46 @@ function openMove(file: FileItem): void {
   moveVisible.value = true
 }
 
-/** 点击整行进入阅读；未解析完成时由 openReader 统一提示 */
+function isReferenceDownload(file: FileItem): boolean {
+  return file.source === 'REFERENCE_DOWNLOAD'
+}
+
+/** 引用论文 PDF 下载按钮：直接保存本地文件 */
+async function downloadReferenceFile(file: FileItem): Promise<void> {
+  if (downloadingReferenceFileId.value === file.id) {
+    return
+  }
+  downloadingReferenceFileId.value = file.id
+  try {
+    const buffer = await downloadProjectFile(file.id)
+    const blob = new Blob([buffer], { type: 'application/pdf' })
+    const objectUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = file.fileName
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(objectUrl)
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '引用论文下载失败，请稍后重试'))
+  } finally {
+    downloadingReferenceFileId.value = null
+  }
+}
+
+/** 点击整行进入阅读（引用论文 PDF 解析完成后与上传 PDF 一样进入阅读器） */
 function handleRowClick(file: FileItem): void {
   void openReader(file)
 }
+
+// 引用论文弹窗关闭后刷新目录树与文件列表，使新创建的“核心论文/关联文献”目录及时显示
+watch(referenceDialogVisible, (visible) => {
+  if (!visible && referencePaperId.value > 0) {
+    void handleFolderChanged()
+    void loadFiles(true)
+  }
+})
 
 /** 操作列「⋯」菜单 */
 function handleRowCommand(command: string, file: FileItem): void {
@@ -356,7 +427,9 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
             <el-table-column label="文件名" min-width="240">
               <template #default="{ row }">
                 <div class="file-cell">
-                  <span class="file-badge">PDF</span>
+                  <span class="file-badge" :class="{ 'is-reference': isReferenceDownload(row) }">
+                    {{ isReferenceDownload(row) ? '引用' : 'PDF' }}
+                  </span>
                   <div class="file-cell-text">
                     <div class="file-name">{{ row.fileName }}</div>
                     <div v-if="row.processStatus === 'FAILED'" class="file-error">
@@ -371,34 +444,76 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
             </el-table-column>
             <el-table-column label="状态" width="100">
               <template #default="{ row }">
-                <StatusTag :status="row.processStatus" />
+                <template v-if="isReferenceDownload(row)">
+                  <el-tag v-if="row.processStatus === 'COMPLETED'" size="small" type="info">已获取</el-tag>
+                  <StatusTag v-else :status="row.processStatus" />
+                </template>
+                <StatusTag v-else :status="row.processStatus" />
               </template>
             </el-table-column>
             <el-table-column label="页数" width="80">
               <template #default="{ row }">{{ row.pageCount ?? '—' }}</template>
             </el-table-column>
-            <el-table-column label="上传时间" width="170">
+            <el-table-column label="上传/获取时间" width="170">
               <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="90" align="center" fixed="right">
+            <el-table-column label="操作" width="170" align="center" fixed="right">
               <template #default="{ row }">
                 <div class="row-actions" @click.stop>
-                  <el-dropdown
-                    trigger="click"
-                    placement="bottom-end"
-                    @command="handleRowCommand($event, row)"
-                  >
-                    <button type="button" class="row-more" aria-label="更多文件操作">⋯</button>
-                    <template #dropdown>
-                      <el-dropdown-menu>
-                        <el-dropdown-item v-if="row.processStatus === 'FAILED'" command="retry">
-                          重试
-                        </el-dropdown-item>
-                        <el-dropdown-item command="move">移动</el-dropdown-item>
-                        <el-dropdown-item command="remove" divided>删除</el-dropdown-item>
-                      </el-dropdown-menu>
-                    </template>
-                  </el-dropdown>
+                  <template v-if="isReferenceDownload(row)">
+                    <el-button
+                      v-if="row.processStatus === 'COMPLETED'"
+                      link
+                      type="primary"
+                      :loading="openingFileId === row.id"
+                      @click="openReader(row)"
+                    >
+                      阅读
+                    </el-button>
+                    <el-button
+                      v-else-if="row.processStatus === 'FAILED'"
+                      link
+                      type="primary"
+                      @click="handleRetry(row)"
+                    >
+                      重试
+                    </el-button>
+                    <el-button
+                      link
+                      type="primary"
+                      :loading="downloadingReferenceFileId === row.id"
+                      @click="downloadReferenceFile(row)"
+                    >
+                      下载
+                    </el-button>
+                  </template>
+                  <template v-else>
+                    <el-button
+                      v-if="row.processStatus === 'COMPLETED'"
+                      link
+                      type="primary"
+                      :loading="openingReferenceFileId === row.id"
+                      @click="openReferenceDialog(row)"
+                    >
+                      引用论文
+                    </el-button>
+                    <el-dropdown
+                      trigger="click"
+                      placement="bottom-end"
+                      @command="handleRowCommand($event, row)"
+                    >
+                      <button type="button" class="row-more" aria-label="更多文件操作">⋯</button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item v-if="row.processStatus === 'FAILED'" command="retry">
+                            重试
+                          </el-dropdown-item>
+                          <el-dropdown-item command="move">移动</el-dropdown-item>
+                          <el-dropdown-item command="remove" divided>删除</el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                  </template>
                 </div>
               </template>
             </el-table-column>
@@ -436,6 +551,13 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
       :root-name="rootFolderName"
       :current-id="movingFile?.folderId ?? ROOT_FOLDER_ID"
       @confirm="handleMoveConfirm"
+    />
+
+    <ReferencePaperDialog
+      v-model:visible="referenceDialogVisible"
+      :project-id="projectId"
+      :paper-id="referencePaperId"
+      :paper-title="referencePaperTitle"
     />
   </section>
 </template>
@@ -610,6 +732,12 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
   background-color: var(--color-bg-subtle);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
+}
+
+.file-badge.is-reference {
+  color: var(--color-warning, #b88230);
+  background-color: var(--color-warning-soft, #fdf6ec);
+  border-color: var(--color-warning-border, #f3d19e);
 }
 
 .file-cell-text {

@@ -10,6 +10,8 @@ import com.researchos.common.util.JsonUtils;
 import com.researchos.knowledge.KnowledgeExtractionService;
 import com.researchos.literature.dto.GlobalPaperItem;
 import com.researchos.literature.dto.LinkPaperRequest;
+import com.researchos.literature.dto.PaperDirectoryItem;
+import com.researchos.literature.dto.PaperDirectoryReferenceItem;
 import com.researchos.literature.dto.PaperListRow;
 import com.researchos.literature.dto.ProjectPaperItem;
 import com.researchos.literature.dto.ProjectPaperRow;
@@ -17,10 +19,17 @@ import com.researchos.literature.dto.ProjectPaperUpdateRequest;
 import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
 import com.researchos.project.ProjectAccessGuard;
+import com.researchos.reference.ReferencePaper;
+import com.researchos.reference.mapper.ReferencePaperMapper;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -35,14 +44,17 @@ public class ProjectPaperService {
 
     private final ProjectPaperMapper projectPaperMapper;
     private final PaperMapper paperMapper;
+    private final ReferencePaperMapper referencePaperMapper;
     private final ProjectAccessGuard accessGuard;
     private final KnowledgeExtractionService knowledgeExtractionService;
 
     public ProjectPaperService(ProjectPaperMapper projectPaperMapper, PaperMapper paperMapper,
+                               ReferencePaperMapper referencePaperMapper,
                                ProjectAccessGuard accessGuard,
                                KnowledgeExtractionService knowledgeExtractionService) {
         this.projectPaperMapper = projectPaperMapper;
         this.paperMapper = paperMapper;
+        this.referencePaperMapper = referencePaperMapper;
         this.accessGuard = accessGuard;
         this.knowledgeExtractionService = knowledgeExtractionService;
     }
@@ -62,6 +74,88 @@ public class ProjectPaperService {
                 normalizedKeyword, normalizedStatus, favoriteValue);
         List<ProjectPaperItem> records = page.getRecords().stream().map(this::toItem).toList();
         return new PageResult<>(records, page.getTotal(), safePageNum, safePageSize);
+    }
+
+    /**
+     * 知识图谱论文目录树：核心论文作为一级节点，其下“关联文献”挂载已解析并关联到项目的引用论文。
+     * 仅返回当前项目内有效文献；未解析出文献的引用记录不进入选择器。
+     */
+    public List<PaperDirectoryItem> listPaperDirectory(Long projectId, Long userId, String roleCode) {
+        accessGuard.require(projectId, userId, roleCode);
+        List<ProjectPaper> links = projectPaperMapper.selectList(new LambdaQueryWrapper<ProjectPaper>()
+                .eq(ProjectPaper::getProjectId, projectId)
+                .eq(ProjectPaper::getDeleted, 0L)
+                .orderByAsc(ProjectPaper::getId));
+        if (links == null || links.isEmpty()) {
+            return List.of();
+        }
+        List<Long> paperIds = links.stream().map(ProjectPaper::getPaperId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (paperIds.isEmpty()) {
+            return List.of();
+        }
+        List<Paper> papers = paperMapper.selectList(new LambdaQueryWrapper<Paper>()
+                .in(Paper::getId, paperIds)
+                .eq(Paper::getDeleted, 0L));
+        Map<Long, Paper> paperById = new LinkedHashMap<>();
+        if (papers != null) {
+            for (Paper paper : papers) {
+                paperById.put(paper.getId(), paper);
+            }
+        }
+        if (paperById.isEmpty()) {
+            return List.of();
+        }
+
+        Map<Long, Paper> paperByFileId = new HashMap<>();
+        for (Paper paper : paperById.values()) {
+            if (paper.getFileId() != null) {
+                paperByFileId.putIfAbsent(paper.getFileId(), paper);
+            }
+        }
+        List<ReferencePaper> references = referencePaperMapper.selectList(
+                new LambdaQueryWrapper<ReferencePaper>()
+                        .eq(ReferencePaper::getProjectId, projectId)
+                        .eq(ReferencePaper::getDeleted, 0L)
+                        .orderByAsc(ReferencePaper::getCorePaperId)
+                        .orderByAsc(ReferencePaper::getReferenceIndex)
+                        .orderByAsc(ReferencePaper::getId));
+        Map<Long, List<PaperDirectoryReferenceItem>> referencesByCore = new LinkedHashMap<>();
+        Set<Long> referenceDerivedPaperIds = new HashSet<>();
+        if (references != null) {
+            for (ReferencePaper reference : references) {
+                if (reference.getCorePaperId() == null || reference.getFileId() == null) {
+                    continue;
+                }
+                Paper refPaper = paperByFileId.get(reference.getFileId());
+                if (refPaper == null || !paperById.containsKey(refPaper.getId())) {
+                    continue;
+                }
+                referenceDerivedPaperIds.add(refPaper.getId());
+                List<PaperDirectoryReferenceItem> children = referencesByCore.computeIfAbsent(
+                        reference.getCorePaperId(), key -> new ArrayList<>());
+                boolean exists = children.stream().anyMatch(child -> refPaper.getId().equals(child.paperId()));
+                if (!exists) {
+                    String title = refPaper.getTitle() != null && !refPaper.getTitle().isBlank()
+                            ? refPaper.getTitle() : reference.getTitle();
+                    children.add(new PaperDirectoryReferenceItem(refPaper.getId(), title,
+                            refPaper.getParseStatus()));
+                }
+            }
+        }
+
+        List<PaperDirectoryItem> result = new ArrayList<>();
+        for (ProjectPaper link : links) {
+            Paper paper = paperById.get(link.getPaperId());
+            if (paper == null || referenceDerivedPaperIds.contains(paper.getId())) {
+                continue;
+            }
+            List<PaperDirectoryReferenceItem> children = referencesByCore.getOrDefault(paper.getId(), List.of());
+            result.add(new PaperDirectoryItem(paper.getId(),
+                    paper.getTitle() == null || paper.getTitle().isBlank() ? "未命名文献" : paper.getTitle(),
+                    paper.getParseStatus(), children));
+        }
+        return result;
     }
 
     public ProjectPaperItem link(Long projectId, Long userId, String roleCode, LinkPaperRequest request) {

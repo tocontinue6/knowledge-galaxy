@@ -10,6 +10,8 @@ export interface FileItem {
   fileType: string
   fileSize: number
   processStatus: FileProcessStatus
+  /** 文件来源：UPLOAD / REFERENCE_DOWNLOAD */
+  source?: string
   pageCount: number | null
   errorMessage: string | null
   createdAt: string

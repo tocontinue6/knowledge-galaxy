@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchProjects } from '@/api/project'
-import { fetchPaper, fetchProjectPapers } from '@/api/paper'
+import { fetchPaper, fetchPaperDirectory, fetchProjectPapers } from '@/api/paper'
 import {
   approvePaperGraphDraft,
   deletePaperGraphDraftEvidence,
@@ -18,7 +18,7 @@ import {
 } from '@/api/paperGraph'
 import { isApiError } from '@/request/error'
 import { usePreferredProject } from '@/composables/usePreferredProject'
-import type { Paper, PaperParseStatus, ProjectPaperItem } from '@/types/paper'
+import type { Paper, PaperDirectoryItem, PaperParseStatus, ProjectPaperItem } from '@/types/paper'
 import type { Project } from '@/types/project'
 import type {
   PaperGraphDetail,
@@ -55,6 +55,7 @@ import {
 import PaperGraphNodePanel from '@/components/papergraph/PaperGraphNodePanel.vue'
 import PaperGraphRelationPanel from '@/components/papergraph/PaperGraphRelationPanel.vue'
 import CrossPaperViewDialog from '@/components/papergraph/CrossPaperViewDialog.vue'
+import ReferencePaperDialog from '@/components/reference/ReferencePaperDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
@@ -88,10 +89,19 @@ const route = useRoute()
 const router = useRouter()
 const { selectedProjectId, remember, pickDefault } = usePreferredProject()
 
+interface CorePaperOption {
+  paperId: number
+  title: string
+  parseStatus: PaperParseStatus
+}
+
 const projects = ref<Project[]>([])
 const papers = ref<ProjectPaperItem[]>([])
+const paperDirectory = ref<PaperDirectoryItem[]>([])
+const selectedCorePaperId = ref<number | null>(null)
 const selectedPaperId = ref<number | null>(null)
 const paperDetail = ref<Paper | null>(null)
+const referencePaperDialogVisible = ref(false)
 
 const projectsLoading = ref(false)
 const papersLoading = ref(false)
@@ -162,9 +172,110 @@ const projectId = computed(() =>
   isProjectContext.value ? readPositiveNumber(route.params.id) : selectedProjectId.value,
 )
 
-const selectedPaperItem = computed(
-  () => papers.value.find((paper) => paper.paperId === selectedPaperId.value) ?? null,
-)
+const selectedPaperItem = computed<ProjectPaperItem | null>(() => {
+  const matched = papers.value.find((paper) => paper.paperId === selectedPaperId.value)
+  if (matched) {
+    return matched
+  }
+  const entry = findDirectoryPaper(selectedPaperId.value)
+  if (!entry) {
+    return null
+  }
+  return {
+    linkId: 0,
+    paperId: entry.paperId,
+    title: entry.title,
+    authors: [],
+    publicationYear: null,
+    journal: null,
+    doi: null,
+    parseStatus: entry.parseStatus,
+    pageCount: null,
+    readingStatus: 'UNREAD',
+    tags: [],
+    isFavorite: false,
+    lastReadPage: null,
+    addedAt: '',
+  }
+})
+
+function findDirectoryPaper(paperId: number | null): { paperId: number; title: string; parseStatus: PaperParseStatus } | null {
+  if (!paperId) {
+    return null
+  }
+  for (const core of paperDirectory.value) {
+    if (core.paperId === paperId) {
+      return { paperId: core.paperId, title: core.title, parseStatus: core.parseStatus }
+    }
+    const ref = core.references.find((item) => item.paperId === paperId)
+    if (ref) {
+      return { paperId: ref.paperId, title: ref.title, parseStatus: ref.parseStatus }
+    }
+  }
+  return null
+}
+
+/** 找到某篇论文归属的核心论文（自身是核心论文时返回自身，引用论文返回其核心论文） */
+function findCoreIdForPaper(paperId: number | null): number | null {
+  if (!paperId) {
+    return null
+  }
+  for (const core of paperDirectory.value) {
+    if (core.paperId === paperId) {
+      return core.paperId
+    }
+    if (core.references.some((item) => item.paperId === paperId)) {
+      return core.paperId
+    }
+  }
+  return null
+}
+
+/** 第二级下拉：用户上传的核心论文 / PDF */
+const corePaperOptions = computed<CorePaperOption[]>(() => {
+  if (paperDirectory.value.length > 0) {
+    return paperDirectory.value.map((core) => ({
+      paperId: core.paperId,
+      title: core.title,
+      parseStatus: core.parseStatus,
+    }))
+  }
+  return papers.value.map((paper) => ({
+    paperId: paper.paperId,
+    title: paper.title,
+    parseStatus: paper.parseStatus,
+  }))
+})
+
+const selectedCorePaper = computed<PaperDirectoryItem | null>(() => {
+  if (!selectedCorePaperId.value) {
+    return null
+  }
+  return paperDirectory.value.find((core) => core.paperId === selectedCorePaperId.value) ?? null
+})
+
+const selectedCoreReferences = computed(() => selectedCorePaper.value?.references ?? [])
+
+function handleProjectSelectChange(value: number | string | null | undefined): void {
+  const nextProjectId = readPositiveNumber(value)
+  if (nextProjectId > 0 && nextProjectId !== selectedProjectId.value) {
+    selectedProjectId.value = nextProjectId
+  }
+}
+
+/** 切换核心 PDF 后默认查看该 PDF 本身，第三级下拉再切换本论文或关联文献 */
+function handleCorePaperChange(value: number | string | null | undefined): void {
+  const nextPaperId = readPositiveNumber(value)
+  if (nextPaperId <= 0) {
+    selectedCorePaperId.value = null
+    selectedPaperId.value = null
+    return
+  }
+  selectedCorePaperId.value = nextPaperId
+  if (selectedPaperId.value !== nextPaperId) {
+    selectedPaperId.value = nextPaperId
+  }
+}
 
 const paperMeta = computed(() => {
   const detail = paperDetail.value
@@ -585,7 +696,7 @@ function resolveErrorMessage(error: unknown, fallback: string): string {
   return isApiError(error) && error.message ? error.message : fallback
 }
 
-function paperOptionLabel(paper: ProjectPaperItem): string {
+function paperOptionLabel(paper: { title: string; parseStatus: PaperParseStatus }): string {
   if (paper.parseStatus === 'COMPLETED') {
     return paper.title
   }
@@ -1709,15 +1820,20 @@ async function loadPapers(targetProjectId: number): Promise<void> {
   papersLoading.value = true
   paperError.value = ''
   try {
-    const result = await fetchProjectPapers(targetProjectId, {
-      pageNum: 1,
-      pageSize: PAPER_PAGE_SIZE,
-    })
+    const [result, directory] = await Promise.all([
+      fetchProjectPapers(targetProjectId, {
+        pageNum: 1,
+        pageSize: PAPER_PAGE_SIZE,
+      }),
+      fetchPaperDirectory(targetProjectId).catch(() => [] as PaperDirectoryItem[]),
+    ])
     if (projectId.value !== targetProjectId) {
       return
     }
     papers.value = result.records
+    paperDirectory.value = directory
     if (result.records.length === 0) {
+      selectedCorePaperId.value = null
       selectedPaperId.value = null
       return
     }
@@ -1725,6 +1841,7 @@ async function loadPapers(targetProjectId: number): Promise<void> {
     const matched = result.records.find((paper) => paper.paperId === queryPaperId)
     const completed = result.records.find((paper) => paper.parseStatus === 'COMPLETED')
     const nextPaperId = matched?.paperId ?? completed?.paperId ?? result.records[0].paperId
+    selectedCorePaperId.value = findCoreIdForPaper(nextPaperId) ?? nextPaperId
     if (selectedPaperId.value === nextPaperId) {
       void loadPaperDetail(nextPaperId)
       const item = result.records.find((paper) => paper.paperId === nextPaperId)
@@ -1741,7 +1858,9 @@ async function loadPapers(targetProjectId: number): Promise<void> {
       return
     }
     papers.value = []
+    paperDirectory.value = []
     paperError.value = resolveErrorMessage(error, '项目文献加载失败，请稍后重试')
+    selectedCorePaperId.value = null
     selectedPaperId.value = null
   } finally {
     if (projectId.value === targetProjectId) {
@@ -1762,6 +1881,8 @@ watch(
     clearGraphData()
     if (value <= 0) {
       papers.value = []
+      paperDirectory.value = []
+      selectedCorePaperId.value = null
       selectedPaperId.value = null
       papersLoading.value = false
       paperError.value = ''
@@ -1781,6 +1902,10 @@ watch(selectedPaperId, (value) => {
     paperDetailLoading.value = false
     clearGraphData()
     return
+  }
+  const coreId = findCoreIdForPaper(value)
+  if (coreId && coreId !== selectedCorePaperId.value) {
+    selectedCorePaperId.value = coreId
   }
   void loadPaperDetail(value)
   if (selectedPaperItem.value?.parseStatus === 'COMPLETED') {
@@ -1814,8 +1939,9 @@ watch(
     if (
       nextPaperId > 0 &&
       nextPaperId !== selectedPaperId.value &&
-      papers.value.some((paper) => paper.paperId === nextPaperId)
+      (papers.value.some((paper) => paper.paperId === nextPaperId) || findDirectoryPaper(nextPaperId))
     ) {
+      selectedCorePaperId.value = findCoreIdForPaper(nextPaperId) ?? nextPaperId
       selectedPaperId.value = nextPaperId
     }
   },
@@ -1850,37 +1976,77 @@ onBeforeUnmount(() => {
           以单篇研究论文为中心，按研究背景、研究方法、实验结果、不足与局限四大板块组织知识结构。
         </p>
       </div>
-      <div class="header-actions">
-        <el-select
-          v-if="!isProjectContext"
-          v-model="selectedProjectId"
-          class="project-select"
-          placeholder="选择项目"
-          filterable
-          :loading="projectsLoading"
+      <div class="paper-picker" aria-label="选择论文">
+        <div v-if="!isProjectContext" class="picker-field picker-project">
+          <span class="picker-label">项目</span>
+          <el-select
+            :model-value="selectedProjectId > 0 ? selectedProjectId : undefined"
+            class="picker-select"
+            placeholder="选择项目"
+            filterable
+            :loading="projectsLoading"
+            @change="handleProjectSelectChange"
+          >
+            <el-option
+              v-for="project in projects"
+              :key="project.id"
+              :value="project.id"
+              :label="project.name"
+            />
+          </el-select>
+        </div>
+        <div class="picker-field picker-core">
+          <span class="picker-label">上传 PDF</span>
+          <el-select
+            v-model="selectedCorePaperId"
+            class="picker-select"
+            placeholder="选择用户上传的 PDF"
+            filterable
+            :loading="papersLoading"
+            :disabled="corePaperOptions.length === 0"
+            @change="handleCorePaperChange"
+          >
+            <el-option
+              v-for="core in corePaperOptions"
+              :key="core.paperId"
+              :value="core.paperId"
+              :label="paperOptionLabel(core)"
+            />
+          </el-select>
+        </div>
+        <div class="picker-field picker-target">
+          <span class="picker-label">查看对象</span>
+          <el-select
+            v-model="selectedPaperId"
+            class="picker-select"
+            placeholder="选择本论文或关联文献"
+            filterable
+            :disabled="!selectedCorePaperId"
+          >
+            <el-option
+              v-if="selectedCorePaperId"
+              :value="selectedCorePaperId"
+              label="本论文（上传 PDF）"
+            />
+            <el-option-group v-if="selectedCoreReferences.length > 0" label="关联文献">
+              <el-option
+                v-for="ref in selectedCoreReferences"
+                :key="ref.paperId"
+                :value="ref.paperId"
+                :label="paperOptionLabel(ref)"
+              />
+            </el-option-group>
+          </el-select>
+        </div>
+        <el-button
+          v-if="selectedPaperId"
+          class="picker-action"
+          type="primary"
+          plain
+          @click="referencePaperDialogVisible = true"
         >
-          <el-option
-            v-for="project in projects"
-            :key="project.id"
-            :value="project.id"
-            :label="project.name"
-          />
-        </el-select>
-        <el-select
-          v-model="selectedPaperId"
-          class="paper-select"
-          placeholder="选择当前论文"
-          filterable
-          :loading="papersLoading"
-          :disabled="papers.length === 0"
-        >
-          <el-option
-            v-for="paper in papers"
-            :key="paper.paperId"
-            :value="paper.paperId"
-            :label="paperOptionLabel(paper)"
-          />
-        </el-select>
+          引用论文
+        </el-button>
       </div>
     </header>
 
@@ -2713,6 +2879,13 @@ onBeforeUnmount(() => {
       @single="handleCrossPaperSingleView"
       @confirm="handleCrossPaperConfirm"
     />
+
+    <ReferencePaperDialog
+      v-model:visible="referencePaperDialogVisible"
+      :project-id="projectId"
+      :paper-id="selectedPaperId ?? 0"
+      :paper-title="paperDetail?.title || selectedPaperItem?.title || ''"
+    />
   </section>
 </template>
 
@@ -2726,10 +2899,15 @@ onBeforeUnmount(() => {
 
 .page-header {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-3);
   margin-bottom: var(--space-5);
+}
+
+.header-text {
+  display: flex;
+  flex-direction: column;
 }
 
 .eyebrow {
@@ -2756,20 +2934,55 @@ onBeforeUnmount(() => {
   color: var(--color-text-tertiary);
 }
 
-.header-actions {
+.paper-picker {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
+  align-items: flex-end;
+  gap: 10px 12px;
+  width: 100%;
+  padding: 10px 14px 12px;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: inset 3px 0 0 var(--color-border-strong, var(--color-border));
 }
 
-.project-select {
-  width: 200px;
+.picker-field {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
 }
 
-.paper-select {
-  width: 280px;
+.picker-project {
+  flex: 0.85 1 150px;
+}
+
+.picker-core {
+  flex: 1.15 1 230px;
+}
+
+.picker-target {
+  flex: 1.35 1 260px;
+}
+
+.picker-label {
+  padding-left: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: var(--color-text-tertiary);
+}
+
+.picker-select {
+  width: 100%;
+}
+
+.picker-action {
+  flex: 0 0 auto;
+  height: 32px;
 }
 
 .state-card {
@@ -4172,10 +4385,6 @@ onBeforeUnmount(() => {
     flex-direction: column;
   }
 
-  .header-actions {
-    justify-content: flex-start;
-  }
-
   .workspace-body {
     flex-direction: column;
   }
@@ -4194,6 +4403,16 @@ onBeforeUnmount(() => {
 
   .graph-legend {
     max-width: calc(100% - 100px);
+  }
+}
+
+@media (max-width: 760px) {
+  .picker-field {
+    flex-basis: 100%;
+  }
+
+  .picker-action {
+    width: 100%;
   }
 }
 </style>

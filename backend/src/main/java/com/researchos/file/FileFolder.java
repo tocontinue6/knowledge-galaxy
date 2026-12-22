@@ -19,6 +19,10 @@ public class FileFolder {
     private Long parentId;
     private String name;
     private Integer sortOrder;
+    /** 目录类型：CUSTOM / CORE_PAPER / RELATED_LITERATURE */
+    private String folderType;
+    /** 系统目录归属核心论文 id */
+    private Long corePaperId;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private Long createdBy;
@@ -64,6 +68,22 @@ public class FileFolder {
 
     public void setSortOrder(Integer sortOrder) {
         this.sortOrder = sortOrder;
+    }
+
+    public String getFolderType() {
+        return folderType;
+    }
+
+    public void setFolderType(String folderType) {
+        this.folderType = folderType;
+    }
+
+    public Long getCorePaperId() {
+        return corePaperId;
+    }
+
+    public void setCorePaperId(Long corePaperId) {
+        this.corePaperId = corePaperId;
     }
 
     public LocalDateTime getCreatedAt() {

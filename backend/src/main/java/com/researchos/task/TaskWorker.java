@@ -6,6 +6,8 @@ import com.researchos.file.StoredFile;
 import com.researchos.file.mapper.FileMapper;
 import com.researchos.papergraph.PaperGraphDraftService;
 import com.researchos.projectgraph.service.ProjectGraphBuildService;
+import com.researchos.reference.analysis.ReferenceAnalysisService;
+import com.researchos.reference.download.CorePaperFolderService;
 import com.researchos.graph.projection.GraphBackfillService;
 import com.researchos.knowledge.KnowledgeExtractionService;
 import com.researchos.links.DocumentLinkService;
@@ -49,6 +51,8 @@ public class TaskWorker {
     private final GraphBackfillService graphBackfillService;
     private final NotificationService notificationService;
     private final CrossPaperMatchService crossPaperMatchService;
+    private final ReferenceAnalysisService referenceAnalysisService;
+    private final CorePaperFolderService corePaperFolderService;
 
     public TaskWorker(TaskService taskService, FileMapper fileMapper, PaperMapper paperMapper,
                       PdfParsePipeline parsePipeline,
@@ -62,7 +66,9 @@ public class TaskWorker {
                       DocumentLinkService linkService, DocxParsePipeline docxParsePipeline,
                       GraphBackfillService graphBackfillService,
                       NotificationService notificationService,
-                      CrossPaperMatchService crossPaperMatchService) {
+                      CrossPaperMatchService crossPaperMatchService,
+                      ReferenceAnalysisService referenceAnalysisService,
+                      CorePaperFolderService corePaperFolderService) {
         this.taskService = taskService;
         this.fileMapper = fileMapper;
         this.paperMapper = paperMapper;
@@ -79,6 +85,8 @@ public class TaskWorker {
         this.graphBackfillService = graphBackfillService;
         this.notificationService = notificationService;
         this.crossPaperMatchService = crossPaperMatchService;
+        this.referenceAnalysisService = referenceAnalysisService;
+        this.corePaperFolderService = corePaperFolderService;
     }
 
     @Scheduled(fixedDelayString = "${app.task.poll-interval-ms:1500}", initialDelay = 3000)
@@ -110,6 +118,14 @@ public class TaskWorker {
                 buildPaperGraph(task);
             } else if ("CROSS_PAPER_MATCH".equals(task.getTaskType())) {
                 crossPaperMatchService.execute(task);
+                taskService.markCompleted(task.getId(), 100);
+                log.info("跨论文知识关联任务完成 taskId={} projectId={} crossTaskId={}",
+                        task.getId(), task.getProjectId(), task.getBusinessId());
+            } else if ("REFERENCE_ANALYSIS".equals(task.getTaskType())) {
+                referenceAnalysisService.execute(task);
+                taskService.markCompleted(task.getId(), 100);
+                log.info("引用文献重要程度分析任务完成 taskId={} projectId={} paperId={}",
+                        task.getId(), task.getProjectId(), task.getBusinessId());
             } else if ("PROJECT_GRAPH_BUILD".equals(task.getTaskType())) {
                 projectGraphBuildService.execute(task);
             } else if ("KNOWLEDGE_GRAPH".equals(task.getTaskType())) {
@@ -253,6 +269,12 @@ public class TaskWorker {
                 .orderByDesc(Paper::getId)
                 .last("LIMIT 1"));
         if (paper != null) {
+            // 解析完成后按标题归位核心论文 PDF，并在项目文献页同步“核心论文/关联文献”目录
+            try {
+                corePaperFolderService.syncPaperFolder(task.getProjectId(), paper, task.getUserId());
+            } catch (RuntimeException ex) {
+                log.warn("解析完成后同步核心论文目录失败 paperId={} cause={}", paper.getId(), ex.getMessage());
+            }
             knowledgeExtractionService.triggerAutoExtraction(task.getProjectId(), paper.getId(),
                     task.getUserId());
         }

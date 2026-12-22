@@ -54,6 +54,7 @@ import {
 } from '@/utils/paperGraphRelationLayout'
 import PaperGraphNodePanel from '@/components/papergraph/PaperGraphNodePanel.vue'
 import PaperGraphRelationPanel from '@/components/papergraph/PaperGraphRelationPanel.vue'
+import CrossPaperViewDialog from '@/components/papergraph/CrossPaperViewDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
@@ -112,6 +113,19 @@ const savingRelationId = ref<number | null>(null)
 const deletingRelationId = ref<number | null>(null)
 const approvingDraft = ref(false)
 const regenerating = ref(false)
+const crossPaperDialogVisible = ref(false)
+
+/** 跨论文关联匹配支持的知识类型：研究方法（模型/算法/技术）与理论/核心概念 */
+const CROSS_PAPER_KNOWLEDGE_TYPES = new Set([
+  'METHOD',
+  'EXISTING_METHOD',
+  'MODEL',
+  'ALGORITHM',
+  'DATA_PROCESSING',
+  'IMPROVEMENT',
+  'THEORY',
+  'CONCEPT',
+])
 
 // 画布交互状态
 const viewMode = ref<'hierarchy' | 'relations'>('hierarchy')
@@ -1586,23 +1600,65 @@ function selectRelationNode(nodeId: number): void {
   focusRelationNode(nodeId)
 }
 
-function openProjectGraph(): void {
-  if (!selectedProjectId.value) {
-    return
-  }
-  void router.push({ name: 'project-graph-overview', params: { id: selectedProjectId.value } })
-}
-
 function openEvidenceLocation(evidence: PaperGraphEvidenceItem): void {
   const paperId = selectedPaperId.value
   if (!paperId) {
     return
   }
-  const target = buildPaperGraphEvidenceReaderTarget(evidence, paperId, projectId.value)
+  const target = buildPaperGraphEvidenceReaderTarget(evidence, paperId, projectId.value, {
+    fromGlobal: route.name === 'knowledge-graph',
+  })
   if (!target) {
     return
   }
   void router.push(target)
+}
+
+/** 当前选中节点是否可查看跨论文关联（仅正式图谱中支持的知识类型） */
+function canShowCrossPaperView(node: PaperGraphNodeItem | null): boolean {
+  if (!node || currentGraph.value?.scope !== 'FORMAL') {
+    return false
+  }
+  return CROSS_PAPER_KNOWLEDGE_TYPES.has(node.knowledgeType)
+}
+
+function openCrossPaperView(): void {
+  if (!selectedNode.value || !selectedPaperId.value || !canShowCrossPaperView(selectedNode.value)) {
+    return
+  }
+  crossPaperDialogVisible.value = true
+}
+
+/** 弹框中选择「单篇查看」：沿用现有节点证据定位到当前论文阅读器 */
+function handleCrossPaperSingleView(): void {
+  const evidence = selectedNodeEvidences.value.find(
+    (item) => item.pageNumber !== null && item.pageNumber !== undefined,
+  )
+  if (evidence) {
+    openEvidenceLocation(evidence)
+    return
+  }
+  ElMessage.info('当前节点暂无带页码的原文证据，可在右侧详情查看节点说明与证据内容')
+}
+
+/** 弹框中确认联合查看：进入独立联合阅读页面 */
+function handleCrossPaperConfirm(paperIds: number[]): void {
+  const sourcePaperId = selectedPaperId.value
+  const nodeId = selectedNodeId.value
+  const targetProjectId = projectId.value
+  if (!sourcePaperId || !nodeId || !targetProjectId) {
+    return
+  }
+  void router.push({
+    name: 'joint-reading',
+    query: {
+      projectId: String(targetProjectId),
+      paperId: String(sourcePaperId),
+      nodeId: String(nodeId),
+      papers: paperIds.join(','),
+      from: isProjectContext.value ? 'project' : 'global',
+    },
+  })
 }
 
 // ------------------------------------------------------------------ 论文与项目加载
@@ -1795,13 +1851,6 @@ onBeforeUnmount(() => {
         </p>
       </div>
       <div class="header-actions">
-        <el-button
-          v-if="selectedProjectId > 0"
-          data-feature="project-graph.entry"
-          @click="openProjectGraph"
-        >
-          项目图谱
-        </el-button>
         <el-select
           v-if="!isProjectContext"
           v-model="selectedProjectId"
@@ -2600,6 +2649,7 @@ onBeforeUnmount(() => {
           :editable="graphEditable"
           :saving="savingNodeId === selectedNode.id"
           :deleting="deletingNodeId === selectedNode.id"
+          :show-view="canShowCrossPaperView(selectedNode)"
           @select-node="revealAndSelect"
           @toggle-branch="toggleNode"
           @locate-evidence="openEvidenceLocation"
@@ -2608,6 +2658,7 @@ onBeforeUnmount(() => {
           @delete-node="handleDeleteNode"
           @update-evidence="handleUpdateEvidence"
           @delete-evidence="handleDeleteEvidence"
+          @view-node="openCrossPaperView"
         />
 
         <template v-else>
@@ -2650,6 +2701,18 @@ onBeforeUnmount(() => {
         </template>
       </aside>
     </div>
+
+    <CrossPaperViewDialog
+      v-model:visible="crossPaperDialogVisible"
+      :project-id="projectId"
+      :paper-id="selectedPaperId ?? 0"
+      :node-id="selectedNode?.id ?? 0"
+      :node-title="selectedNode?.title ?? ''"
+      :knowledge-type="selectedNode?.knowledgeType ?? ''"
+      :current-paper-title="paperDetail?.title || selectedPaperItem?.title || ''"
+      @single="handleCrossPaperSingleView"
+      @confirm="handleCrossPaperConfirm"
+    />
   </section>
 </template>
 

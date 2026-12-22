@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -14,8 +14,8 @@ import { isApiError } from '@/request/error'
 import type { AnalysisReport, ReportExportFormat, ReportVersion } from '@/types/report'
 import { REPORT_EXPORT_OPTIONS, REPORT_TYPE_LABELS } from '@/types/report'
 import { formatDateTime } from '@/utils/format'
-import BackLink from '@/components/common/BackLink.vue'
 import ReportContentView from '@/components/report/ReportContentView.vue'
+import { normalizeCompareReportContent } from '@/components/report/compareReportFormat'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
@@ -32,14 +32,27 @@ const remark = ref('')
 const savingRemark = ref(false)
 const exporting = ref(false)
 
-const editVisible = ref(false)
-const editForm = reactive({ title: '', contentText: '', changeNote: '' })
+const editMode = ref(false)
+const editTitle = ref('')
+const editContent = ref<Record<string, unknown>>({})
+const editChangeNote = ref('')
+const emptyContentText = ref('')
 const savingEdit = ref(false)
 
 const versionVisible = ref(false)
 const versions = ref<ReportVersion[]>([])
 const versionsLoading = ref(false)
 const restoringId = ref<number | null>(null)
+
+const displayContent = computed<Record<string, unknown>>(() => {
+  const content = report.value?.content ?? {}
+  if (!report.value || Object.keys(content).length === 0) {
+    return content
+  }
+  return report.value.reportType === 'PAPER_COMPARE'
+    ? normalizeCompareReportContent(content)
+    : content
+})
 
 const sourceLabel = '文献'
 
@@ -84,40 +97,84 @@ async function saveRemark(): Promise<void> {
   }
 }
 
+/** 进入正文内联编辑：基于当前内容深拷贝一份草稿，取消时可直接丢弃 */
 function openEdit(): void {
   if (!report.value) {
     return
   }
-  editForm.title = report.value.title
-  editForm.contentText = JSON.stringify(report.value.content ?? {}, null, 2)
-  editForm.changeNote = ''
-  editVisible.value = true
+  editTitle.value = report.value.title
+  const source =
+    report.value.reportType === 'PAPER_COMPARE'
+      ? normalizeCompareReportContent(report.value.content ?? {})
+      : (report.value.content ?? {})
+  editContent.value = JSON.parse(JSON.stringify(source)) as Record<string, unknown>
+  editChangeNote.value = ''
+  emptyContentText.value =
+    Object.keys(editContent.value).length === 0
+      ? JSON.stringify(editContent.value, null, 2)
+      : ''
+  editMode.value = true
+}
+
+function cancelEdit(): void {
+  if (savingEdit.value) {
+    return
+  }
+  editMode.value = false
+  editChangeNote.value = ''
+  emptyContentText.value = ''
+}
+
+/** 按 JSON 路径回写原正文中的字段，保持嵌套结构与字段位置不变 */
+function setByPath(target: Record<string, unknown>, path: Array<string | number>, value: unknown): void {
+  if (path.length === 0) {
+    return
+  }
+  let cursor: unknown = target
+  for (let i = 0; i < path.length - 1; i += 1) {
+    if (cursor === null || typeof cursor !== 'object') {
+      return
+    }
+    cursor = (cursor as Record<string | number, unknown>)[path[i]]
+  }
+  if (cursor === null || typeof cursor !== 'object') {
+    return
+  }
+  ;(cursor as Record<string | number, unknown>)[path[path.length - 1]] = value
+}
+
+function handleFieldUpdate(path: Array<string | number>, value: unknown): void {
+  setByPath(editContent.value, path, value)
 }
 
 async function submitEdit(): Promise<void> {
   if (!report.value || savingEdit.value) {
     return
   }
-  let content: Record<string, unknown>
-  try {
-    const parsed: unknown = JSON.parse(editForm.contentText)
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      ElMessage.warning('报告正文必须是 JSON 对象')
+  let content = editContent.value
+  if (Object.keys(content).length === 0 && emptyContentText.value.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(emptyContentText.value)
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        ElMessage.warning('报告正文必须是 JSON 对象')
+        return
+      }
+      content = parsed as Record<string, unknown>
+    } catch {
+      ElMessage.warning('报告正文不是合法 JSON，请检查后再保存')
       return
     }
-    content = parsed as Record<string, unknown>
-  } catch {
-    ElMessage.warning('报告正文不是合法 JSON，请检查后再保存')
-    return
   }
   savingEdit.value = true
   try {
     report.value = await updateReport(report.value.id, {
-      title: editForm.title.trim() || undefined,
+      title: editTitle.value.trim() || undefined,
       content,
-      changeNote: editForm.changeNote.trim() || undefined,
+      changeNote: editChangeNote.value.trim() || undefined,
     })
-    editVisible.value = false
+    editMode.value = false
+    editChangeNote.value = ''
+    emptyContentText.value = ''
     ElMessage.success('报告已保存，历史版本已记录')
   } catch (error) {
     ElMessage.error(messageOf(error, '报告保存失败'))
@@ -231,10 +288,6 @@ async function handleDelete(): Promise<void> {
   }
 }
 
-function goBack(): void {
-  void router.push({ name: 'reports' })
-}
-
 onMounted(loadReport)
 </script>
 
@@ -242,14 +295,26 @@ onMounted(loadReport)
   <section class="report-detail">
     <header class="page-header">
       <div class="header-main">
-        <BackLink class="back-button" label="返回报告列表" @click="goBack" />
-        <h2 class="page-title">{{ report?.title || '分析报告' }}</h2>
+        <el-input
+          v-if="editMode"
+          v-model="editTitle"
+          class="title-editor"
+          maxlength="255"
+          placeholder="报告标题"
+        />
+        <h2 v-else class="page-title">{{ report?.title || '分析报告' }}</h2>
         <p v-if="report" class="page-desc">
           {{ REPORT_TYPE_LABELS[report.reportType] }} · v{{ report.version }} ·
           {{ formatDateTime(report.updatedAt) }}
         </p>
       </div>
-      <div v-if="report" class="header-actions">
+      <div v-if="report && editMode" class="header-actions">
+        <el-button size="small" :disabled="savingEdit" @click="cancelEdit">取消编辑</el-button>
+        <el-button size="small" type="primary" :loading="savingEdit" @click="submitEdit">
+          保存修改
+        </el-button>
+      </div>
+      <div v-else-if="report" class="header-actions">
         <el-button size="small" @click="openEdit">编辑正文</el-button>
         <el-button size="small" @click="openVersions">历史版本</el-button>
         <el-dropdown
@@ -318,12 +383,42 @@ onMounted(loadReport)
             </el-descriptions-item>
           </el-descriptions>
 
-          <EmptyState
-            v-if="!report.content || Object.keys(report.content).length === 0"
-            title="暂无报告内容"
-            description="报告内容为空，可点击「编辑正文」补充"
-          />
-          <ReportContentView v-else :content="report.content" />
+          <div v-if="editMode" class="inline-edit-toolbar">
+            <span class="inline-edit-hint">正在原文位置直接编辑，保存后将记录为新版本</span>
+            <el-input
+              v-model="editChangeNote"
+              size="small"
+              maxlength="500"
+              placeholder="修改说明（写入版本记录，可选）"
+              class="inline-edit-note"
+            />
+          </div>
+
+          <template v-if="editMode">
+            <ReportContentView
+              v-if="Object.keys(editContent).length > 0"
+              :content="editContent"
+              editable
+              @update-field="handleFieldUpdate"
+            />
+            <div v-else class="empty-inline-editor">
+              <p class="empty-inline-hint">报告内容为空，可填写正文 JSON 对象：</p>
+              <el-input
+                v-model="emptyContentText"
+                type="textarea"
+                :rows="10"
+                class="content-json-editor"
+              />
+            </div>
+          </template>
+          <template v-else>
+            <EmptyState
+              v-if="Object.keys(displayContent).length === 0"
+              title="暂无报告内容"
+              description="报告内容为空，可点击「编辑正文」补充"
+            />
+            <ReportContentView v-else :content="displayContent" />
+          </template>
         </el-card>
 
         <el-card shadow="never" class="detail-card remark-card">
@@ -348,29 +443,6 @@ onMounted(loadReport)
         </el-card>
       </div>
     </StateWrapper>
-
-    <el-dialog v-model="editVisible" title="编辑报告" width="720px">
-      <el-form label-position="top">
-        <el-form-item label="报告标题">
-          <el-input v-model="editForm.title" maxlength="255" show-word-limit />
-        </el-form-item>
-        <el-form-item label="报告正文（JSON 对象）">
-          <el-input
-            v-model="editForm.contentText"
-            type="textarea"
-            :rows="16"
-            class="content-editor"
-          />
-        </el-form-item>
-        <el-form-item label="修改说明（写入版本记录）">
-          <el-input v-model="editForm.changeNote" maxlength="500" placeholder="例如：修正实验结论、补充局限性" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="editVisible = false">取消</el-button>
-        <el-button type="primary" :loading="savingEdit" @click="submitEdit">保存</el-button>
-      </template>
-    </el-dialog>
 
     <el-drawer v-model="versionVisible" title="历史版本" size="420px">
       <LoadingSkeleton v-if="versionsLoading" :rows="4" />
@@ -417,10 +489,6 @@ onMounted(loadReport)
   gap: var(--space-1);
 }
 
-.back-button {
-  align-self: flex-start;
-}
-
 .page-title {
   margin: 0;
   font-size: var(--font-size-xl);
@@ -431,6 +499,61 @@ onMounted(loadReport)
   margin: 0;
   font-size: var(--font-size-sm);
   color: var(--color-text-tertiary);
+}
+
+.title-editor {
+  width: min(560px, 70vw);
+}
+
+.title-editor :deep(.el-input__wrapper) {
+  padding: 2px 10px;
+  border-radius: var(--radius-md, 8px);
+}
+
+.title-editor :deep(.el-input__inner) {
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-semibold, 600);
+  color: var(--color-text-primary);
+}
+
+.inline-edit-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+  padding: 8px 10px;
+  background-color: #f4faf6;
+  border: 1px solid #c9e0d2;
+  border-radius: var(--radius-md, 8px);
+}
+
+.inline-edit-hint {
+  font-size: var(--font-size-xs);
+  color: #3d6b52;
+  white-space: nowrap;
+}
+
+.inline-edit-note {
+  flex: 1;
+  min-width: 220px;
+}
+
+.empty-inline-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.empty-inline-hint {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.content-json-editor :deep(textarea) {
+  font-family: var(--font-family-mono, monospace);
+  font-size: 12px;
 }
 
 .header-actions {
@@ -479,9 +602,11 @@ onMounted(loadReport)
   margin-top: var(--space-3);
 }
 
-.content-editor :deep(textarea) {
-  font-family: var(--font-family-mono, monospace);
-  font-size: 12px;
+/* 我的批注跟随报告正文上下滚动，保持在可视区域内 */
+.remark-card {
+  position: sticky;
+  top: var(--space-4);
+  align-self: start;
 }
 
 .version-list {

@@ -60,6 +60,18 @@ public class MockModelClient implements ModelClient {
         if (systemPrompt != null && systemPrompt.contains("paperGraphValidate")) {
             return paperGraphValidateJson();
         }
+        if (systemPrompt != null && systemPrompt.contains("crossPaperMatch")) {
+            return "{\"decisions\": [], \"canonical_name\": \"\", \"aliases\": []}";
+        }
+        if (systemPrompt != null && systemPrompt.contains("crossPaperCompare")) {
+            return "{\"papers\": [], \"commonalities\": [], \"differences\": [], "
+                    + "\"note\": \"离线演示模式未生成对照分析，请接入真实模型后重试。\"}";
+        }
+        if (systemPrompt != null && systemPrompt.contains("crossPaperReport")) {
+            return "{\"commonMethods\": [], \"dataProcessing\": [], \"experimentTechniques\": [], "
+                    + "\"paperProsCons\": [], \"sources\": [], "
+                    + "\"overallSummary\": \"离线演示模式未生成模型对比分析，以下为基于论文知识图谱与跨论文关联的结构化对比。\"}";
+        }
         if (systemPrompt != null && systemPrompt.contains("researchGaps")) {
             return researchGapsJson(userPrompt);
         }

@@ -241,6 +241,30 @@ public class TaskService {
         return task;
     }
 
+    /**
+     * 跨论文知识关联匹配任务：businessId = biz_cross_paper_task.id。
+     * 幂等去重由调用方按项目/论文的进行中跨论文任务记录完成。
+     */
+    public TaskRecord createCrossPaperMatchTask(Long projectId, Long userId, Long crossTaskId,
+                                                Long modelProfileId) {
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setTaskType("CROSS_PAPER_MATCH");
+        task.setBusinessId(crossTaskId);
+        task.setModelProfileId(modelProfileId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(2);
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("跨论文知识关联任务已创建 taskId={} crossTaskId={} projectId={}",
+                task.getId(), crossTaskId, projectId);
+        return task;
+    }
+
     /** 当前项目是否存在进行中的项目图谱构建任务 */
     public boolean hasActiveProjectGraphBuild(Long projectId) {
         Long count = taskMapper.selectCount(new LambdaQueryWrapper<TaskRecord>()

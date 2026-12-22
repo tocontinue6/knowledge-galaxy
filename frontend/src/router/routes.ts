@@ -114,6 +114,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '知识图谱' },
       },
       {
+        path: 'joint-reading',
+        name: 'joint-reading',
+        component: () => import('@/views/knowledge/JointReadingView.vue'),
+        meta: { title: '多篇论文联合阅读', immersive: true },
+      },
+      {
         path: 'insights',
         name: 'research-gaps',
         component: () => import('@/views/insight/ResearchGapView.vue'),
@@ -341,12 +347,6 @@ export const routes: RouteRecordRaw[] = [
         name: 'project-graph',
         component: () => import('@/views/knowledge/PaperKnowledgeGraphView.vue'),
         meta: { title: '单篇论文图谱', requiresProject: true },
-      },
-      {
-        path: 'knowledge-graph',
-        name: 'project-graph-overview',
-        component: () => import('@/views/knowledge/ProjectKnowledgeGraphView.vue'),
-        meta: { title: '项目图谱', requiresProject: true },
       },
       {
         path: 'insights',

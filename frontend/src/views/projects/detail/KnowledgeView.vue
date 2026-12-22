@@ -193,9 +193,6 @@ async function handleRemove(item: KnowledgeItem): Promise<void> {
         </p>
       </div>
       <div class="header-actions">
-        <el-button data-feature="knowledge.base.project-graph" @click="router.push({ name: 'project-graph-overview', params: { id: projectId } })">
-          项目图谱
-        </el-button>
         <el-button @click="router.push({ name: 'project-graph', params: { id: projectId } })">
           单篇图谱
         </el-button>

@@ -72,6 +72,9 @@ class LiteratureAnalysisServiceTest {
     @Mock
     private AnnotationService annotationService;
 
+    @Mock
+    private com.researchos.crosspaper.CrossPaperReportService crossPaperReportService;
+
     @InjectMocks
     private LiteratureAnalysisService service;
 

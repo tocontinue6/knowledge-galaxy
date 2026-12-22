@@ -30,6 +30,7 @@ export function buildPaperGraphEvidenceReaderTarget(
   evidence: PaperGraphEvidenceItem,
   paperId: number,
   projectId: number,
+  options?: { fromGlobal?: boolean },
 ): PaperGraphEvidenceReaderTarget | null {
   if (!Number.isFinite(paperId) || paperId <= 0 || !canLocatePaperGraphEvidence(evidence)) {
     return null
@@ -39,6 +40,10 @@ export function buildPaperGraphEvidenceReaderTarget(
     evidence: String(evidence.id),
     nature: evidence.evidenceNature || 'DIRECT',
     sourceKind: evidence.sourceKind || 'PARAGRAPH',
+    from: 'paper-graph',
+  }
+  if (options?.fromGlobal) {
+    query.fromGlobal = '1'
   }
   if (projectId > 0) {
     query.projectId = String(projectId)

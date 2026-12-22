@@ -83,7 +83,28 @@ public final class ReportContentRenderer {
             Map.entry("annotations", "阅读批注"),
             Map.entry("quote", "原文摘录"),
             Map.entry("comment", "批注内容"),
-            Map.entry("color", "批注颜色"));
+            Map.entry("color", "批注颜色"),
+            Map.entry("analysisBasis", "分析依据"),
+            Map.entry("participatingPapers", "参与比较论文"),
+            Map.entry("publicationYear", "发表年份"),
+            Map.entry("commonMethods", "共同研究方法对比"),
+            Map.entry("knowledgeName", "共同知识"),
+            Map.entry("papers", "涉及论文"),
+            Map.entry("nodeTitle", "图谱节点"),
+            Map.entry("usage", "在本文中的作用"),
+            Map.entry("differences", "差异"),
+            Map.entry("improvements", "改进点"),
+            Map.entry("comparison", "对比结论"),
+            Map.entry("dataProcessingComparison", "数据处理对比"),
+            Map.entry("experimentComparison", "实验技术对比"),
+            Map.entry("aspect", "对比方面"),
+            Map.entry("approach", "具体做法"),
+            Map.entry("paperProsCons", "各论文优缺点与局限"),
+            Map.entry("advantages", "优点"),
+            Map.entry("disadvantages", "缺点"),
+            Map.entry("authorLimitations", "作者明确指出的局限"),
+            Map.entry("aiLimitations", "AI 分析的潜在局限"),
+            Map.entry("overallSummary", "综合对比结论"));
 
     private ReportContentRenderer() {
     }

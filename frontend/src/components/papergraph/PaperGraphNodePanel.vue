@@ -52,6 +52,7 @@ const props = defineProps<{
   editable?: boolean
   saving?: boolean
   deleting?: boolean
+  showView?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -63,6 +64,7 @@ const emit = defineEmits<{
   (event: 'delete-node', nodeId: number): void
   (event: 'update-evidence', evidenceId: number, payload: PaperGraphEvidencePayload): void
   (event: 'delete-evidence', evidenceId: number): void
+  (event: 'view-node', nodeId: number): void
 }>()
 
 const modelView = ref<'composition' | 'workflow'>('composition')
@@ -313,7 +315,27 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
 <template>
   <div class="node-panel">
     <div class="panel-title-row">
-      <h3 class="panel-title">{{ node.title }}</h3>
+      <div class="panel-title-main">
+        <h3 class="panel-title">{{ node.title }}</h3>
+        <button
+          v-if="showView"
+          type="button"
+          class="view-btn"
+          title="对比单篇原文，或与项目中其他论文联合对照阅读"
+          @click="emit('view-node', node.id)"
+        >
+          <svg class="view-btn-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4Z"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linejoin="round"
+            />
+            <circle cx="8" cy="8" r="1.8" stroke="currentColor" stroke-width="1.3" />
+          </svg>
+          对比
+        </button>
+      </div>
       <span
         v-if="detail.typeLabel && detail.typeLabel !== boardLabel"
         class="panel-tag"
@@ -1254,6 +1276,15 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
   gap: var(--space-2);
 }
 
+.panel-title-main {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .panel-title {
   margin: 0;
   font-family: var(--font-family-display);
@@ -2029,6 +2060,38 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.view-btn {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 1px 8px;
+  font-family: inherit;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold, 600);
+  line-height: 1.6;
+  color: var(--color-primary);
+  cursor: pointer;
+  background-color: var(--color-primary-soft, #eef6f1);
+  border: 1px solid var(--color-primary-light-5, #b9d8c6);
+  border-radius: var(--radius-pill);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.view-btn:hover {
+  color: #fff;
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.view-btn-icon {
+  width: 12px;
+  height: 12px;
 }
 
 .tone-background {

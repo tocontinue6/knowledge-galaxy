@@ -30,6 +30,8 @@ public record KnowledgeResponse(
         String correctionNote,
         LocalDateTime createdAt,
         LocalDateTime updatedAt,
-        List<KnowledgeSourceResponse> sources
+        List<KnowledgeSourceResponse> sources,
+        /** 来源论文标题（列表场景取首条来源证据对应的论文），无来源时为 null */
+        String sourcePaperTitle
 ) {
 }

@@ -197,7 +197,15 @@ export const routes: RouteRecordRaw[] = [
         path: 'settings/quota',
         name: 'settings-quota',
         component: () => import('@/views/settings/MyQuotaView.vue'),
-        meta: { title: 'AI 额度' },
+        meta: {
+          title: 'AI 额度',
+          breadcrumb: [
+            { label: '工作台', to: '/dashboard' },
+            { label: '设置', to: '/settings/account' },
+            { label: 'AI 设置', to: '/settings/ai' },
+            { label: '额度用量' },
+          ],
+        },
       },
       {
         path: 'cashier/:orderNo',
@@ -240,25 +248,6 @@ export const routes: RouteRecordRaw[] = [
         name: 'admin-graph-projection',
         component: () => import('@/views/admin/GraphProjectionView.vue'),
         meta: { title: '图投影监控', requiresAdmin: true },
-      },
-      {
-        path: 'tasks',
-        name: 'tasks',
-        component: () => import('@/views/tasks/TaskListView.vue'),
-        meta: { title: '任务' },
-      },
-      {
-        path: 'tasks/:id',
-        name: 'task-detail',
-        component: () => import('@/views/tasks/TaskDetailView.vue'),
-        meta: {
-          title: '任务详情',
-          breadcrumb: [
-            { label: '工作台', to: '/dashboard' },
-            { label: '任务中心', to: '/tasks' },
-            { label: '任务详情' },
-          ],
-        },
       },
       { path: 'settings', redirect: '/settings/account' },
       {

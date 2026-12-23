@@ -2028,14 +2028,14 @@ onBeforeUnmount(() => {
               :value="selectedCorePaperId"
               label="本论文（上传 PDF）"
             />
-            <el-option-group v-if="selectedCoreReferences.length > 0" label="关联文献">
+            <template v-if="selectedCoreReferences.length > 0">
               <el-option
                 v-for="ref in selectedCoreReferences"
                 :key="ref.paperId"
                 :value="ref.paperId"
                 :label="paperOptionLabel(ref)"
               />
-            </el-option-group>
+            </template>
           </el-select>
         </div>
         <el-button

@@ -244,7 +244,7 @@ async function handleRebuild(row: ModelProfile): Promise<void> {
   rebuildingId.value = row.id
   try {
     const result = await rebuildModelVectors(row.id)
-    ElMessage.success(`已投递 ${result.projects} 个项目的向量重建任务，可在任务中心查看进度`)
+    ElMessage.success(`已投递 ${result.projects} 个项目的向量重建任务`)
   } catch (error) {
     ElMessage.error(messageOf(error, '向量重建失败'))
   } finally {
@@ -566,10 +566,15 @@ onMounted(() => {
   <section class="settings-page">
     <SettingsNav />
     <header class="page-header">
-      <h2 class="page-title">AI 设置</h2>
-      <p class="page-desc">
-        平台模型由服务端环境变量控制；你也可以绑定自己的模型服务（BYOK），密钥加密存储、接口不回显。
-      </p>
+      <div class="page-header-main">
+        <h2 class="page-title">AI 设置</h2>
+        <p class="page-desc">
+          平台模型由服务端环境变量控制；你也可以绑定自己的模型服务（BYOK），密钥加密存储、接口不回显。
+        </p>
+      </div>
+      <el-button class="quota-button" @click="$router.push('/settings/quota')">
+        查看 AI 额度与用量 →
+      </el-button>
     </header>
 
     <StateWrapper :loading="loading" :error="errorMessage" :empty="false" @retry="loadModel">
@@ -1001,6 +1006,17 @@ onMounted(() => {
   gap: var(--space-4);
 }
 
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.page-header-main {
+  min-width: 0;
+}
+
 .page-title {
   margin: 0 0 var(--space-1);
   font-size: var(--font-size-xl);
@@ -1011,6 +1027,10 @@ onMounted(() => {
   margin: 0;
   font-size: var(--font-size-sm);
   color: var(--color-text-tertiary);
+}
+
+.quota-button {
+  flex-shrink: 0;
 }
 
 .settings-grid {

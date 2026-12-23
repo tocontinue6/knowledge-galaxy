@@ -211,7 +211,6 @@ async function handleMoveConfirm(parentId: number): Promise<void> {
         删除
       </el-button>
     </div>
-    <p class="panel-hint">新建的目录会挂在当前选中目录下，仅空目录可删除。</p>
 
     <FolderPickerDialog
       v-model:visible="moveVisible"
@@ -263,12 +262,5 @@ async function handleMoveConfirm(parentId: number): Promise<void> {
 .panel-actions {
   display: flex;
   gap: var(--space-2);
-}
-
-.panel-hint {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-base);
-  color: var(--color-text-tertiary);
 }
 </style>

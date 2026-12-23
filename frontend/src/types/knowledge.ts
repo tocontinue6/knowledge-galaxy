@@ -86,6 +86,8 @@ export interface KnowledgeItem {
   createdAt: string
   updatedAt: string
   sources: KnowledgeSource[]
+  /** 来源论文标题（列表场景由后端按首条来源证据补全），无来源时为 null */
+  sourcePaperTitle?: string | null
 }
 
 /** 手工录入的来源证据，chunkId 可为空，只标文献与页码 */

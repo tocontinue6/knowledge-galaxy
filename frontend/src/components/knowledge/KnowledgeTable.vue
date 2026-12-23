@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { KnowledgeItem, KnowledgeType } from '@/types/knowledge'
 import { KNOWLEDGE_TYPE_LABELS } from '@/utils/knowledge'
-import KnowledgeReviewTag from './KnowledgeReviewTag.vue'
 
 interface Props {
   records: KnowledgeItem[]
@@ -56,9 +55,9 @@ function handleRowCommand(command: string, item: KnowledgeItem): void {
         </el-tag>
       </template>
     </el-table-column>
-    <el-table-column label="审核状态" min-width="210">
+    <el-table-column label="来源论文" min-width="220" show-overflow-tooltip>
       <template #default="{ row }">
-        <KnowledgeReviewTag :status="row.reviewStatus" :note="row.reviewNote" />
+        {{ row.sourcePaperTitle || '—' }}
       </template>
     </el-table-column>
     <el-table-column v-if="props.showProject" label="所属项目" min-width="160" show-overflow-tooltip>

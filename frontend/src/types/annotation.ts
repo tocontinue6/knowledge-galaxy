@@ -119,9 +119,11 @@ export interface NormalizedPoint {
   y: number
 }
 
-/** 批注扩展信息：墨迹路径、区域几何与外部原始 JSON 等 */
+/** 批注扩展信息：墨迹路径、中文译文与外部原始 JSON 等 */
 export interface AnnotationExtra {
   inkPaths?: NormalizedPoint[][]
+  /** 选中原文对应的中文译文，创建批注时一并保存 */
+  translation?: string
   [key: string]: unknown
 }
 
@@ -209,9 +211,6 @@ export interface AnnotationQuery {
 /** 选中文本 AI 动作，与后端 paper-selection 提示词约定一致 */
 export type AssistAction = 'EXPLAIN' | 'SUMMARIZE' | 'TRANSLATE' | 'ASK'
 
-/** 浮动工具条动作：SAVE 表示保存为知识，其余走 AI 面板 */
-export type SelectionToolbarAction = 'EXPLAIN' | 'SUMMARIZE' | 'TRANSLATE' | 'SAVE'
-
 /** 阅读器 AI 请求体：ASK 时 question 必填；ASK 且 selectedText 为空字符串表示针对全文提问 */
 export interface PaperAssistPayload {
   action: AssistAction
@@ -223,21 +222,6 @@ export interface PaperAssistPayload {
 /** 选中文本 AI 结果，纯文本 */
 export interface PaperAssistResult {
   text: string
-}
-
-/** 选中文本保存为知识请求体 */
-export interface SelectionKnowledgePayload {
-  title?: string
-  content: string
-  pageNumber?: number
-  selectedText: string
-}
-
-/** 保存为知识后的最小回执：后端返回知识条目，前端只用到这几项 */
-export interface SelectionKnowledgeResult {
-  id: number
-  title: string
-  reviewStatus: string
 }
 
 /** 参考文献自动抽取结果 */

@@ -30,8 +30,9 @@ const route = useRoute()
 const router = useRouter()
 
 const PROJECT_PAGE_SIZE = 100
-const STATUS_FILTERS: Array<{ value: GapStatus | ''; label: string }> = [
-  { value: '', label: '全部' },
+type StatusFilterValue = GapStatus | 'ALL'
+const STATUS_FILTERS: Array<{ value: StatusFilterValue; label: string }> = [
+  { value: 'ALL', label: '全部' },
   { value: 'PENDING', label: '待确认' },
   { value: 'APPROVED', label: '已确认' },
   { value: 'REJECTED', label: '已驳回' },
@@ -44,7 +45,7 @@ const gaps = ref<ResearchGap[]>([])
 const loading = ref(true)
 const analyzing = ref(false)
 const errorMessage = ref('')
-const statusFilter = ref<GapStatus | ''>('')
+const statusFilter = ref<StatusFilterValue>('ALL')
 const dialogVisible = ref(false)
 const submitting = ref(false)
 const editingId = ref<number | null>(null)
@@ -69,9 +70,9 @@ const isProjectContext = computed(() => routeProjectId.value > 0)
 const projectId = computed(() => (isProjectContext.value ? routeProjectId.value : selectedProjectId.value))
 
 const filteredGaps = computed(() =>
-  statusFilter.value
-    ? gaps.value.filter((gap) => gap.status === statusFilter.value)
-    : gaps.value,
+  statusFilter.value === 'ALL'
+    ? gaps.value
+    : gaps.value.filter((gap) => gap.status === statusFilter.value),
 )
 
 const summary = computed(() => {
@@ -329,6 +330,14 @@ onMounted(async () => {
         >
           <el-option v-for="project in projects" :key="project.id" :value="project.id" :label="project.name" />
         </el-select>
+        <el-select v-model="statusFilter" class="status-select" aria-label="按状态筛选">
+          <el-option
+            v-for="filter in STATUS_FILTERS"
+            :key="filter.value"
+            :value="filter.value"
+            :label="filter.label"
+          />
+        </el-select>
         <el-button @click="openCreateDialog">手工记录</el-button>
         <el-button type="primary" :loading="analyzing" @click="handleAnalyze">
           <NavIcon name="spark" :size="15" />
@@ -360,16 +369,6 @@ onMounted(async () => {
     </div>
 
     <div class="filter-bar">
-      <button
-        v-for="filter in STATUS_FILTERS"
-        :key="filter.value"
-        type="button"
-        class="filter-chip"
-        :class="{ 'is-active': statusFilter === filter.value }"
-        @click="statusFilter = filter.value"
-      >
-        {{ filter.label }}
-      </button>
       <span class="filter-count">{{ filteredGaps.length }} 条</span>
     </div>
 
@@ -529,6 +528,11 @@ onMounted(async () => {
   margin-bottom: var(--space-5);
 }
 
+.header-text {
+  flex: 1;
+  min-width: 0;
+}
+
 .eyebrow {
   margin: 0 0 var(--space-1);
   font-family: var(--font-family-mono);
@@ -555,14 +559,19 @@ onMounted(async () => {
 
 .header-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
 }
 
 .project-select {
-  width: 200px;
+  width: 190px;
+}
+
+.status-select {
+  width: 130px;
 }
 
 .button-text {
@@ -612,28 +621,6 @@ onMounted(async () => {
   align-items: center;
   gap: var(--space-2);
   margin-bottom: var(--space-4);
-}
-
-.filter-chip {
-  padding: var(--space-1) var(--space-3);
-  font-size: var(--font-size-sm);
-  color: var(--color-text-tertiary);
-  background: transparent;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-standard);
-}
-
-.filter-chip:hover {
-  color: var(--color-text-primary);
-  border-color: var(--color-border-strong);
-}
-
-.filter-chip.is-active {
-  color: var(--color-text-inverse);
-  background-color: var(--color-text-primary);
-  border-color: var(--color-text-primary);
 }
 
 .filter-count {
@@ -695,9 +682,9 @@ onMounted(async () => {
 }
 
 .status-badge.is-approved {
-  color: var(--color-text-inverse);
-  background-color: var(--color-text-primary);
-  border-color: var(--color-text-primary);
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-light-5);
 }
 
 .status-badge.is-rejected {
@@ -825,12 +812,13 @@ onMounted(async () => {
   width: 100%;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1080px) {
   .page-header {
     flex-direction: column;
   }
 
   .header-actions {
+    flex-wrap: wrap;
     justify-content: flex-start;
   }
 

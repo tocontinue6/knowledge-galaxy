@@ -2,14 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type {
-  AnnotationColor,
   AnnotationType,
   NormalizedPoint,
   NormalizedRect,
   PaperAnnotation,
   PdfEvidenceFocus,
   PdfTextSelection,
-  SelectionToolbarAction,
 } from '@/types/annotation'
 import PdfFlowPage from './PdfFlowPage.vue'
 
@@ -22,10 +20,8 @@ interface Props {
   zoom: number
   /** 打开时定位到的物理页序号（1 起） */
   initialPage?: number
-  /** 文献 id：划词翻译与保存为知识依赖它 */
+  /** 文献 id：划词翻译依赖它 */
   paperId: number
-  /** 项目 id：0 表示全局文献，不支持保存为知识 */
-  projectId?: number
   annotations?: PaperAnnotation[]
   evidenceFocus?: PdfEvidenceFocus | null
   /** 当前批注绘制工具：区域框选 / 墨迹，null 表示普通阅读模式 */
@@ -34,7 +30,6 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   initialPage: 1,
-  projectId: 0,
   annotations: () => [],
   evidenceFocus: null,
   activeTool: null,
@@ -44,8 +39,8 @@ const emit = defineEmits<{
   pageChange: [pageNumber: number]
   selection: [selection: PdfTextSelection]
   selectAnnotation: [annotation: PaperAnnotation]
-  action: [action: SelectionToolbarAction]
-  highlight: [color: AnnotationColor]
+  translation: [payload: { sourceText: string; translation: string }]
+  ask: []
   create: [type: AnnotationType]
   drawArea: [pageNumber: number, rect: NormalizedRect]
   drawInk: [pageNumber: number, points: NormalizedPoint[]]
@@ -130,6 +125,8 @@ function handleScroll(): void {
     if (programmaticScrolling) {
       return
     }
+    // 用户手动滚动后放弃尚未完成的批注定位校正
+    clearAnnotationLocate()
     const next = resolveCurrentPage()
     if (next !== currentPage.value) {
       currentPage.value = next
@@ -192,6 +189,7 @@ function scrollToPage(pageNumber: number, smooth = true): void {
   // 用户显式跳页时取消尚未完成的初始定位校正
   locateTarget = 0
   clearLocateTimers()
+  clearAnnotationLocate()
   lockScrollEvents(smooth ? 700 : 150)
   container.scrollTo({
     top: Math.max(pageOffsetTop(target, container) - 28, 0),
@@ -199,6 +197,136 @@ function scrollToPage(pageNumber: number, smooth = true): void {
   })
   currentPage.value = pageNumber
   emit('pageChange', pageNumber)
+}
+
+/** 批注几何中心的归一化锚点：优先使用矩形坐标，其次墨迹路径包围盒 */
+function resolveAnnotationAnchor(annotation: PaperAnnotation): { x: number; y: number } | null {
+  const rects = annotation.rects ?? []
+  if (rects.length > 0) {
+    let minX = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let minY = Number.POSITIVE_INFINITY
+    let maxY = Number.NEGATIVE_INFINITY
+    for (const rect of rects) {
+      const x = Number(rect.x)
+      const y = Number(rect.y)
+      const width = Number(rect.width)
+      const height = Number(rect.height)
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) {
+        continue
+      }
+      minX = Math.min(minX, x)
+      minY = Math.min(minY, y)
+      maxX = Math.max(maxX, x + width)
+      maxY = Math.max(maxY, y + height)
+    }
+    if (Number.isFinite(minX) && Number.isFinite(minY)) {
+      return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 }
+    }
+  }
+  const rawPaths = annotation.extra?.inkPaths
+  if (Array.isArray(rawPaths)) {
+    let minX = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let minY = Number.POSITIVE_INFINITY
+    let maxY = Number.NEGATIVE_INFINITY
+    for (const rawPath of rawPaths) {
+      if (!Array.isArray(rawPath)) {
+        continue
+      }
+      for (const point of rawPath) {
+        const x = Number((point as { x?: unknown } | null)?.x)
+        const y = Number((point as { y?: unknown } | null)?.y)
+        if (!Number.isFinite(x) || !Number.isFinite(y)) {
+          continue
+        }
+        minX = Math.min(minX, x)
+        minY = Math.min(minY, y)
+        maxX = Math.max(maxX, x)
+        maxY = Math.max(maxY, y)
+      }
+    }
+    if (Number.isFinite(minX) && Number.isFinite(minY)) {
+      return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 }
+    }
+  }
+  return null
+}
+
+/** 待定位的批注位置：页面渲染会改变页高，需要在多个时间点按真实页高重新校正 */
+let annotationLocatePage = 0
+let annotationLocateRatio = 0
+let annotationLocateTop = 0
+let annotationLocateTimers: number[] = []
+
+function clearAnnotationLocate(): void {
+  annotationLocatePage = 0
+  annotationLocateTimers.forEach((timer) => window.clearTimeout(timer))
+  annotationLocateTimers = []
+}
+
+/** 把批注所在垂直位置滚动到视口中间 */
+function applyAnnotationLocate(): void {
+  if (annotationLocatePage <= 0) {
+    return
+  }
+  const container = scrollRef.value
+  const pageEl = pageEls.get(annotationLocatePage)
+  if (!container || !pageEl) {
+    return
+  }
+  const height = pageEl.getBoundingClientRect().height
+  const maxTop = Math.max(container.scrollHeight - container.clientHeight, 0)
+  const top = pageOffsetTop(pageEl, container) + annotationLocateRatio * height - container.clientHeight / 2
+  const next = Math.min(Math.max(top, 0), maxTop)
+  annotationLocateTop = next
+  lockScrollEvents(600)
+  container.scrollTo({ top: next, behavior: 'auto' })
+  currentPage.value = annotationLocatePage
+  emit('pageChange', annotationLocatePage)
+}
+
+/** 批注定位：滚动到批注在页内的具体位置（无几何坐标时回退到所在页顶部） */
+function scrollToAnnotation(annotation: PaperAnnotation, smooth = true): void {
+  const pageNumberValue = Math.trunc(annotation.pageNumber)
+  const container = scrollRef.value
+  const pageEl = pageEls.get(pageNumberValue)
+  const anchor = resolveAnnotationAnchor(annotation)
+  if (!container || !pageEl || !anchor) {
+    scrollToPage(annotation.pageNumber, smooth)
+    return
+  }
+  // 取消尚未完成的初始定位与上一次批注定位
+  locateTarget = 0
+  clearLocateTimers()
+  clearAnnotationLocate()
+  annotationLocatePage = pageNumberValue
+  annotationLocateRatio = Math.min(Math.max(anchor.y, 0), 1)
+  applyAnnotationLocate()
+  // 目标页可能尚未完成渲染导致页高是占位高度，待渲染完成后按真实页高再校正
+  ;[120, 400, 900].forEach((delay) => {
+    annotationLocateTimers.push(
+      window.setTimeout(() => {
+        if (annotationLocatePage <= 0) {
+          return
+        }
+        const current = scrollRef.value
+        // 用户已手动滚动离开时放弃后续校正，避免把视图拉回
+        if (current && Math.abs(current.scrollTop - annotationLocateTop) > 6) {
+          clearAnnotationLocate()
+          return
+        }
+        applyAnnotationLocate()
+      }, delay),
+    )
+  })
+  annotationLocateTimers.push(
+    window.setTimeout(() => {
+      if (annotationLocatePage === pageNumberValue) {
+        annotationLocatePage = 0
+      }
+    }, 2000),
+  )
 }
 
 function setPageRef(page: number, instance: unknown): void {
@@ -217,6 +345,9 @@ function handlePageRendered(page: number, height: number): void {
   }
   // 首屏页面渲染会修正页高，按真实高度重新校正初始定位
   applyInitialLocate()
+  if (annotationLocatePage === page) {
+    applyAnnotationLocate()
+  }
 }
 
 function forwardSelection(payload: PdfTextSelection): void {
@@ -227,12 +358,12 @@ function forwardSelectAnnotation(annotation: PaperAnnotation): void {
   emit('selectAnnotation', annotation)
 }
 
-function forwardAction(action: SelectionToolbarAction): void {
-  emit('action', action)
+function forwardTranslation(payload: { sourceText: string; translation: string }): void {
+  emit('translation', payload)
 }
 
-function forwardHighlight(color: AnnotationColor): void {
-  emit('highlight', color)
+function forwardAsk(): void {
+  emit('ask')
 }
 
 function forwardCreate(type: AnnotationType): void {
@@ -307,12 +438,13 @@ onBeforeUnmount(() => {
   window.clearTimeout(programmaticTimer)
   window.cancelAnimationFrame(scrollFrame)
   clearLocateTimers()
+  clearAnnotationLocate()
   resizeObserver?.disconnect()
   resizeObserver = null
   pageEls.clear()
 })
 
-defineExpose({ scrollToPage })
+defineExpose({ scrollToPage, scrollToAnnotation })
 </script>
 
 <template>
@@ -327,14 +459,13 @@ defineExpose({ scrollToPage })
         :width="pageWidth"
         :aspect="aspect"
         :paper-id="paperId"
-        :project-id="projectId"
         :annotations="annotations"
         :evidence-focus="evidenceFocus"
         :active-tool="activeTool"
         @selection="forwardSelection"
         @select-annotation="forwardSelectAnnotation"
-        @action="forwardAction"
-        @highlight="forwardHighlight"
+        @translation="forwardTranslation"
+        @ask="forwardAsk"
         @create="forwardCreate"
         @draw-area="forwardDrawArea"
         @draw-ink="forwardDrawInk"

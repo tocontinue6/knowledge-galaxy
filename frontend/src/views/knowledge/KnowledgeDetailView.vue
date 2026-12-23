@@ -15,7 +15,6 @@ import type { CorrectionHistoryItem } from '@/types/correction'
 import type { KnowledgeRelation } from '@/types/graph'
 import { getPaperGraphRelation } from '@/utils/paperGraph'
 import { fetchKnowledgeRelations } from '@/api/graph'
-import { knowledgeTypeLabel, sourceTypeLabel } from '@/utils/knowledge'
 import StateWrapper from '@/components/common/StateWrapper.vue'
 import NavIcon from '@/components/layout/NavIcon.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -259,28 +258,8 @@ async function openHistory(): Promise<void> {
 
       <template v-if="item">
         <el-card shadow="never" class="detail-card">
-          <div class="status-row">
-            <el-tag :type="aiRetrievable ? 'success' : 'warning'" size="small" effect="plain">
-              {{ aiRetrievable ? 'AI 可检索' : 'AI 不可检索' }}
-            </el-tag>
-            <el-tag type="info" size="small" effect="plain">
-              {{ knowledgeTypeLabel(item.knowledgeType) }}
-            </el-tag>
-            <span class="meta-text">来源：{{ sourceTypeLabel(item.sourceType) }}</span>
-            <span v-if="item.researchField" class="meta-text">研究领域：{{ item.researchField }}</span>
-          </div>
-
           <el-alert
-            v-if="item.reviewStatus === 'PENDING'"
-            class="review-alert"
-            type="warning"
-            :closable="false"
-            show-icon
-            title="待审核，暂不参与 AI 检索"
-            description="审核通过后，这条知识才会进入检索范围；在此之前不会出现在 AI 回答的证据中。"
-          />
-          <el-alert
-            v-else-if="item.reviewStatus === 'REJECTED'"
+            v-if="item.reviewStatus === 'REJECTED'"
             class="review-alert"
             type="error"
             :closable="false"
@@ -473,14 +452,6 @@ async function openHistory(): Promise<void> {
 .detail-card {
   margin-bottom: var(--space-4);
   border-radius: var(--radius-lg);
-}
-
-.status-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
 }
 
 .meta-text {

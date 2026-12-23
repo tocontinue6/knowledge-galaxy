@@ -18,10 +18,3 @@ export interface TaskItem {
   finishedAt: string | null
   createdAt: string
 }
-
-/** 任务分页查询参数，status 为空表示全部状态 */
-export interface TaskListQuery {
-  status?: TaskStatus | ''
-  pageNum: number
-  pageSize: number
-}

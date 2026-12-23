@@ -30,6 +30,7 @@ const tabs = [
 .settings-nav {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: var(--space-1);
   padding: 4px;
   background-color: var(--color-bg-page);

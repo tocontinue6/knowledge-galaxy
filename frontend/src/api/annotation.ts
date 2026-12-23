@@ -7,8 +7,6 @@ import type {
   PaperAssistPayload,
   PaperAssistResult,
   ReferenceExtractionResult,
-  SelectionKnowledgePayload,
-  SelectionKnowledgeResult,
 } from '@/types/annotation'
 import type {
   CitationIntentCorrectPayload,
@@ -65,18 +63,6 @@ export function assistPaperSelection(
   payload: PaperAssistPayload,
 ): Promise<PaperAssistResult> {
   return http.post<PaperAssistResult>(`/v1/papers/${paperId}/assist`, payload)
-}
-
-/** 选中文本保存为项目知识，后端固定创建 PENDING 草稿 */
-export function saveSelectionKnowledge(
-  projectId: number,
-  paperId: number,
-  payload: SelectionKnowledgePayload,
-): Promise<SelectionKnowledgeResult> {
-  return http.post<SelectionKnowledgeResult>(
-    `/v1/projects/${projectId}/papers/${paperId}/selection-knowledge`,
-    payload,
-  )
 }
 
 /** 从正文自动抽取参考文献，返回本次新增条数 */

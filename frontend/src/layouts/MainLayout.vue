@@ -46,7 +46,6 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { path: '/assistant', label: '科研助手', icon: 'assistant' },
       { path: '/reports', label: '分析报告', icon: 'report' },
-      { path: '/tasks', label: '任务中心', icon: 'tasks' },
     ],
   },
 ]

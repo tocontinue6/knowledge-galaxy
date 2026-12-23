@@ -88,7 +88,7 @@ async function handleRebuild(): Promise<void> {
   embeddingSubmitting.value = true
   try {
     const task = await requestEmbedding(props.projectId)
-    ElMessage.success(`向量任务已提交（#${task.id}），完成后可在任务中心查看`)
+    ElMessage.success(`向量任务已提交（#${task.id}）`)
   } catch (error) {
     ElMessage.error(isApiError(error) ? error.message : '向量任务提交失败，请稍后重试')
   } finally {

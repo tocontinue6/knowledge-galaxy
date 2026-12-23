@@ -64,13 +64,6 @@ const lastReadingPercent = computed(() => {
   return Math.min(100, Math.round((item.lastReadPage / item.pageCount) * 100))
 })
 
-const quickLinks = [
-  { label: '项目管理', description: '进入项目查看与管理项目文献', to: '/projects', icon: 'projects' as const },
-  { label: '知识图谱', description: '按单篇论文查看四大板块知识结构', to: '/graph', icon: 'graph' as const },
-  { label: '科研空白', description: '基于证据发现研究方向', to: '/insights', icon: 'insight' as const },
-  { label: '科研助手', description: '带引用证据的项目问答', to: '/assistant', icon: 'assistant' as const },
-]
-
 async function loadSummary(): Promise<void> {
   loading.value = true
   errorMessage.value = ''
@@ -120,10 +113,6 @@ onMounted(loadSummary)
             <NavIcon name="plus" :size="15" />
             <span>新建项目</span>
           </RouterLink>
-          <RouterLink to="/insights" class="action-ghost">
-            <NavIcon name="spark" :size="15" />
-            <span>分析科研空白</span>
-          </RouterLink>
         </div>
       </section>
 
@@ -167,7 +156,6 @@ onMounted(loadSummary)
               <p class="panel-eyebrow">Tasks</p>
               <h3 class="panel-title">待处理任务</h3>
             </div>
-            <RouterLink to="/tasks" class="panel-link">任务中心</RouterLink>
           </header>
           <div
             v-if="
@@ -221,23 +209,6 @@ onMounted(loadSummary)
             <span class="task-status">{{ task.status }}</span>
             <span class="task-time">{{ formatDateTime(task.createdAt) }}</span>
           </div>
-        </section>
-
-        <section class="panel quick-panel">
-          <header class="panel-header">
-            <div>
-              <p class="panel-eyebrow">Explore</p>
-              <h3 class="panel-title">研究入口</h3>
-            </div>
-          </header>
-          <RouterLink v-for="link in quickLinks" :key="link.to" :to="link.to" class="quick-row">
-            <span class="quick-icon"><NavIcon :name="link.icon" :size="17" /></span>
-            <span class="quick-text">
-              <span class="quick-label">{{ link.label }}</span>
-              <span class="quick-desc">{{ link.description }}</span>
-            </span>
-            <span class="quick-arrow">→</span>
-          </RouterLink>
         </section>
       </div>
     </div>
@@ -312,8 +283,7 @@ onMounted(loadSummary)
   gap: var(--space-2);
 }
 
-.action-primary,
-.action-ghost {
+.action-primary {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -333,15 +303,6 @@ onMounted(loadSummary)
 .action-primary:hover {
   color: var(--color-text-inverse);
   background-color: var(--color-primary-hover);
-}
-
-.action-ghost {
-  color: var(--color-primary);
-  background-color: transparent;
-}
-
-.action-ghost:hover {
-  background-color: var(--color-primary-soft);
 }
 
 .metric-grid {
@@ -403,10 +364,6 @@ onMounted(loadSummary)
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-}
-
-.quick-panel {
-  grid-column: 1 / -1;
 }
 
 .panel-header {
@@ -618,76 +575,9 @@ onMounted(loadSummary)
   color: var(--color-text-tertiary);
 }
 
-.quick-panel {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-
-.quick-panel .panel-header {
-  grid-column: 1 / -1;
-}
-
-.quick-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  transition: border-color var(--duration-fast) var(--ease-standard),
-    background-color var(--duration-fast) var(--ease-standard),
-    box-shadow var(--duration-fast) var(--ease-standard);
-}
-
-.quick-row:hover {
-  border-color: var(--color-primary-light-5);
-  background-color: var(--color-bg-surface);
-  box-shadow: var(--shadow-sm);
-}
-
-.quick-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  color: var(--color-primary);
-  background-color: var(--color-primary-soft);
-  border-radius: var(--radius-md);
-}
-
-.quick-text {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.quick-label {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-primary);
-}
-
-.quick-desc {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.quick-arrow {
-  color: var(--color-text-tertiary);
-}
-
 @media (max-width: 1180px) {
   .content-grid {
     grid-template-columns: 1fr;
-  }
-
-  .quick-panel {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -712,10 +602,6 @@ onMounted(loadSummary)
 
   .metric-card:first-child {
     border-top: none;
-  }
-
-  .quick-panel {
-    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
@@ -15,15 +15,14 @@ import {
 import type { OutlineItem, Paper, ProjectPaperUpdatePayload } from '@/types/paper'
 import type {
   AnnotationColor,
+  AnnotationExtra,
   AnnotationSource,
   AnnotationType,
-  AssistAction,
   NormalizedPoint,
   NormalizedRect,
   PaperAnnotation,
   PdfEvidenceFocus,
   PdfTextSelection,
-  SelectionToolbarAction,
 } from '@/types/annotation'
 import { ANNOTATION_PALETTE, ANNOTATION_TYPE_LABELS, annotationColorOf } from '@/types/annotation'
 import { isApiError } from '@/request/error'
@@ -205,6 +204,7 @@ const zoom = ref(1)
 /** 连续滚动视图句柄：目录、页码跳转与批注定位都通过它滚动定位 */
 interface PdfFlowHandle {
   scrollToPage: (pageNumber: number, smooth?: boolean) => void
+  scrollToAnnotation: (annotation: PaperAnnotation, smooth?: boolean) => void
 }
 
 const flowRef = ref<PdfFlowHandle | null>(null)
@@ -227,7 +227,7 @@ const filteredAnnotations = computed(() => {
     }
     if (
       annotationTypeFilter.value !== 'ALL' &&
-      (item.annotationType ?? 'HIGHLIGHT') !== annotationTypeFilter.value
+      annotationTypeOf(item) !== annotationTypeFilter.value
     ) {
       return false
     }
@@ -243,15 +243,15 @@ const ANNOTATION_TYPE_OPTIONS: ReadonlyArray<{ value: 'ALL' | AnnotationType; la
   { value: 'ALL', label: '全部类型' },
   { value: 'HIGHLIGHT', label: '高亮' },
   { value: 'UNDERLINE', label: '下划线' },
-  { value: 'TEXT', label: '文字批注' },
-  { value: 'NOTE', label: '便签' },
   { value: 'AREA', label: '区域' },
   { value: 'INK', label: '墨迹' },
 ]
 
-/** 当前选中文本，AI 面板与高亮弹窗共用 */
+/** 当前选中文本，AI 面板与批注弹窗共用 */
 const selection = ref<PdfTextSelection | null>(null)
 const selectedText = computed(() => selection.value?.text ?? '')
+/** 当前选区对应的中文译文，保存批注时一并写入 extra.translation */
+const selectionTranslation = ref('')
 
 const annotationDialogVisible = ref(false)
 const annotationSubmitting = ref(false)
@@ -261,6 +261,8 @@ const deletingAnnotationId = ref<number | null>(null)
 const pendingSelection = ref<PdfTextSelection | null>(null)
 /** 墨迹绘制结果：仅 INK 类型提交时作为 extra.inkPaths 保存 */
 const pendingInkPaths = ref<NormalizedPoint[][] | null>(null)
+/** 打开弹窗时锁定的译文：保存批注时写入 extra.translation */
+const pendingTranslation = ref('')
 /** 当前批注绘制工具：区域框选 / 墨迹，null 表示普通阅读 */
 const activeTool = ref<'AREA' | 'INK' | null>(null)
 /** 文本锚点降级定位失败的批注 ID 集合，用于侧栏提示「定位已失效」 */
@@ -295,9 +297,10 @@ function parseTagsInput(input: string): string[] {
   return result
 }
 
-/** 批注类型标签：历史数据缺失类型时按高亮展示 */
+/** 批注类型标签：历史文字批注统一按高亮展示，缺失类型也回落高亮 */
 function annotationTypeOf(annotation: PaperAnnotation): AnnotationType {
-  return annotation.annotationType ?? 'HIGHLIGHT'
+  const type = annotation.annotationType ?? 'HIGHLIGHT'
+  return type === 'TEXT' ? 'HIGHLIGHT' : type
 }
 
 /** 批注来源是否为本地创建（Zotero 导入的批注只读） */
@@ -466,10 +469,9 @@ const assistantToggleTitle = computed(() => {
     : '打开/关闭 AI 助手'
 })
 
-/** AI 面板对外能力：由 PdfAiPanel 的 defineExpose 暴露，工具条动作转发到这里 */
+/** AI 面板对外能力：由 PdfAiPanel 的 defineExpose 暴露，点击「提问」时聚焦输入框 */
 interface PdfAiPanelHandle {
-  run: (action: AssistAction) => Promise<void>
-  saveAsKnowledge: () => Promise<void>
+  focusInput: () => void
 }
 
 const aiPanelRef = ref<PdfAiPanelHandle | null>(null)
@@ -608,29 +610,28 @@ async function loadAnnotations(): Promise<void> {
   }
 }
 
-/** 选区变化：更新当前选中文本，工具条由页组件自行管理 */
+/** 选区变化：更新当前选中文本；文本变化时丢弃旧译文 */
 function handleSelection(next: PdfTextSelection): void {
+  if (next.text !== selection.value?.text) {
+    selectionTranslation.value = ''
+  }
   selection.value = next
 }
 
-/** 工具条 AI 动作：交给右侧 AI 面板执行，保存为知识同样复用面板逻辑 */
-function handleSelectionAction(action: SelectionToolbarAction): void {
-  if (!selection.value) {
-    return
+/** 划词翻译完成：仅当译文对应当前选区时缓存，供批注保存一并写入 */
+function handleSelectionTranslation(payload: { sourceText: string; translation: string }): void {
+  if (selection.value && payload.sourceText.trim() === selection.value.text.trim()) {
+    selectionTranslation.value = payload.translation
   }
-  if (action === 'SAVE') {
-    void aiPanelRef.value?.saveAsKnowledge()
-    return
-  }
-  void aiPanelRef.value?.run(action)
 }
 
-/** 点击工具条颜色：打开高亮批注弹窗并预选该颜色 */
-function handleHighlight(color: AnnotationColor): void {
-  openCreateAnnotation('HIGHLIGHT', color)
+/** 选区面板「提问」：打开 AI 弹框并聚焦输入框，便于针对选中内容直接提问 */
+function handleAsk(): void {
+  assistantVisible.value = true
+  void nextTick(() => aiPanelRef.value?.focusInput())
 }
 
-/** 工具条类型按钮：打开下划线 / 文字批注 / 便签的创建弹窗 */
+/** 选区面板批注类型按钮：打开高亮 / 下划线 / 文字批注 / 便签的创建弹窗 */
 function handleCreateAnnotation(type: AnnotationType): void {
   openCreateAnnotation(type, '#f0b429')
 }
@@ -643,6 +644,7 @@ function openCreateAnnotation(type: AnnotationType, color: AnnotationColor): voi
   editingAnnotationId.value = null
   pendingSelection.value = current
   pendingInkPaths.value = null
+  pendingTranslation.value = selectionTranslation.value
   annotationForm.comment = ''
   annotationForm.color = color
   annotationForm.type = type
@@ -664,6 +666,7 @@ function handleDrawArea(pageNumber: number, rect: NormalizedRect): void {
   editingAnnotationId.value = null
   pendingSelection.value = { text: '', pageNumber, rects: [rect] }
   pendingInkPaths.value = null
+  pendingTranslation.value = ''
   annotationForm.comment = ''
   annotationForm.color = '#f0b429'
   annotationForm.type = 'AREA'
@@ -677,6 +680,7 @@ function handleDrawInk(pageNumber: number, points: NormalizedPoint[]): void {
   editingAnnotationId.value = null
   pendingSelection.value = { text: '', pageNumber, rects: [] }
   pendingInkPaths.value = [points]
+  pendingTranslation.value = ''
   annotationForm.comment = ''
   annotationForm.color = '#f0b429'
   annotationForm.type = 'INK'
@@ -711,6 +715,7 @@ function openEditAnnotation(annotation: PaperAnnotation): void {
   annotationForm.type = annotationTypeOf(annotation)
   annotationForm.tagsInput = (annotation.tags ?? []).join('，')
   pendingInkPaths.value = null
+  pendingTranslation.value = annotation.extra?.translation ?? ''
   annotationDialogVisible.value = true
 }
 
@@ -730,10 +735,14 @@ async function submitAnnotation(): Promise<void> {
       })
       ElMessage.success('批注已更新')
     } else {
-      const extra =
-        annotationForm.type === 'INK' && pendingInkPaths.value
-          ? { inkPaths: pendingInkPaths.value }
-          : undefined
+      const extra: AnnotationExtra = {}
+      if (annotationForm.type === 'INK' && pendingInkPaths.value) {
+        extra.inkPaths = pendingInkPaths.value
+      }
+      if (pendingTranslation.value) {
+        extra.translation = pendingTranslation.value
+      }
+      const hasExtra = Object.keys(extra).length > 0
       await createPaperAnnotation(paperId.value, {
         pageNumber: current.pageNumber,
         quote: current.text || null,
@@ -742,7 +751,7 @@ async function submitAnnotation(): Promise<void> {
         annotationType: annotationForm.type,
         rects: current.rects,
         tags: tags.length ? tags : undefined,
-        extra,
+        extra: hasExtra ? extra : undefined,
         prefixText: current.prefixText ?? null,
         suffixText: current.suffixText ?? null,
         pageWidth: current.pageWidth ?? null,
@@ -754,6 +763,7 @@ async function submitAnnotation(): Promise<void> {
     editingAnnotationId.value = null
     pendingSelection.value = null
     pendingInkPaths.value = null
+    pendingTranslation.value = ''
     await loadAnnotations()
   } catch (error) {
     ElMessage.error(resolveErrorMessage(error, '批注保存失败，请稍后重试'))
@@ -762,12 +772,19 @@ async function submitAnnotation(): Promise<void> {
   }
 }
 
-/** 点击页内高亮：滚动到批注所在页，并在左侧面板切到标注页签 */
+/** 点击批注列表项：滚动到批注所在页内的具体位置，并在左侧面板切到标注页签 */
 function focusAnnotation(annotation: PaperAnnotation): void {
   activeAnnotationId.value = annotation.id
   sideTab.value = 'ANNOTATIONS'
   outlineVisible.value = true
-  goToPage(annotation.pageNumber)
+  flowRef.value?.scrollToAnnotation(annotation)
+}
+
+/** 点击页内批注：仅高亮选中并切到标注页签，不滚动（批注已在视野内） */
+function selectPageAnnotation(annotation: PaperAnnotation): void {
+  activeAnnotationId.value = annotation.id
+  sideTab.value = 'ANNOTATIONS'
+  outlineVisible.value = true
 }
 
 async function removeAnnotation(annotation: PaperAnnotation): Promise<void> {
@@ -992,7 +1009,7 @@ onBeforeUnmount(() => {
     <div v-else-if="unparsed" class="reader-state">
       <EmptyState
         title="文献尚未解析完成"
-        description="请等待解析任务结束后再进入阅读器，或前往任务中心查看进度"
+        description="请等待解析结束后再进入阅读器"
       />
       <el-button class="state-back" size="small" @click="backToLiterature">{{ backLabel }}</el-button>
     </div>
@@ -1151,30 +1168,32 @@ onBeforeUnmount(() => {
 
             <div v-show="sideTab === 'ANNOTATIONS'" class="side-body side-annotations">
               <div class="annotation-filters" data-feature="reader.annotation.filter">
-                <div class="filter-row">
-                  <button
+                <el-select
+                  :model-value="annotationSourceFilter"
+                  class="annotation-filter-select"
+                  size="small"
+                  @update:model-value="annotationSourceFilter = $event"
+                >
+                  <el-option
                     v-for="option in ANNOTATION_SOURCE_OPTIONS"
                     :key="option.value"
-                    type="button"
-                    class="filter-chip"
-                    :class="{ 'is-active': annotationSourceFilter === option.value }"
-                    @click="annotationSourceFilter = option.value"
-                  >
-                    {{ option.label }}
-                  </button>
-                </div>
-                <div class="filter-row">
-                  <button
+                    :value="option.value"
+                    :label="option.label"
+                  />
+                </el-select>
+                <el-select
+                  :model-value="annotationTypeFilter"
+                  class="annotation-filter-select"
+                  size="small"
+                  @update:model-value="annotationTypeFilter = $event"
+                >
+                  <el-option
                     v-for="option in ANNOTATION_TYPE_OPTIONS"
                     :key="option.value"
-                    type="button"
-                    class="filter-chip"
-                    :class="{ 'is-active': annotationTypeFilter === option.value }"
-                    @click="annotationTypeFilter = option.value"
-                  >
-                    {{ option.label }}
-                  </button>
-                </div>
+                    :value="option.value"
+                    :label="option.label"
+                  />
+                </el-select>
               </div>
               <LoadingSkeleton v-if="annotationsLoading" :rows="4" />
               <ErrorState
@@ -1235,6 +1254,10 @@ onBeforeUnmount(() => {
                     <span class="annotation-block-label">原文</span>
                     <p class="annotation-quote" :title="item.quote">{{ item.quote }}</p>
                   </div>
+                  <div v-if="item.extra?.translation" class="annotation-block annotation-translate-block">
+                    <span class="annotation-block-label is-translate">译文</span>
+                    <p class="annotation-translate">{{ item.extra.translation }}</p>
+                  </div>
                   <div v-if="item.comment" class="annotation-block annotation-note-block">
                     <span class="annotation-block-label is-note">批注</span>
                     <p class="annotation-comment">{{ item.comment }}</p>
@@ -1278,15 +1301,14 @@ onBeforeUnmount(() => {
             :zoom="zoom"
             :initial-page="initialPage"
             :paper-id="paperId"
-            :project-id="projectId"
             :annotations="annotations"
             :evidence-focus="evidenceFocus"
             :active-tool="activeTool"
             @page-change="handlePageChange"
             @selection="handleSelection"
-            @select-annotation="focusAnnotation"
-            @action="handleSelectionAction"
-            @highlight="handleHighlight"
+            @translation="handleSelectionTranslation"
+            @ask="handleAsk"
+            @select-annotation="selectPageAnnotation"
             @create="handleCreateAnnotation"
             @draw-area="handleDrawArea"
             @draw-ink="handleDrawInk"
@@ -1336,7 +1358,6 @@ onBeforeUnmount(() => {
                 ref="aiPanelRef"
                 :paper-id="paperId"
                 :page-number="pageNumber"
-                :project-id="projectId"
                 :selected-text="selectedText"
               />
             </div>
@@ -1821,42 +1842,25 @@ onBeforeUnmount(() => {
 
 .annotation-filters {
   display: flex;
-  flex-direction: column;
   gap: 6px;
   margin-bottom: var(--space-2);
 }
 
-.filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+.annotation-filter-select {
+  flex: 1;
+  min-width: 0;
 }
 
-.filter-chip {
-  padding: 2px 8px;
-  font-family: inherit;
-  font-size: 11px;
-  color: #6b6455;
-  white-space: nowrap;
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid rgba(28, 32, 38, 0.1);
-  border-radius: 999px;
-  transition:
-    background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard),
-    color var(--duration-fast) var(--ease-standard);
+.annotation-filter-select :deep(.el-select__wrapper) {
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(28, 32, 38, 0.1) inset;
 }
 
-.filter-chip:hover {
+.annotation-filter-select :deep(.el-select__selected-item) {
   color: #14130f;
-  border-color: rgba(28, 32, 38, 0.25);
-}
-
-.filter-chip.is-active {
-  color: #14130f;
-  background-color: #fff;
-  border-color: rgba(28, 32, 38, 0.35);
 }
 
 .annotation-list {
@@ -1982,6 +1986,11 @@ onBeforeUnmount(() => {
   border-left-color: #4a86b8;
 }
 
+.annotation-translate-block {
+  background-color: #f6f3eb;
+  border-left-color: #c2b69c;
+}
+
 .annotation-block-label {
   display: inline-block;
   margin-bottom: 2px;
@@ -1995,10 +2004,21 @@ onBeforeUnmount(() => {
   color: #2f6c9e;
 }
 
+.annotation-block-label.is-translate {
+  color: #8a7d63;
+}
+
 .annotation-quote,
-.annotation-comment {
+.annotation-comment,
+.annotation-translate {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.annotation-translate {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #5c5546;
 }
 
 /* 原文只保留少量引用：灰色小字，最多两行，完整内容见悬停提示 */

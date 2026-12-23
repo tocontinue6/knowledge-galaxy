@@ -20,7 +20,9 @@ import com.researchos.knowledge.dto.KnowledgeSourceResponse;
 import com.researchos.knowledge.dto.KnowledgeUpdateRequest;
 import com.researchos.knowledge.mapper.KnowledgeItemMapper;
 import com.researchos.knowledge.mapper.KnowledgeSourceMapper;
+import com.researchos.literature.Paper;
 import com.researchos.literature.ProjectPaper;
+import com.researchos.literature.mapper.PaperMapper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
 import com.researchos.project.Project;
 import com.researchos.project.ProjectAccessGuard;
@@ -51,6 +53,7 @@ public class KnowledgeService {
     private final KnowledgeSourceMapper sourceMapper;
     private final ProjectMapper projectMapper;
     private final ProjectPaperMapper projectPaperMapper;
+    private final PaperMapper paperMapper;
     private final ProjectAccessGuard accessGuard;
     private final AuditService auditService;
     private final AiCorrectionHistoryService correctionHistoryService;
@@ -58,6 +61,7 @@ public class KnowledgeService {
 
     public KnowledgeService(KnowledgeItemMapper itemMapper, KnowledgeSourceMapper sourceMapper,
                             ProjectMapper projectMapper, ProjectPaperMapper projectPaperMapper,
+                            PaperMapper paperMapper,
                             ProjectAccessGuard accessGuard, AuditService auditService,
                             AiCorrectionHistoryService correctionHistoryService,
                             GraphProjectionEventPublisher eventPublisher) {
@@ -65,6 +69,7 @@ public class KnowledgeService {
         this.sourceMapper = sourceMapper;
         this.projectMapper = projectMapper;
         this.projectPaperMapper = projectPaperMapper;
+        this.paperMapper = paperMapper;
         this.accessGuard = accessGuard;
         this.auditService = auditService;
         this.correctionHistoryService = correctionHistoryService;
@@ -312,9 +317,47 @@ public class KnowledgeService {
             wrapper.and(w -> w.like(KnowledgeItem::getTitle, trimmed).or().like(KnowledgeItem::getContent, trimmed));
         }
         Page<KnowledgeItem> page = itemMapper.selectPage(new Page<>(safePageNum, safePageSize), wrapper);
+        Map<Long, String> sourcePaperTitles = loadSourcePaperTitles(page.getRecords());
         List<KnowledgeResponse> records = page.getRecords().stream()
-                .map(item -> toResponse(item, List.of())).toList();
+                .map(item -> toResponse(item, List.of(), sourcePaperTitles.get(item.getId()))).toList();
         return new PageResult<>(records, page.getTotal(), safePageNum, safePageSize);
+    }
+
+    /** 列表页批量查询每条知识首条来源证据对应的论文标题，避免逐条查询 */
+    private Map<Long, String> loadSourcePaperTitles(List<KnowledgeItem> items) {
+        if (items == null || items.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> knowledgeIds = items.stream().map(KnowledgeItem::getId).toList();
+        List<KnowledgeSource> sources = sourceMapper.selectList(new LambdaQueryWrapper<KnowledgeSource>()
+                .in(KnowledgeSource::getKnowledgeId, knowledgeIds)
+                .eq(KnowledgeSource::getDeleted, 0L)
+                .orderByAsc(KnowledgeSource::getId));
+        Map<Long, Long> knowledgeToPaper = new LinkedHashMap<>();
+        java.util.Set<Long> paperIds = new java.util.LinkedHashSet<>();
+        for (KnowledgeSource source : sources) {
+            if (source.getPaperId() == null) {
+                continue;
+            }
+            knowledgeToPaper.putIfAbsent(source.getKnowledgeId(), source.getPaperId());
+            paperIds.add(source.getPaperId());
+        }
+        if (paperIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> paperTitles = new java.util.HashMap<>();
+        paperMapper.selectList(new LambdaQueryWrapper<Paper>()
+                        .in(Paper::getId, paperIds)
+                        .eq(Paper::getDeleted, 0L))
+                .forEach(paper -> paperTitles.put(paper.getId(), paper.getTitle()));
+        Map<Long, String> result = new java.util.HashMap<>();
+        knowledgeToPaper.forEach((knowledgeId, paperId) -> {
+            String title = paperTitles.get(paperId);
+            if (title != null) {
+                result.put(knowledgeId, title);
+            }
+        });
+        return result;
     }
 
     private void insertSources(Long knowledgeId, Long projectId, List<KnowledgeSourceInput> inputs,
@@ -381,6 +424,11 @@ public class KnowledgeService {
     }
 
     private KnowledgeResponse toResponse(KnowledgeItem item, List<KnowledgeSourceResponse> sources) {
+        return toResponse(item, sources, null);
+    }
+
+    private KnowledgeResponse toResponse(KnowledgeItem item, List<KnowledgeSourceResponse> sources,
+                                         String sourcePaperTitle) {
         return new KnowledgeResponse(item.getId(), item.getProjectId(), item.getTitle(), item.getAlias(),
                 item.getContent(),
                 item.getKnowledgeType(), item.getResearchField(), item.getSourceType(), item.getReviewStatus(),
@@ -388,7 +436,7 @@ public class KnowledgeService {
                 item.getReviewedBy(), item.getReviewedAt(),
                 item.getReviewNote(), item.getCorrectedFlag() != null && item.getCorrectedFlag() == 1,
                 item.getCorrectedBy(), item.getCorrectedAt(), item.getCorrectionNote(),
-                item.getCreatedAt(), item.getUpdatedAt(), sources);
+                item.getCreatedAt(), item.getUpdatedAt(), sources, sourcePaperTitle);
     }
 
     /** 纠错历史只记录可被人工修改的语义字段 */

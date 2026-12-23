@@ -1,23 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { TextLayer } from 'pdfjs-dist'
-import { ElMessage } from 'element-plus'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import type {
-  AnnotationColor,
   AnnotationType,
   NormalizedPoint,
   NormalizedRect,
   PaperAnnotation,
   PdfEvidenceFocus,
   PdfTextSelection,
-  SelectionToolbarAction,
 } from '@/types/annotation'
 import { ANNOTATION_TYPE_LABELS, annotationColorOf } from '@/types/annotation'
-import { assistPaperSelection, saveSelectionKnowledge } from '@/api/annotation'
+import { assistPaperSelection } from '@/api/annotation'
 import { isApiError } from '@/request/error'
-import PdfSelectionToolbar from './PdfSelectionToolbar.vue'
-import PdfTranslatePopover from './PdfTranslatePopover.vue'
+import PdfSelectionPanel from './PdfSelectionPanel.vue'
 
 /**
  * 连续阅读中的单页：进入视口附近才渲染画布与文本层，页高按实际视口自适应。
@@ -30,10 +26,8 @@ interface Props {
   width: number
   /** 未渲染前的占位比例（高 / 宽），用于避免滚动跳动 */
   aspect: number
-  /** 文献 id：划词翻译与保存为知识依赖它 */
+  /** 文献 id：划词翻译依赖它 */
   paperId: number
-  /** 项目 id：从项目文献进入时才能保存为知识，0 表示全局文献 */
-  projectId?: number
   annotations?: PaperAnnotation[]
   /** 图谱证据定位：仅在文本层真实匹配到摘录时高亮 */
   evidenceFocus?: PdfEvidenceFocus | null
@@ -43,7 +37,6 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   annotations: () => [],
-  projectId: 0,
   evidenceFocus: null,
   activeTool: null,
 })
@@ -51,8 +44,9 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   selection: [selection: PdfTextSelection]
   selectAnnotation: [annotation: PaperAnnotation]
-  action: [action: SelectionToolbarAction]
-  highlight: [color: AnnotationColor]
+  /** 划词翻译完成：携带原文与译文，供批注保存时一并落库 */
+  translation: [payload: { sourceText: string; translation: string }]
+  ask: []
   create: [type: AnnotationType]
   drawArea: [pageNumber: number, rect: NormalizedRect]
   drawInk: [pageNumber: number, points: NormalizedPoint[]]
@@ -91,28 +85,18 @@ const draftInkPoints = computed(() =>
     .join(' '),
 )
 
-const selectionVisible = ref(false)
-const selectionLeft = ref(0)
-const selectionTop = ref(0)
-/** 选区贴近页面顶部时工具条改到选区下方，避免超出可视区域 */
-const selectionBelow = ref(false)
 const pendingSelection = ref<PdfTextSelection | null>(null)
 
-/** 浮动工具条尺寸估值，用于左右边界夹紧（含类型按钮组） */
-const TOOLBAR_HALF_WIDTH = 250
-const TOOLBAR_HEIGHT = 44
-const VIEWPORT_PADDING = 8
-
-/** 翻译面板尺寸估值：下方放不下时翻到选区上方，并按剩余空间压缩正文高度 */
-const TRANSLATE_HALF_WIDTH = 170
-const TRANSLATE_ESTIMATED_HEIGHT = 300
-/** 面板头部 + 底部按钮区的估算高度，用于换算正文可用高度 */
-const TRANSLATE_CHROME_HEIGHT = 92
+/** 选区悬浮面板尺寸估值：左右夹紧与上下翻转均按此计算 */
+const PANEL_WIDTH = 360
+const PANEL_HALF_WIDTH = PANEL_WIDTH / 2
+const PANEL_TOOLBAR_HEIGHT = 44
+/** 译文头部 + 工具条 + 内边距的估算高度，用于换算译文区可用高度 */
+const PANEL_CHROME_HEIGHT = 96
 const TRANSLATE_BODY_MAX = 220
 const TRANSLATE_BODY_MIN = 80
-const TRANSLATE_GAP = 10
-/** 工具条在选区上方时，翻译面板需要额外避让的距离 */
-const TOOLBAR_CLEARANCE = 52
+const PANEL_GAP = 10
+const VIEWPORT_PADDING = 8
 
 const placeholderHeight = computed(() => Math.round(props.width * props.aspect))
 
@@ -122,19 +106,20 @@ const TRANSLATE_MIN_LENGTH = 2
 /** 同一段文本的译文缓存，连续选择同一句时不重复请求 */
 const translationCache = new Map<string, string>()
 
+const panelVisible = ref(false)
+const panelLeft = ref(0)
+const panelTop = ref(0)
+const panelPlacement = ref<'above' | 'below'>('above')
+const panelBodyMaxHeight = ref(TRANSLATE_BODY_MAX)
+/** 锚定选区的 Range 副本：滚动后据此重算位置，不依赖会被浏览器改动的实时选区 */
+let panelRange: Range | null = null
 const translateVisible = ref(false)
-const translateLeft = ref(0)
-const translateTop = ref(0)
-const translatePlacement = ref<'below' | 'above'>('below')
-const translateBodyMaxHeight = ref(TRANSLATE_BODY_MAX)
 const translateState = ref<'loading' | 'success' | 'error'>('loading')
 const translation = ref('')
 const translateError = ref('')
 let translateTimer = 0
 let translateSeq = 0
 let translateText = ''
-/** 锚定选区的 Range 副本：滚动后据此重算位置，不依赖会被浏览器改动的实时选区 */
-let translateRange: Range | null = null
 /** 滚动重排的帧句柄，避免每个滚动事件都强制同步布局 */
 let scrollFrame = 0
 /** 阅读区滚动容器，用于判定面板的可视边界 */
@@ -156,18 +141,18 @@ function isSelectionInPage(selection: Selection): boolean {
   return anchorIn || focusIn
 }
 
-interface TranslateAnchor {
+interface PanelAnchor {
   left: number
   top: number
-  placement: 'below' | 'above'
+  placement: 'above' | 'below'
   bodyMaxHeight: number
 }
 
 /**
- * 翻译面板锚点：默认贴在选区下方，纵向空间不足时整体翻到上方，
- * 并按阅读区可视范围内的剩余空间压缩正文高度，避免面板被底边裁掉。
+ * 选区悬浮面板锚点：优先贴在选区上方（译文在上、批注操作在下），
+ * 上方空间不足时翻到选区下方，并按可视区剩余空间压缩译文区高度。
  */
-function resolveTranslateAnchor(range: Range): TranslateAnchor | null {
+function resolvePanelAnchor(range: Range): PanelAnchor | null {
   const root = rootRef.value
   if (!root) {
     return null
@@ -179,34 +164,34 @@ function resolveTranslateAnchor(range: Range): TranslateAnchor | null {
   }
   const rootRect = root.getBoundingClientRect()
   const pageWidth = root.clientWidth || props.width
-  const half = TRANSLATE_HALF_WIDTH
   const anchorX = rect.left - rootRect.left + rect.width / 2
-  const maxLeft = Math.max(pageWidth - half - VIEWPORT_PADDING, half)
-  const left = Math.min(Math.max(anchorX, half + VIEWPORT_PADDING), maxLeft)
+  const maxLeft = Math.max(pageWidth - PANEL_HALF_WIDTH - VIEWPORT_PADDING, PANEL_HALF_WIDTH)
+  const left = Math.min(Math.max(anchorX, PANEL_HALF_WIDTH + VIEWPORT_PADDING), maxLeft)
 
   const viewportRect = (viewportEl ?? root).getBoundingClientRect()
-  // 工具条在选区上方时占用了一段高度，翻到上方需要与它错开
-  const aboveReserve = selectionBelow.value ? 0 : TOOLBAR_CLEARANCE
-  const spaceBelow = viewportRect.bottom - rect.bottom - TRANSLATE_GAP
-  const spaceAbove = rect.top - viewportRect.top - TRANSLATE_GAP - aboveReserve
-  const placement: 'below' | 'above' =
-    spaceBelow >= TRANSLATE_ESTIMATED_HEIGHT || spaceBelow >= spaceAbove ? 'below' : 'above'
+  const spaceAbove = rect.top - viewportRect.top - PANEL_GAP
+  const spaceBelow = viewportRect.bottom - rect.bottom - PANEL_GAP
+  const estimatedHeight = translateVisible.value
+    ? PANEL_CHROME_HEIGHT + TRANSLATE_BODY_MAX
+    : PANEL_TOOLBAR_HEIGHT + 16
+  const placement: 'above' | 'below' =
+    spaceAbove >= estimatedHeight || spaceAbove >= spaceBelow ? 'above' : 'below'
   const available = Math.max(
-    placement === 'below' ? spaceBelow : spaceAbove,
-    TRANSLATE_BODY_MIN + TRANSLATE_CHROME_HEIGHT,
+    placement === 'above' ? spaceAbove : spaceBelow,
+    TRANSLATE_BODY_MIN + PANEL_CHROME_HEIGHT,
   )
   const bodyMaxHeight = Math.min(
     TRANSLATE_BODY_MAX,
-    Math.max(TRANSLATE_BODY_MIN, available - TRANSLATE_CHROME_HEIGHT),
+    Math.max(TRANSLATE_BODY_MIN, available - PANEL_CHROME_HEIGHT),
   )
   const top =
-    placement === 'below'
-      ? rect.bottom - rootRect.top + TRANSLATE_GAP + (selectionBelow.value ? TOOLBAR_HEIGHT + 12 : 0)
-      : rect.top - rootRect.top - TRANSLATE_GAP - aboveReserve
+    placement === 'above'
+      ? rect.top - rootRect.top - PANEL_GAP
+      : rect.bottom - rootRect.top + PANEL_GAP
   return { left, top, placement, bodyMaxHeight }
 }
 
-/** 向上查找可滚动的阅读区容器，作为翻译面板的可见边界 */
+/** 向上查找可滚动的阅读区容器，作为悬浮面板的可见边界 */
 function resolveViewportEl(): HTMLElement | null {
   let el = rootRef.value?.parentElement ?? null
   while (el) {
@@ -220,54 +205,58 @@ function resolveViewportEl(): HTMLElement | null {
 }
 
 /** 依据锚定 Range 重算面板位置：返回 false 表示选区已失效 */
-function refreshTranslateAnchor(): boolean {
-  if (!translateRange) {
+function refreshPanelAnchor(): boolean {
+  if (!panelRange) {
     return false
   }
-  const anchor = resolveTranslateAnchor(translateRange)
+  const anchor = resolvePanelAnchor(panelRange)
   if (!anchor) {
     return false
   }
-  translateLeft.value = anchor.left
-  translateTop.value = anchor.top
-  translatePlacement.value = anchor.placement
-  translateBodyMaxHeight.value = anchor.bodyMaxHeight
+  panelLeft.value = anchor.left
+  panelTop.value = anchor.top
+  panelPlacement.value = anchor.placement
+  panelBodyMaxHeight.value = anchor.bodyMaxHeight
   return true
 }
 
 /** 锚定选区是否仍有可见部分：完全滚出可视区才收起面板 */
 function isRangeVisible(): boolean {
   const anchorEl = viewportEl ?? rootRef.value
-  if (!translateRange || !anchorEl) {
+  if (!panelRange || !anchorEl) {
     return false
   }
-  const rect = translateRange.getBoundingClientRect()
+  const rect = panelRange.getBoundingClientRect()
   const viewportRect = anchorEl.getBoundingClientRect()
   return rect.bottom > viewportRect.top && rect.top < viewportRect.bottom
 }
 
-function closeTranslate(): void {
+/** 收起选区悬浮面板，同时丢弃进行中的翻译响应 */
+function closePanel(): void {
   translateSeq += 1
   translateVisible.value = false
   translateState.value = 'loading'
-  translateRange = null
-  translatePlacement.value = 'below'
-  translateBodyMaxHeight.value = TRANSLATE_BODY_MAX
+  translateError.value = ''
+  panelVisible.value = false
+  panelRange = null
+  panelPlacement.value = 'above'
+  panelBodyMaxHeight.value = TRANSLATE_BODY_MAX
 }
 
 /** 请求翻译：序号机制保证新选区结果不会被旧响应覆盖 */
 function requestTranslation(text: string, range: Range | null): void {
   translateText = text
-  translateRange = range
   if (range) {
-    refreshTranslateAnchor()
+    panelRange = range
   }
   translateVisible.value = true
+  refreshPanelAnchor()
   const key = text.replace(/\s+/g, ' ').trim()
   const cached = translationCache.get(key)
   if (cached) {
     translation.value = cached
     translateState.value = 'success'
+    emit('translation', { sourceText: text, translation: cached })
     return
   }
   const seq = ++translateSeq
@@ -286,6 +275,7 @@ function requestTranslation(text: string, range: Range | null): void {
       translation.value = result.text
       translateState.value = 'success'
       translationCache.set(key, result.text)
+      emit('translation', { sourceText: text, translation: result.text })
     })
     .catch((error: unknown) => {
       if (seq !== translateSeq) {
@@ -314,7 +304,7 @@ function scheduleAutoTranslate(selection: Selection): void {
       return
     }
     const range = current.getRangeAt(0).cloneRange()
-    if (resolveTranslateAnchor(range)) {
+    if (resolvePanelAnchor(range)) {
       requestTranslation(text, range)
     }
   }, AUTO_TRANSLATE_DELAY)
@@ -327,8 +317,8 @@ function handleSelectionChange(): void {
   const selection = window.getSelection()
   if (!selection || selection.isCollapsed) {
     window.clearTimeout(translateTimer)
-    if (translateVisible.value) {
-      closeTranslate()
+    if (panelVisible.value) {
+      closePanel()
     }
     return
   }
@@ -339,34 +329,10 @@ function handleSelectionChange(): void {
 }
 
 function retryTranslation(): void {
-  if (!translateText || !translateRange) {
+  if (!translateText || !panelRange) {
     return
   }
-  requestTranslation(translateText, translateRange)
-}
-
-/** 保存译文为项目知识草稿：需从项目文献进入，复用现有保存接口 */
-async function saveTranslationAsKnowledge(): Promise<void> {
-  if (translateState.value !== 'success' || !translation.value) {
-    return
-  }
-  if (!props.projectId) {
-    ElMessage.warning('请从项目工作台打开文献后再保存为知识')
-    return
-  }
-  try {
-    await saveSelectionKnowledge(props.projectId, props.paperId, {
-      title: translateText.slice(0, 40),
-      content: translation.value,
-      pageNumber: props.pageNumber,
-      selectedText: translateText,
-    })
-    ElMessage.success('译文已保存为知识草稿，审核后进入知识库')
-  } catch (error) {
-    ElMessage.error(
-      isApiError(error) && error.message ? error.message : '保存失败，请稍后重试',
-    )
-  }
+  requestTranslation(translateText, panelRange)
 }
 
 /** 页内批注几何：按类型渲染高亮/下划线/文字批注/区域框选；便签无页内几何，墨迹单独用 SVG 渲染 */
@@ -407,9 +373,6 @@ const highlightRects = computed(() => {
       } else if (type === 'AREA') {
         style.backgroundColor = color.tint
         style.boxShadow = `inset 0 0 0 1.5px ${color.solid}`
-      } else if (type === 'TEXT') {
-        style.backgroundColor = color.tint
-        style.boxShadow = `inset 0 0 0 1px ${color.solid}`
       } else {
         style.backgroundColor = color.tint
       }
@@ -417,7 +380,7 @@ const highlightRects = computed(() => {
         key: `${annotation.id}-${index}`,
         annotation,
         style,
-        kind: type.toLowerCase(),
+        kind: type === 'TEXT' ? 'highlight' : type.toLowerCase(),
         isFallback,
       })
     })
@@ -490,7 +453,7 @@ function cancelRenderTask(): void {
 }
 
 function hideSelection(): void {
-  selectionVisible.value = false
+  closePanel()
 }
 
 function clamp01(value: number): number {
@@ -498,6 +461,77 @@ function clamp01(value: number): number {
     return 0
   }
   return value > 1 ? 1 : value
+}
+
+interface RawRectBox {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/**
+ * 合并同一行内相邻的碎片矩形：pdf.js 文本层按 span 切分，
+ * 选区稍长时 getClientRects 会返回数百个碎矩形，触发后端数量上限并导致高亮渲染碎片化。
+ */
+function mergeLineBoxes(boxes: RawRectBox[]): RawRectBox[] {
+  const sorted = [...boxes].sort((a, b) => a.top - b.top || a.left - b.left)
+  const merged: RawRectBox[] = []
+  for (const box of sorted) {
+    const height = box.bottom - box.top
+    const target = merged.find((item) => {
+      const itemHeight = item.bottom - item.top
+      const overlap = Math.min(box.bottom, item.bottom) - Math.max(box.top, item.top)
+      if (overlap < Math.min(height, itemHeight) * 0.5) {
+        return false
+      }
+      const gap = Math.max(box.left - item.right, item.left - box.right)
+      return gap <= Math.max(height, itemHeight) * 1.2
+    })
+    if (target) {
+      target.left = Math.min(target.left, box.left)
+      target.top = Math.min(target.top, box.top)
+      target.right = Math.max(target.right, box.right)
+      target.bottom = Math.max(target.bottom, box.bottom)
+    } else {
+      merged.push({ ...box })
+    }
+  }
+  return merged
+}
+
+function toNormalizedRects(boxes: RawRectBox[], pageRect: DOMRect): NormalizedRect[] {
+  const rects: NormalizedRect[] = []
+  for (const box of mergeLineBoxes(boxes)) {
+    const left = clamp01(box.left / pageRect.width)
+    const top = clamp01(box.top / pageRect.height)
+    const right = clamp01(box.right / pageRect.width)
+    const bottom = clamp01(box.bottom / pageRect.height)
+    const width = Number((right - left).toFixed(5))
+    const height = Number((bottom - top).toFixed(5))
+    if (width <= 0 || height <= 0) {
+      continue
+    }
+    rects.push({ x: Number(left.toFixed(5)), y: Number(top.toFixed(5)), width, height })
+  }
+  return rects
+}
+
+/** 矩形集合转页内相对像素坐标，便于按行合并 */
+function collectClientBoxes(range: Range, pageRect: DOMRect): RawRectBox[] {
+  const boxes: RawRectBox[] = []
+  for (const clientRect of Array.from(range.getClientRects())) {
+    if (clientRect.width <= 1 || clientRect.height <= 1) {
+      continue
+    }
+    boxes.push({
+      left: clientRect.left - pageRect.left,
+      top: clientRect.top - pageRect.top,
+      right: clientRect.right - pageRect.left,
+      bottom: clientRect.bottom - pageRect.top,
+    })
+  }
+  return boxes
 }
 
 /** 把 DOM 选区换算成本页内的归一化矩形集合，跨页部分按页边界裁掉 */
@@ -510,29 +544,15 @@ function collectRects(selection: Selection): NormalizedRect[] {
   if (pageRect.width <= 0 || pageRect.height <= 0) {
     return []
   }
-  const rects: NormalizedRect[] = []
+  const boxes: RawRectBox[] = []
   for (let index = 0; index < selection.rangeCount; index += 1) {
     const range = selection.getRangeAt(index)
     if (!pageElement.contains(range.commonAncestorContainer)) {
       continue
     }
-    for (const clientRect of Array.from(range.getClientRects())) {
-      if (clientRect.width <= 1 || clientRect.height <= 1) {
-        continue
-      }
-      const left = clamp01((clientRect.left - pageRect.left) / pageRect.width)
-      const top = clamp01((clientRect.top - pageRect.top) / pageRect.height)
-      const right = clamp01((clientRect.right - pageRect.left) / pageRect.width)
-      const bottom = clamp01((clientRect.bottom - pageRect.top) / pageRect.height)
-      const width = Number((right - left).toFixed(5))
-      const height = Number((bottom - top).toFixed(5))
-      if (width <= 0 || height <= 0) {
-        continue
-      }
-      rects.push({ x: Number(left.toFixed(5)), y: Number(top.toFixed(5)), width, height })
-    }
+    boxes.push(...collectClientBoxes(range, pageRect))
   }
-  return rects
+  return toNormalizedRects(boxes, pageRect)
 }
 
 /** 渲染本页：画布先出，文本层随后；失败时保留可重试提示 */
@@ -623,15 +643,19 @@ function resetAndRender(): void {
   renderError.value = ''
   evidenceRects.value = []
   window.clearTimeout(translateTimer)
-  closeTranslate()
+  closePanel()
   if (textLayerRef.value) {
     textLayerRef.value.innerHTML = ''
   }
   void renderPage()
 }
 
-function handleMouseUp(): void {
+function handleMouseUp(event: MouseEvent): void {
   if (props.activeTool) {
+    return
+  }
+  // 点击悬浮面板内部（译文、按钮）不应重新计算选区
+  if (event.target instanceof Element && event.target.closest('.selection-panel')) {
     return
   }
   const root = rootRef.value
@@ -650,19 +674,18 @@ function handleMouseUp(): void {
     hideSelection()
     return
   }
-  const firstRect = selection.getRangeAt(0).getBoundingClientRect()
-  const rootRect = root.getBoundingClientRect()
-  const pageWidth = root.clientWidth || props.width
-  const anchorX = firstRect.left - rootRect.left + firstRect.width / 2
-  // 左右夹紧，避免工具条超出页面可视范围
-  const maxLeft = Math.max(pageWidth - TOOLBAR_HALF_WIDTH - VIEWPORT_PADDING, TOOLBAR_HALF_WIDTH)
-  selectionLeft.value = Math.min(Math.max(anchorX, TOOLBAR_HALF_WIDTH + VIEWPORT_PADDING), maxLeft)
-  // 选区离页面顶部太近时翻转到选区下方，避免遮挡选中文字
-  selectionBelow.value = firstRect.top - rootRect.top < TOOLBAR_HEIGHT + 12
-  selectionTop.value = selectionBelow.value
-    ? firstRect.bottom - rootRect.top
-    : firstRect.top - rootRect.top
-  selectionVisible.value = true
+  const range = selection.getRangeAt(0)
+  panelRange = range.cloneRange()
+  // 新选区先隐藏旧译文，待延迟翻译命中后由译文区撑开并重新校准位置
+  translateVisible.value = false
+  translateSeq += 1
+  translateState.value = 'loading'
+  translateError.value = ''
+  panelVisible.value = true
+  if (!refreshPanelAnchor()) {
+    hideSelection()
+    return
+  }
   const anchor = collectSelectionAnchor(selection)
   pendingSelection.value = {
     text,
@@ -864,65 +887,51 @@ function isScrollbarHit(element: HTMLElement, event: MouseEvent): boolean {
   return scrollbarY > 0 && event.clientY >= rect.bottom - scrollbarY
 }
 
-/** 点击工具条与翻译面板以外的区域都收起浮层；浮层内部由 mousedown.prevent 保留选区 */
+/** 点击悬浮面板以外的区域都收起面板；面板内部由 mousedown.prevent 保留选区 */
 function handleDocumentMouseDown(event: MouseEvent): void {
   const target = event.target
   // 事件目标可能不是 Element（如文本节点、SVG 内部对象），先做类型收窄再判断
-  if (target instanceof Element && (target.closest('.selection-toolbar') || target.closest('.translate-popover'))) {
+  if (target instanceof Element && target.closest('.selection-panel')) {
     return
   }
   // 拖动阅读区滚动条会先触发 mousedown，这里保留浮层，交给滚动逻辑跟随重定位
   if (viewportEl && isScrollbarHit(viewportEl, event)) {
     return
   }
-  if (selectionVisible.value) {
-    hideSelection()
-  }
-  if (translateVisible.value) {
-    closeTranslate()
+  if (panelVisible.value) {
+    closePanel()
   }
 }
 
-/** 阅读区滚动时收起工具条；翻译面板跟随选区重定位，选区完全滚出可视区才收起 */
+/** 阅读区滚动时面板跟随选区重定位，选区完全滚出可视区才收起 */
 function handleScrollHide(): void {
-  if (selectionVisible.value) {
-    hideSelection()
-  }
-  if (!translateVisible.value || scrollFrame) {
+  if (!panelVisible.value || scrollFrame) {
     return
   }
   scrollFrame = window.requestAnimationFrame(() => {
     scrollFrame = 0
-    if (!translateVisible.value) {
+    if (!panelVisible.value) {
       return
     }
-    if (!refreshTranslateAnchor() || !isRangeVisible()) {
-      closeTranslate()
+    if (!refreshPanelAnchor() || !isRangeVisible()) {
+      closePanel()
     }
   })
 }
 
-function handleToolbarAction(action: SelectionToolbarAction): void {
-  emit('action', action)
-  hideSelection()
-}
-
-function handleHighlight(color: AnnotationColor): void {
-  if (!pendingSelection.value) {
-    hideSelection()
-    return
-  }
-  emit('highlight', color)
-  hideSelection()
-}
-
-/** 工具条类型按钮：下划线 / 文字批注 / 便签，由阅读器打开对应类型弹窗 */
+/** 批注类型按钮：高亮 / 下划线 / 文字批注 / 便签，由阅读器打开对应类型弹窗 */
 function handleCreate(type: AnnotationType): void {
   if (!pendingSelection.value) {
     hideSelection()
     return
   }
   emit('create', type)
+  hideSelection()
+}
+
+/** 提问按钮：交给阅读器打开 AI 弹框，方便针对选中内容继续提问 */
+function handleAsk(): void {
+  emit('ask')
   hideSelection()
 }
 
@@ -1012,23 +1021,7 @@ function normalizedRectsFromRange(range: Range, pageElement: HTMLElement): Norma
   if (pageRect.width <= 0 || pageRect.height <= 0) {
     return []
   }
-  const rects: NormalizedRect[] = []
-  for (const clientRect of Array.from(range.getClientRects())) {
-    if (clientRect.width <= 1 || clientRect.height <= 1) {
-      continue
-    }
-    const left = clamp01((clientRect.left - pageRect.left) / pageRect.width)
-    const top = clamp01((clientRect.top - pageRect.top) / pageRect.height)
-    const right = clamp01((clientRect.right - pageRect.left) / pageRect.width)
-    const bottom = clamp01((clientRect.bottom - pageRect.top) / pageRect.height)
-    const width = Number((right - left).toFixed(5))
-    const height = Number((bottom - top).toFixed(5))
-    if (width <= 0 || height <= 0) {
-      continue
-    }
-    rects.push({ x: Number(left.toFixed(5)), y: Number(top.toFixed(5)), width, height })
-  }
-  return rects
+  return toNormalizedRects(collectClientBoxes(range, pageRect), pageRect)
 }
 
 /**
@@ -1252,29 +1245,20 @@ defineExpose({ rootElement: rootRef })
       <el-button link type="primary" size="small" @click="resetAndRender">重试</el-button>
     </p>
 
-    <PdfSelectionToolbar
-      :visible="selectionVisible"
-      :left="selectionLeft"
-      :top="selectionTop"
-      :below="selectionBelow"
-      @action="handleToolbarAction"
-      @highlight="handleHighlight"
-      @create="handleCreate"
-      @close="hideSelection"
-    />
-
-    <PdfTranslatePopover
-      :visible="translateVisible"
-      :left="translateLeft"
-      :top="translateTop"
-      :placement="translatePlacement"
-      :body-max-height="translateBodyMaxHeight"
+    <PdfSelectionPanel
+      :visible="panelVisible"
+      :left="panelLeft"
+      :top="panelTop"
+      :placement="panelPlacement"
+      :body-max-height="panelBodyMaxHeight"
+      :translate-visible="translateVisible"
       :state="translateState"
       :translation="translation"
       :error="translateError"
-      @close="closeTranslate"
+      @close="hideSelection"
       @retry="retryTranslation"
-      @save="saveTranslationAsKnowledge"
+      @create="handleCreate"
+      @ask="handleAsk"
     />
   </div>
 </template>
@@ -1337,6 +1321,12 @@ defineExpose({ rootElement: rootRef })
   user-select: none;
 }
 
+/* 绘制状态下文本层保持绘制光标，避免悬停到文字上变回文本光标 */
+.page-surface.is-drawing .pdf-text-layer :deep(span),
+.page-surface.is-drawing .pdf-text-layer :deep(br) {
+  cursor: crosshair;
+}
+
 .pdf-draft-area {
   position: absolute;
   z-index: 3;
@@ -1345,9 +1335,12 @@ defineExpose({ rootElement: rootRef })
   border: 1.5px dashed #f0b429;
 }
 
+/* svg 属于替换元素，仅 inset: 0 不会撑满容器，必须显式指定宽高，否则墨迹坐标与页面错位 */
 .pdf-ink-layer {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
   z-index: 1;
   overflow: visible;
   pointer-events: none;

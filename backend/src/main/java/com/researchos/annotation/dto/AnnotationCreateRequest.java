@@ -26,7 +26,7 @@ public record AnnotationCreateRequest(
         String color,
         String annotationType,
         @Valid
-        @Size(max = 200, message = "高亮矩形数量过多")
+        @Size(max = 2000, message = "高亮矩形数量过多")
         List<NormalizedRect> rects,
         @Size(max = 20, message = "标签数量不能超过 20 个")
         List<String> tags,

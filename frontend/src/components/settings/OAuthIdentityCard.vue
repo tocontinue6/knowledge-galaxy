@@ -178,7 +178,6 @@ onMounted(() => {
 
 <style scoped>
 .oauth-card {
-  max-width: 720px;
   border-radius: var(--radius-lg);
 }
 
@@ -211,6 +210,7 @@ onMounted(() => {
 
 .identity-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);

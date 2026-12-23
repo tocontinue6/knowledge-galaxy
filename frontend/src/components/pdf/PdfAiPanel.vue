@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { assistPaperSelection, saveSelectionKnowledge } from '@/api/annotation'
+import { assistPaperSelection } from '@/api/annotation'
 import { isApiError } from '@/request/error'
 import type { AssistAction } from '@/types/annotation'
 import EmptyState from '@/components/common/EmptyState.vue'
 
-/** 保存为知识时的标题兜底长度：取选中文本前 24 字 */
-const TITLE_PREVIEW = 24
 /** 对话记录本地保存上限，避免历史过长拖慢面板 */
 const MAX_MESSAGES = 40
 /** 对话记录按文献分别保存在浏览器本地，关闭浮窗或刷新后仍可回看 */
@@ -29,8 +27,6 @@ const ACTION_LABELS: Record<AssistAction, string> = {
 interface Props {
   paperId: number
   pageNumber: number
-  /** 为 0 表示当前未关联项目，此时禁止保存为知识 */
-  projectId: number
   /** 当前选中文本，由阅读器在选区变化时传入 */
   selectedText: string
 }
@@ -58,32 +54,15 @@ interface ChatMessage {
 const messages = ref<ChatMessage[]>([])
 const askQuestion = ref('')
 const loading = ref(false)
-const saving = ref(false)
 const listRef = ref<HTMLElement | null>(null)
+const askInputRef = ref<{ focus: () => void } | null>(null)
 let messageSeq = 0
 
 const hasSelection = computed(() => props.selectedText.trim().length > 0)
-const canSave = computed(() => hasSelection.value && props.projectId > 0)
 const hasMessages = computed(() => messages.value.length > 0)
-
-/** 保存为知识时优先带上最近一条已完成的 AI 回答 */
-const lastAnswer = computed(() => {
-  for (let index = messages.value.length - 1; index >= 0; index -= 1) {
-    const item = messages.value[index]
-    if (item && item.role === 'ASSISTANT' && item.status === 'DONE' && item.text) {
-      return item.text
-    }
-  }
-  return ''
-})
 
 function resolveErrorMessage(error: unknown, fallback: string): string {
   return isApiError(error) && error.message ? error.message : fallback
-}
-
-function buildTitle(text: string): string {
-  const flat = text.replace(/\s+/g, ' ').trim()
-  return flat.length > TITLE_PREVIEW ? flat.slice(0, TITLE_PREVIEW) : flat
 }
 
 function storageKey(): string {
@@ -232,35 +211,11 @@ function clear(): void {
   askQuestion.value = ''
 }
 
-/** 保存为知识：有 AI 回答时以回答为主体，并附带原文引用 */
-async function saveAsKnowledge(): Promise<void> {
-  const text = props.selectedText.trim()
-  if (!text) {
-    ElMessage.warning('请先在 PDF 中选中文本')
-    return
-  }
-  if (props.projectId <= 0) {
-    ElMessage.warning('当前文献未关联项目，无法保存为知识')
-    return
-  }
-  if (saving.value) {
-    return
-  }
-  saving.value = true
-  try {
-    const content = lastAnswer.value ? `${lastAnswer.value}\n\n> 原文：${text}` : text
-    await saveSelectionKnowledge(props.projectId, props.paperId, {
-      title: buildTitle(text),
-      content,
-      pageNumber: props.pageNumber,
-      selectedText: text,
-    })
-    ElMessage.success('已保存为待审核知识，可在项目知识库中查看')
-  } catch (error) {
-    ElMessage.error(resolveErrorMessage(error, '保存失败，请稍后重试'))
-  } finally {
-    saving.value = false
-  }
+/** 聚焦输入框：从选区面板点击「提问」打开弹框后便于直接输入 */
+function focusInput(): void {
+  void nextTick(() => {
+    askInputRef.value?.focus()
+  })
 }
 
 watch(messages, persistMessages, { deep: true })
@@ -288,7 +243,7 @@ watch(
 
 loadMessages()
 
-defineExpose({ run, saveAsKnowledge, clear })
+defineExpose({ focusInput, clear })
 </script>
 
 <template>
@@ -302,7 +257,7 @@ defineExpose({ run, saveAsKnowledge, clear })
       <p class="ai-section-label">{{ hasSelection ? '当前选中' : '提问范围' }}</p>
       <p v-if="hasSelection" class="ai-quote">{{ selectedText }}</p>
       <p v-else class="ai-hint">
-        未选中文本：直接在下方输入问题即可针对论文全文提问；选中文本后可解释、总结、翻译或存为知识
+        未选中文本：直接在下方输入问题即可针对论文全文提问；选中文本后可解释、总结或翻译
       </p>
     </div>
 
@@ -316,13 +271,7 @@ defineExpose({ run, saveAsKnowledge, clear })
       >
         {{ item.label }}
       </el-button>
-      <el-button size="small" type="primary" :loading="saving" :disabled="!canSave" @click="saveAsKnowledge">
-        保存为知识
-      </el-button>
     </div>
-    <p v-if="!canSave" class="ai-hint">
-      {{ hasSelection ? '当前文献未关联项目，暂不能保存为知识' : '选中文本后可保存为知识' }}
-    </p>
 
     <div ref="listRef" class="chat-list">
       <EmptyState
@@ -354,6 +303,7 @@ defineExpose({ run, saveAsKnowledge, clear })
 
     <div class="chat-input">
       <el-input
+        ref="askInputRef"
         v-model="askQuestion"
         :placeholder="hasSelection ? '针对选中文本继续追问' : '输入问题，针对论文全文提问'"
         :disabled="loading"
@@ -474,8 +424,9 @@ defineExpose({ run, saveAsKnowledge, clear })
 }
 
 .is-user .chat-bubble {
-  color: #fbfaf6;
-  background-color: #2b2a26;
+  color: #2b2a26;
+  background-color: #fff;
+  border: 1px solid rgba(28, 32, 38, 0.12);
   border-bottom-right-radius: 4px;
 }
 

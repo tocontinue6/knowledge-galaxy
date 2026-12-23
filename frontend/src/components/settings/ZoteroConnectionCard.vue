@@ -479,7 +479,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <p v-if="identities.length > 0 && !hasPassword" class="card-hint">
-        当前账号尚未设置密码，可在上方「修改密码」中直接设置。
+        当前账号尚未设置密码，可在「账户」设置的账号信息中设置登录密码。
       </p>
     </div>
   </el-card>
@@ -487,7 +487,6 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .zotero-card {
-  max-width: 720px;
   border-radius: var(--radius-lg);
 }
 
@@ -548,6 +547,7 @@ onBeforeUnmount(() => {
 
 .connection-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);

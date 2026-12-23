@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { fetchSettingsProfile, updateSettingsProfile } from '@/api/settings'
+import { changePassword, fetchSettingsProfile, updateSettingsProfile } from '@/api/settings'
+import { fetchZoteroIdentities } from '@/api/zotero'
 import { isApiError } from '@/request/error'
 import { useSessionStore } from '@/stores/session'
 import { formatDateTime } from '@/utils/format'
@@ -17,6 +18,14 @@ const errorMessage = ref('')
 const profile = ref<SettingsProfile | null>(null)
 const saving = ref(false)
 
+const oldPassword = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
+const passwordSubmitting = ref(false)
+const passwordDialogVisible = ref(false)
+/** 是否已设置密码：Zotero 首次登录自动创建的账号尚无密码，可直接设置 */
+const hasPassword = ref(true)
+
 const form = reactive({
   displayName: '',
   researchField: '',
@@ -25,7 +34,6 @@ const form = reactive({
   profilePublic: false,
 })
 
-const ROLE_TEXT: Record<string, string> = { USER: '普通用户', ADMIN: '系统管理员' }
 
 async function loadProfile(): Promise<void> {
   loading.value = true
@@ -82,7 +90,52 @@ async function handleSave(): Promise<void> {
   }
 }
 
-onMounted(loadProfile)
+async function loadPasswordStatus(): Promise<void> {
+  try {
+    const result = await fetchZoteroIdentities()
+    hasPassword.value = result.hasPassword
+  } catch {
+    // 加载失败时按已有密码处理，不影响改密表单
+  }
+}
+
+function openPasswordDialog(): void {
+  oldPassword.value = ''
+  newPassword.value = ''
+  confirmPassword.value = ''
+  passwordDialogVisible.value = true
+}
+
+async function handleSubmitPassword(): Promise<void> {
+  if (hasPassword.value && !oldPassword.value) {
+    ElMessage.warning('请输入原密码')
+    return
+  }
+  if (newPassword.value.length < 8 || newPassword.value.length > 64) {
+    ElMessage.warning('新密码长度需为 8-64 位')
+    return
+  }
+  if (newPassword.value !== confirmPassword.value) {
+    ElMessage.warning('两次输入的新密码不一致')
+    return
+  }
+  passwordSubmitting.value = true
+  try {
+    await changePassword(hasPassword.value ? oldPassword.value : '', newPassword.value)
+    ElMessage.success(hasPassword.value ? '密码已修改，请使用新密码登录' : '登录密码已设置')
+    hasPassword.value = true
+    passwordDialogVisible.value = false
+  } catch (error) {
+    ElMessage.error(isApiError(error) && error.message ? error.message : '修改密码失败')
+  } finally {
+    passwordSubmitting.value = false
+  }
+}
+
+onMounted(() => {
+  void loadProfile()
+  void loadPasswordStatus()
+})
 </script>
 
 <template>
@@ -91,10 +144,6 @@ onMounted(loadProfile)
     <header class="page-header">
       <p class="eyebrow">Account</p>
       <h2 class="page-title">个人科研档案</h2>
-      <p class="page-desc">
-        维护研究领域、关注方向与个人简介；导师认证由平台授予。
-      </p>
-      <RouterLink to="/settings/quota" class="quota-link">查看 AI 额度与用量 →</RouterLink>
     </header>
 
     <StateWrapper :loading="loading" :error="errorMessage" :empty="false" @retry="loadProfile">
@@ -113,19 +162,16 @@ onMounted(loadProfile)
               <dd>{{ profile.email }}</dd>
             </div>
             <div class="info-row">
-              <dt>角色</dt>
+              <dt>登录密码</dt>
               <dd>
-                {{ ROLE_TEXT[profile.roleCode] ?? profile.roleCode }}
-                <span v-if="profile.mentorVerified" class="inline-badge">导师已认证</span>
+                <el-button size="small" @click="openPasswordDialog">
+                  {{ hasPassword ? '修改密码' : '设置登录密码' }}
+                </el-button>
               </dd>
             </div>
             <div class="info-row">
               <dt>账号状态</dt>
               <dd>{{ profile.status === 'ACTIVE' ? '正常' : '已禁用' }}</dd>
-            </div>
-            <div class="info-row">
-              <dt>个人主页</dt>
-              <dd>{{ profile.profilePublic ? '公开' : '仅自己可见' }}</dd>
             </div>
             <div class="info-row">
               <dt>注册时间</dt>
@@ -157,17 +203,58 @@ onMounted(loadProfile)
             <el-form-item label="个人简介">
               <el-input v-model="form.bio" type="textarea" :rows="3" maxlength="1000" show-word-limit />
             </el-form-item>
-            <el-form-item label="个人主页公开">
-              <el-switch v-model="form.profilePublic" />
-              <span class="switch-hint">公开后其他用户可在个人主页查看你的研究方向与公开成果</span>
-            </el-form-item>
-            <el-form-item>
+            <el-form-item class="profile-actions">
               <el-button type="primary" :loading="saving" @click="handleSave">保存档案</el-button>
             </el-form-item>
           </el-form>
         </el-card>
       </div>
     </StateWrapper>
+
+    <el-dialog
+      v-model="passwordDialogVisible"
+      :title="hasPassword ? '修改密码' : '设置登录密码'"
+      width="440px"
+      append-to-body
+      :close-on-click-modal="false"
+    >
+      <p v-if="!hasPassword" class="password-dialog-hint">
+        当前账号尚未设置登录密码（如通过 Zotero 首次登录自动创建），可直接设置。
+      </p>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item v-if="hasPassword" label="原密码">
+          <el-input
+            v-model="oldPassword"
+            type="password"
+            show-password
+            autocomplete="current-password"
+          />
+        </el-form-item>
+        <el-form-item label="新密码">
+          <el-input
+            v-model="newPassword"
+            type="password"
+            show-password
+            autocomplete="new-password"
+          />
+        </el-form-item>
+        <el-form-item label="确认新密码">
+          <el-input
+            v-model="confirmPassword"
+            type="password"
+            show-password
+            autocomplete="new-password"
+          />
+        </el-form-item>
+      </el-form>
+      <p class="password-dialog-note">密码长度 8-64 位；请勿使用与演示账号相同的弱口令。</p>
+      <template #footer>
+        <el-button @click="passwordDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="passwordSubmitting" @click="handleSubmitPassword">
+          {{ hasPassword ? '提交修改' : '设置密码' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -176,7 +263,7 @@ onMounted(loadProfile)
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  max-width: 1080px;
+  width: 100%;
 }
 
 .eyebrow {
@@ -195,31 +282,15 @@ onMounted(loadProfile)
   color: var(--color-text-primary);
 }
 
-.page-desc {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-tertiary);
-}
-
-.quota-link {
-  display: inline-block;
-  margin-top: var(--space-2);
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-  border-bottom: 1px solid var(--color-border-strong);
-}
-
-.quota-link:hover {
-  color: var(--color-text-primary);
-}
-
 .settings-grid {
   display: grid;
-  grid-template-columns: minmax(280px, 0.8fr) minmax(360px, 1.2fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
   gap: var(--space-4);
 }
 
 .settings-card {
+  height: 100%;
   border-radius: var(--radius-lg);
 }
 
@@ -251,19 +322,21 @@ onMounted(loadProfile)
   text-align: right;
 }
 
-.inline-badge {
-  display: inline-block;
-  margin-left: var(--space-2);
-  padding: 0 var(--space-2);
-  font-size: 11px;
-  color: var(--color-text-inverse);
-  background-color: var(--color-text-primary);
-  border-radius: var(--radius-pill);
+.profile-actions :deep(.el-form-item__content) {
+  justify-content: flex-end;
 }
 
-.switch-hint {
-  margin-left: var(--space-3);
+.password-dialog-hint {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
+  color: var(--color-text-secondary);
+}
+
+.password-dialog-note {
+  margin: var(--space-2) 0 0;
   font-size: var(--font-size-xs);
+  line-height: var(--line-height-base);
   color: var(--color-text-tertiary);
 }
 

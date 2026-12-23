@@ -425,8 +425,8 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
             <svg
               class="breadcrumb-home"
               viewBox="0 0 24 24"
-              width="13"
-              height="13"
+              width="15"
+              height="15"
               fill="none"
               stroke="currentColor"
               stroke-width="1.7"
@@ -584,25 +584,20 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
                 <div class="row-actions" @click.stop>
                   <template v-if="isReferenceDownload(row)">
                     <el-button
-                      v-if="row.processStatus === 'COMPLETED'"
-                      link
+                      v-if="row.processStatus === 'FAILED'"
+                      class="row-action-btn"
+                      size="small"
                       type="primary"
-                      :loading="openingFileId === row.id"
-                      @click="openReader(row)"
-                    >
-                      阅读
-                    </el-button>
-                    <el-button
-                      v-else-if="row.processStatus === 'FAILED'"
-                      link
-                      type="primary"
+                      plain
                       @click="handleRetry(row)"
                     >
                       重试
                     </el-button>
                     <el-button
-                      link
+                      class="row-action-btn"
+                      size="small"
                       type="primary"
+                      plain
                       :loading="downloadingReferenceFileId === row.id"
                       @click="downloadReferenceFile(row)"
                     >
@@ -612,14 +607,17 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
                   <template v-else>
                     <el-button
                       v-if="row.processStatus === 'COMPLETED'"
-                      link
+                      class="row-action-btn"
+                      size="small"
                       type="primary"
+                      plain
                       :loading="openingReferenceFileId === row.id"
                       @click="openReferenceDialog(row)"
                     >
-                      引用论文
+                      检索
                     </el-button>
                     <el-dropdown
+                      class="row-more-wrap"
                       trigger="click"
                       placement="bottom-end"
                       @command="handleRowCommand($event, row)"
@@ -740,8 +738,9 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  font-size: var(--font-size-xs);
+  gap: 8px;
+  font-size: var(--font-size-base);
+  line-height: 1.4;
   color: var(--color-text-tertiary);
 }
 
@@ -921,17 +920,39 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
 }
 
 .row-actions {
-  display: inline-flex;
+  position: relative;
+  display: flex;
   align-items: center;
   justify-content: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 28px;
+  white-space: nowrap;
+}
+
+/* 「更多」菜单靠右放置，使「检索」按钮与表头「操作」保持同轴对齐 */
+.row-more-wrap {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+}
+
+.row-action-btn {
+  height: 28px;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-xs);
+  border-radius: var(--radius-sm);
 }
 
 .row-more {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   font-size: var(--font-size-lg);
   line-height: 1;

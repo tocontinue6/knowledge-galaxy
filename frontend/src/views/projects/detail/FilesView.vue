@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { downloadProjectFile, fetchProjectFiles, moveFile, removeFile, retryFile } from '@/api/file'
 import { fetchFolders } from '@/api/folder'
-import { fetchPaperByFile } from '@/api/paper'
+import { fetchMetadataOnlyPapers, fetchPaperByFile, unlinkProjectPaper } from '@/api/paper'
 import { fetchProject } from '@/api/project'
 import { isApiError, ResultCode } from '@/request/error'
 import { usePagination } from '@/composables/usePagination'
@@ -21,7 +21,11 @@ import NavIcon from '@/components/layout/NavIcon.vue'
 import FolderTreePanel from './components/FolderTreePanel.vue'
 import FolderPickerDialog from './components/FolderPickerDialog.vue'
 import FileUploadDialog from './components/FileUploadDialog.vue'
+import IdentifierImportDialog from '@/components/import/IdentifierImportDialog.vue'
+import ZoteroImportDialog from '@/components/import/ZoteroImportDialog.vue'
 import ReferencePaperDialog from '@/components/reference/ReferencePaperDialog.vue'
+import type { IdentifierImportResult } from '@/types/literature-extra'
+import type { ProjectPaperItem } from '@/types/paper'
 
 const route = useRoute()
 const router = useRouter()
@@ -33,7 +37,11 @@ const errorMessage = ref('')
 const keyword = ref('')
 const currentFolderId = ref(ROOT_FOLDER_ID)
 const uploadVisible = ref(false)
+const identifierImportVisible = ref(false)
+const zoteroImportVisible = ref(false)
 const moveVisible = ref(false)
+/** 当前文件夹下无全文的仅元数据文献（DOI / 标识符导入未获取到 PDF） */
+const metadataPapers = ref<ProjectPaperItem[]>([])
 const movingFile = ref<FileItem | null>(null)
 /** 正在换取 paperId 的文件，用于按钮 loading，避免重复点击 */
 const openingFileId = ref<number | null>(null)
@@ -66,6 +74,13 @@ const currentFolderName = computed(() => {
   }
   return folders.value.find((folder) => folder.id === currentFolderId.value)?.name ?? rootFolderName.value
 })
+const filteredMetadataPapers = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  if (!kw) {
+    return metadataPapers.value
+  }
+  return metadataPapers.value.filter((paper) => (paper.title || '').toLowerCase().includes(kw))
+})
 
 function resolveErrorMessage(error: unknown, fallback: string): string {
   return isApiError(error) && error.message ? error.message : fallback
@@ -87,6 +102,14 @@ async function loadProjectName(): Promise<void> {
     projectName.value = project.name
   } catch {
     projectName.value = ''
+  }
+}
+
+async function loadMetadataOnly(): Promise<void> {
+  try {
+    metadataPapers.value = await fetchMetadataOnlyPapers(projectId.value, currentFolderId.value)
+  } catch {
+    metadataPapers.value = []
   }
 }
 
@@ -114,6 +137,7 @@ async function loadFiles(silent = false): Promise<void> {
       loading.value = false
     }
   }
+  void loadMetadataOnly()
 }
 
 // 解析进行中每 2.5 秒静默刷新文件列表与文件夹树，解析完成后核心论文目录会自动出现
@@ -174,9 +198,57 @@ function openUpload(): void {
   uploadVisible.value = true
 }
 
+/** 导入菜单：本地导入 / 标识符导入 / 从 Zotero 导入 */
+function handleImportCommand(command: string): void {
+  if (command === 'local') {
+    openUpload()
+  } else if (command === 'identifier') {
+    identifierImportVisible.value = true
+  } else if (command === 'zotero') {
+    zoteroImportVisible.value = true
+  }
+}
+
 function handleUploaded(_result: FileUploadResult): void {
   uploadVisible.value = false
   void loadFiles()
+}
+
+function handleIdentifierImported(_result: IdentifierImportResult): void {
+  void loadFiles(true)
+}
+
+function openPaperDetail(paperId: number | null): void {
+  if (!paperId) {
+    return
+  }
+  void router.push({ name: 'literature-detail', params: { paperId } })
+}
+
+/** 移除仅元数据文献与当前项目的关联（不删除文献本体） */
+async function removeMetadataPaper(paper: ProjectPaperItem): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `将「${paper.title}」从当前项目移除？文献本体不会被删除，可再次关联。`,
+      '移除文献',
+      { type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await unlinkProjectPaper(projectId.value, paper.paperId)
+    ElMessage.success('已移除文献关联')
+    void loadFiles(true)
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '移除失败，请稍后重试'))
+  }
+}
+
+/** Zotero 导入弹窗关闭后刷新文件列表与文件夹树 */
+function handleZoteroImportClosed(): void {
+  void loadFiles(true)
+  void loadFolders()
 }
 
 async function handleRetry(file: FileItem): Promise<void> {
@@ -371,7 +443,7 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
           <span class="breadcrumb-current" aria-current="page">项目文献</span>
         </nav>
         <h2 class="page-title">项目文献</h2>
-        <p class="page-desc">上传 PDF 即可入库阅读，单文件不超过 50MB；目录非空时无法删除。</p>
+        <p class="page-desc">支持本地导入 PDF / DOCX、标识符快速拉取、从 Zotero 导入文件夹；目录非空时无法删除。</p>
       </div>
       <div class="header-actions">
         <div class="header-stats">
@@ -379,12 +451,28 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
           <span class="stat-divider"></span>
           <span class="stat"><strong>{{ total }}</strong> 篇文献</span>
         </div>
-        <el-button type="primary" @click="openUpload">
-          <template #icon>
-            <NavIcon name="plus" :size="14" />
+        <el-dropdown trigger="click" @command="handleImportCommand">
+          <el-button type="primary" data-feature="project.files.import">
+            <template #icon>
+              <NavIcon name="plus" :size="14" />
+            </template>
+            导入
+            <span class="import-caret" aria-hidden="true">▾</span>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="local" data-feature="project.files.import.local">
+                本地导入（PDF / DOCX）
+              </el-dropdown-item>
+              <el-dropdown-item command="identifier" data-feature="project.files.import.identifier">
+                标识符导入（DOI / PMID / arXiv / ISBN / ADS）
+              </el-dropdown-item>
+              <el-dropdown-item command="zotero" data-feature="project.files.import.zotero">
+                从 Zotero 导入
+              </el-dropdown-item>
+            </el-dropdown-menu>
           </template>
-          上传文献
-        </el-button>
+        </el-dropdown>
       </div>
     </header>
 
@@ -421,8 +509,42 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
             <ErrorState :message="errorMessage" @retry="loadFiles" />
           </template>
           <template #empty>
-            <EmptyState title="当前目录暂无论文" description="点击右上角「上传文献」上传 PDF" />
+            <EmptyState
+              title="当前目录暂无论文"
+              description="点击右上角「导入」选择本地文件、DOI 或从 Zotero 导入"
+            />
           </template>
+          <div v-if="filteredMetadataPapers.length > 0" class="metadata-panel" data-feature="project.files.metadata-only">
+            <div class="metadata-head">
+              <span>仅元数据文献（无全文）</span>
+              <span class="metadata-count">{{ filteredMetadataPapers.length }} 篇</span>
+            </div>
+            <ul class="metadata-list">
+              <li v-for="paper in filteredMetadataPapers" :key="paper.paperId" class="metadata-item">
+                <div class="metadata-main">
+                  <div class="metadata-title">{{ paper.title }}</div>
+                  <div class="metadata-meta">
+                    <template v-if="paper.authors.length">{{ paper.authors.slice(0, 3).join('、') }}</template>
+                    <template v-else>未知作者</template>
+                    <template v-if="paper.publicationYear"> · {{ paper.publicationYear }}</template>
+                    <template v-if="paper.journal"> · {{ paper.journal }}</template>
+                    <template v-if="paper.doi"> · DOI: {{ paper.doi }}</template>
+                  </div>
+                </div>
+                <div class="metadata-actions">
+                  <el-button link type="primary" size="small" @click="openPaperDetail(paper.paperId)">
+                    查看详情
+                  </el-button>
+                  <el-button link type="danger" size="small" @click="removeMetadataPaper(paper)">
+                    移除
+                  </el-button>
+                </div>
+              </li>
+            </ul>
+            <p class="metadata-hint">
+              这些文献已导入元数据但暂无公开 PDF 全文；重复导入会被阻止，可在文献详情页查看或后续补充全文。
+            </p>
+          </div>
           <el-table :data="records" stripe class="file-table" @row-click="handleRowClick">
             <el-table-column label="文件名" min-width="240">
               <template #default="{ row }">
@@ -544,6 +666,20 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
       @uploaded="handleUploaded"
     />
 
+    <IdentifierImportDialog
+      v-model:visible="identifierImportVisible"
+      :project-id="projectId"
+      :folder-id="currentFolderId"
+      :folder-name="currentFolderName"
+      @imported="handleIdentifierImported"
+    />
+
+    <ZoteroImportDialog
+      v-model:visible="zoteroImportVisible"
+      :project-id="projectId"
+      @closed="handleZoteroImportClosed"
+    />
+
     <FolderPickerDialog
       v-model:visible="moveVisible"
       title="移动文件"
@@ -654,6 +790,12 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
   align-items: center;
   gap: var(--space-4);
   flex-shrink: 0;
+}
+
+.import-caret {
+  margin-left: 4px;
+  font-size: 10px;
+  opacity: 0.8;
 }
 
 .header-stats {
@@ -807,6 +949,78 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
   color: var(--color-text-primary);
   background-color: var(--color-bg-page);
   border-color: var(--color-border);
+}
+
+.metadata-panel {
+  padding: var(--space-3);
+  margin-bottom: var(--space-4);
+  background-color: var(--color-bg-subtle);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.metadata-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+.metadata-count {
+  font-size: var(--font-size-xs);
+  font-weight: 400;
+  color: var(--color-text-tertiary);
+}
+
+.metadata-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.metadata-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.metadata-main {
+  min-width: 0;
+}
+
+.metadata-title {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.metadata-meta {
+  margin-top: 3px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.metadata-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.metadata-hint {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
 }
 
 .pager {

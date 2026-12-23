@@ -66,6 +66,16 @@ export function fetchProjectPapers(
   return http.get<PageResult<ProjectPaperItem>>(`/v1/projects/${projectId}/papers`, params)
 }
 
+/** 当前文件夹下无全文的仅元数据文献（DOI / 标识符导入后尚未获取 PDF） */
+export function fetchMetadataOnlyPapers(
+  projectId: number,
+  folderId: number,
+): Promise<ProjectPaperItem[]> {
+  return http.get<ProjectPaperItem[]>(`/v1/projects/${projectId}/papers/metadata-only`, {
+    folderId,
+  })
+}
+
 /** 知识图谱论文目录树：核心论文及其关联文献引用论文 */
 export function fetchPaperDirectory(projectId: number): Promise<PaperDirectoryItem[]> {
   return http.get<PaperDirectoryItem[]>(`/v1/projects/${projectId}/papers/directory`)

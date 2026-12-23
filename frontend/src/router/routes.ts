@@ -367,12 +367,6 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '项目科研空白', requiresProject: true },
       },
       {
-        path: 'import',
-        name: 'project-import',
-        component: () => import('@/views/import/ImportCenterView.vue'),
-        meta: { title: '项目批量导入', requiresProject: true },
-      },
-      {
         path: 'assistant',
         name: 'project-assistant',
         component: () => import('@/views/projects/detail/AssistantView.vue'),

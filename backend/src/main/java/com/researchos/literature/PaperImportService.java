@@ -3,6 +3,7 @@ package com.researchos.literature;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.ResultCode;
 import com.researchos.common.util.JsonUtils;
+import com.researchos.file.FolderService;
 import com.researchos.literature.dto.PaperImportRequest;
 import com.researchos.literature.dto.PaperImportResponse;
 import com.researchos.literature.mapper.PaperImportMapper;
@@ -35,19 +36,30 @@ public class PaperImportService {
     private final PaperMapper paperMapper;
     private final ProjectPaperMapper projectPaperMapper;
     private final PaperImportMapper paperImportMapper;
+    private final FolderService folderService;
 
     public PaperImportService(ProjectAccessGuard accessGuard, PaperMapper paperMapper,
-                              ProjectPaperMapper projectPaperMapper, PaperImportMapper paperImportMapper) {
+                              ProjectPaperMapper projectPaperMapper, PaperImportMapper paperImportMapper,
+                              FolderService folderService) {
         this.accessGuard = accessGuard;
         this.paperMapper = paperMapper;
         this.projectPaperMapper = projectPaperMapper;
         this.paperImportMapper = paperImportMapper;
+        this.folderService = folderService;
     }
 
     @Transactional(rollbackFor = Exception.class)
     public PaperImportResponse importPaper(Long projectId, Long userId, String roleCode,
                                            PaperImportRequest request) {
+        return importPaper(projectId, userId, roleCode, request, 0L);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public PaperImportResponse importPaper(Long projectId, Long userId, String roleCode,
+                                           PaperImportRequest request, Long folderId) {
         accessGuard.require(projectId, userId, roleCode);
+        long targetFolderId = folderId == null ? 0L : folderId;
+        folderService.requireInProject(targetFolderId, projectId);
 
         String doi = resolveDoi(request.doi(), request.url());
         String title = trimToNull(request.title());
@@ -83,6 +95,7 @@ public class PaperImportService {
         ProjectPaper link = new ProjectPaper();
         link.setProjectId(projectId);
         link.setPaperId(paper.getId());
+        link.setFolderId(targetFolderId);
         link.setAddedBy(userId);
         link.setReadingStatus("UNREAD");
         link.setIsFavorite(0);

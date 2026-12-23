@@ -50,6 +50,16 @@ public class ProjectPaperController {
                 principal.roleCode(), keyword, readingStatus, favorite, pageNum, pageSize));
     }
 
+    @Operation(summary = "当前文件夹下无全文的仅元数据文献")
+    @WebLog
+    @GetMapping("/projects/{projectId}/papers/metadata-only")
+    public Result<java.util.List<ProjectPaperItem>> metadataOnly(@AuthenticationPrincipal AuthPrincipal principal,
+                                                                 @PathVariable Long projectId,
+                                                                 @RequestParam(required = false) Long folderId) {
+        return Result.success(projectPaperService.listMetadataOnlyByFolder(projectId, principal.userId(),
+                principal.roleCode(), folderId));
+    }
+
     @Operation(summary = "项目论文目录树（核心论文 / 关联文献引用论文）")
     @WebLog
     @GetMapping("/projects/{projectId}/papers/directory")

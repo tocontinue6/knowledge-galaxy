@@ -27,6 +27,8 @@ public class AcademicSearchProperties {
     private String openalexApiKey = "";
     /** 可选 Semantic Scholar API Key（x-api-key，提高限额） */
     private String semanticScholarApiKey = "";
+    /** 可选 NASA ADS API Token（用于 ADS 条码检索，未配置时跳过 ADS 导入） */
+    private String adsToken = "";
 
     private int connectTimeoutMs = 5000;
     private int requestTimeoutMs = 15000;
@@ -115,6 +117,14 @@ public class AcademicSearchProperties {
 
     public void setSemanticScholarApiKey(String semanticScholarApiKey) {
         this.semanticScholarApiKey = semanticScholarApiKey;
+    }
+
+    public String getAdsToken() {
+        return adsToken;
+    }
+
+    public void setAdsToken(String adsToken) {
+        this.adsToken = adsToken;
     }
 
     public int getConnectTimeoutMs() {

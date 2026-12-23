@@ -36,6 +36,39 @@ export interface PaperDuplicateInfo {
   duplicateTitle: string | null
 }
 
+/** 按标识符批量导入请求体：支持 DOI / PMID / arXiv ID / ISBN / ADS 条码 */
+export interface IdentifierImportPayload {
+  identifiers: string[]
+  folderId?: number | null
+}
+
+/** 单个标识符导入结果 */
+export interface IdentifierImportItemResult {
+  input: string
+  identifierType: string
+  identifier: string
+  status: 'SUCCESS' | 'DUPLICATE' | 'FAILED'
+  paperId: number | null
+  title: string | null
+  authors: string[]
+  publicationYear: number | null
+  journal: string | null
+  doi: string | null
+  pdfAvailable: boolean
+  fileId: number | null
+  duplicatePaperId: number | null
+  duplicateTitle: string | null
+  message: string | null
+}
+
+/** 按标识符批量导入汇总结果 */
+export interface IdentifierImportResult {
+  results: IdentifierImportItemResult[]
+  successCount: number
+  duplicateCount: number
+  failedCount: number
+}
+
 /** 引用意图，与后端 CitationIntentService 支持的取值一致 */
 export type CitationIntent =
   | 'BACKGROUND'

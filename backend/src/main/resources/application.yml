@@ -84,6 +84,7 @@ app:
     proxy: ${ACADEMIC_HTTP_PROXY:}
     openalex-api-key: ${OPENALEX_API_KEY:}
     semantic-scholar-api-key: ${SEMANTIC_SCHOLAR_API_KEY:}
+    ads-token: ${ADS_API_TOKEN:}
     connect-timeout-ms: ${ACADEMIC_CONNECT_TIMEOUT_MS:5000}
     request-timeout-ms: ${ACADEMIC_REQUEST_TIMEOUT_MS:15000}
     max-attempts: ${ACADEMIC_MAX_ATTEMPTS:2}

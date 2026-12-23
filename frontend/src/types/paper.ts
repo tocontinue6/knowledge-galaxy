@@ -63,6 +63,10 @@ export interface ProjectPaperItem {
   isFavorite: boolean
   lastReadPage: number | null
   addedAt: string
+  /** 关联文件 ID，为空表示仅元数据文献（无全文） */
+  fileId?: number | null
+  /** 导入目标文件夹 ID（0=根目录） */
+  folderId?: number | null
 }
 
 /** 全局文献条目，projectCount 表示该文献关联的项目数 */

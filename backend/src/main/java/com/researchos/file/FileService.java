@@ -144,9 +144,16 @@ public class FileService {
      * 返回同 checksum 的已有文件或新落盘文件；解析任务由调用方按文件状态决定是否创建。
      */
     public StoredFile storePdfBytes(Long projectId, Long userId, String fileName, byte[] bytes) {
+        return storePdfBytes(projectId, userId, fileName, bytes, 0L);
+    }
+
+    /** 写入 PDF 字节到指定文件夹（0=根目录），供 DOI/标识符导入等外部来源使用 */
+    public StoredFile storePdfBytes(Long projectId, Long userId, String fileName, byte[] bytes, Long folderId) {
         if (bytes == null || bytes.length == 0 || !hasPdfMagic(bytes)) {
             throw new BusinessException(ResultCode.PARAM_INVALID, "附件不是有效的 PDF 文件");
         }
+        long targetFolderId = folderId == null ? 0L : folderId;
+        folderService.requireInProject(targetFolderId, projectId);
         long maxBytes = storageProperties.getUploadMaxSizeMb() * 1024 * 1024;
         if (bytes.length > maxBytes) {
             throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION,
@@ -156,6 +163,7 @@ public class FileService {
         List<StoredFile> duplicated = fileMapper.selectList(new LambdaQueryWrapper<StoredFile>()
                 .eq(StoredFile::getProjectId, projectId)
                 .eq(StoredFile::getChecksum, checksum)
+                .eq(StoredFile::getFolderId, targetFolderId)
                 .eq(StoredFile::getDeleted, 0L)
                 .ne(StoredFile::getProcessStatus, "FAILED")
                 .last("LIMIT 1"));
@@ -174,7 +182,7 @@ public class FileService {
                 + UUID.randomUUID().toString().replace("-", "") + ".pdf";
         StoredFile record = new StoredFile();
         record.setProjectId(projectId);
-        record.setFolderId(0L);
+        record.setFolderId(targetFolderId);
         record.setFileName(originalName);
         record.setFileType("PDF");
         record.setFileSize((long) bytes.length);

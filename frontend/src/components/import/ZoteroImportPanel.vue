@@ -72,9 +72,9 @@ const activeLibrary = computed(
 )
 const activeCollectionName = computed(() => {
   if (!activeCollectionKey.value) {
-    return '全部条目'
+    return '全部文献'
   }
-  return collections.value.find((item) => item.key === activeCollectionKey.value)?.name ?? '条目'
+  return collections.value.find((item) => item.key === activeCollectionKey.value)?.name ?? '文件夹'
 })
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 const selectedCount = computed(() => selectedKeys.value.size)
@@ -83,7 +83,7 @@ const importButtonLabel = computed(() => {
     return `导入所选（${selectedCount.value}）`
   }
   if (activeCollectionKey.value) {
-    return '导入当前分类'
+    return '导入当前文件夹'
   }
   return '导入整个文献库'
 })
@@ -523,7 +523,7 @@ onBeforeUnmount(() => {
       <div class="zotero-body">
         <aside class="collection-pane">
           <div class="pane-head">
-            <span class="pane-title">分类</span>
+            <span class="pane-title">文件夹（分类）</span>
             <el-button link size="small" :loading="collectionsLoading" @click="loadCollections">
               刷新
             </el-button>
@@ -545,7 +545,7 @@ onBeforeUnmount(() => {
                 :class="{ 'is-active': activeCollectionKey === '' }"
                 @click="selectCollection('')"
               >
-                全部条目
+                全部文献
               </button>
             </li>
             <li v-for="row in collectionRows" :key="row.collection.key">
@@ -579,8 +579,8 @@ onBeforeUnmount(() => {
           <LoadingSkeleton v-else-if="itemsLoading && items.length === 0" :rows="6" />
           <EmptyState
             v-else-if="items.length === 0"
-            title="没有条目"
-            description="当前分类下没有可导入的 Zotero 文献条目"
+            title="没有文献"
+            description="当前文件夹下没有可导入的 Zotero 文献"
           />
           <ul v-else class="item-list">
             <li

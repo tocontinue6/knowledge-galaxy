@@ -2,6 +2,8 @@ import { http } from '@/request/http'
 import type {
   CitationFormat,
   CitationResponse,
+  IdentifierImportPayload,
+  IdentifierImportResult,
   PaperImportPayload,
   PaperImportResult,
   PaperReferenceItem,
@@ -16,6 +18,18 @@ export function importPaperToProject(
   payload: PaperImportPayload,
 ): Promise<PaperImportResult> {
   return http.post<PaperImportResult>(`/v1/projects/${projectId}/papers/import`, payload)
+}
+
+/** 按标识符批量导入：支持 DOI / PMID / arXiv / ISBN / ADS，耗时较长单独放宽超时 */
+export function importPaperByIdentifiers(
+  projectId: number,
+  payload: IdentifierImportPayload,
+): Promise<IdentifierImportResult> {
+  return http.post<IdentifierImportResult>(
+    `/v1/projects/${projectId}/papers/identifier-import`,
+    payload,
+    { timeout: 300000 },
+  )
 }
 
 /** 生成格式化引用文本 */

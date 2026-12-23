@@ -76,6 +76,15 @@ public class ProjectPaperService {
         return new PageResult<>(records, page.getTotal(), safePageNum, safePageSize);
     }
 
+    /** 当前文件夹下无全文的仅元数据文献，供项目文献页展示与找回 */
+    public List<ProjectPaperItem> listMetadataOnlyByFolder(Long projectId, Long userId, String roleCode,
+                                                           Long folderId) {
+        accessGuard.require(projectId, userId, roleCode);
+        long targetFolderId = folderId == null ? 0L : folderId;
+        return projectPaperMapper.selectMetadataOnlyByFolder(projectId, targetFolderId).stream()
+                .map(this::toItem).toList();
+    }
+
     /**
      * 知识图谱论文目录树：核心论文作为一级节点，其下“关联文献”挂载已解析并关联到项目的引用论文。
      * 仅返回当前项目内有效文献；未解析出文献的引用记录不进入选择器。
@@ -281,6 +290,8 @@ public class ProjectPaperService {
         ProjectPaperRow row = new ProjectPaperRow();
         row.setLinkId(link.getId());
         row.setPaperId(paper.getId());
+        row.setFileId(paper.getFileId());
+        row.setFolderId(link.getFolderId());
         row.setTitle(paper.getTitle());
         row.setAuthors(paper.getAuthors());
         row.setPublicationYear(paper.getPublicationYear());
@@ -300,7 +311,8 @@ public class ProjectPaperService {
         return new ProjectPaperItem(row.getLinkId(), row.getPaperId(), row.getTitle(),
                 toList(row.getAuthors()), row.getPublicationYear(), row.getJournal(), row.getDoi(),
                 row.getParseStatus(), row.getPageCount(), row.getReadingStatus(), toList(row.getTags()),
-                row.getIsFavorite() != null && row.getIsFavorite() == 1, row.getLastReadPage(), row.getAddedAt());
+                row.getIsFavorite() != null && row.getIsFavorite() == 1, row.getLastReadPage(), row.getAddedAt(),
+                row.getFileId(), row.getFolderId());
     }
 
     private List<String> toList(String json) {

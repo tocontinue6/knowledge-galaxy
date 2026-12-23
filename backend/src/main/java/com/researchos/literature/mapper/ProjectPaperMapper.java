@@ -16,7 +16,8 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface ProjectPaperMapper extends BaseMapper<ProjectPaper> {
 
-    @Select("SELECT pp.id AS link_id, pp.paper_id, p.title, p.authors, p.publication_year, p.journal, p.doi, "
+    @Select("SELECT pp.id AS link_id, pp.paper_id, p.file_id, pp.folder_id, p.title, p.authors, "
+            + "p.publication_year, p.journal, p.doi, "
             + "p.parse_status, p.page_count, pp.reading_status, pp.tags, pp.is_favorite, pp.last_read_page, "
             + "pp.created_at AS added_at "
             + "FROM biz_project_paper pp "
@@ -31,6 +32,18 @@ public interface ProjectPaperMapper extends BaseMapper<ProjectPaper> {
                                                @Param("keyword") String keyword,
                                                @Param("readingStatus") String readingStatus,
                                                @Param("favorite") Integer favorite);
+
+    /** 当前文件夹下无全文的仅元数据文献（DOI/标识符导入后尚未获取 PDF 的条目） */
+    @Select("SELECT pp.id AS link_id, pp.paper_id, p.file_id, pp.folder_id, p.title, p.authors, "
+            + "p.publication_year, p.journal, p.doi, p.parse_status, p.page_count, pp.reading_status, "
+            + "pp.tags, pp.is_favorite, pp.last_read_page, pp.created_at AS added_at "
+            + "FROM biz_project_paper pp "
+            + "JOIN biz_paper p ON p.id = pp.paper_id AND p.deleted = 0 "
+            + "WHERE pp.project_id = #{projectId} AND pp.deleted = 0 "
+            + "AND pp.folder_id = #{folderId} AND p.file_id IS NULL "
+            + "ORDER BY pp.id DESC")
+    java.util.List<ProjectPaperRow> selectMetadataOnlyByFolder(@Param("projectId") Long projectId,
+                                                               @Param("folderId") Long folderId);
 
     /**
      * 全局文献：返回"创建者本人"或"关联到本人项目"的文献（ADMIN 传 null 表示不限）。

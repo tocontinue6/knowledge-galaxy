@@ -17,6 +17,7 @@ public class ProjectPaper {
     private Long id;
     private Long projectId;
     private Long paperId;
+    private Long folderId;
     private Long addedBy;
     private String readingStatus;
     private String tags;
@@ -51,6 +52,14 @@ public class ProjectPaper {
 
     public void setPaperId(Long paperId) {
         this.paperId = paperId;
+    }
+
+    public Long getFolderId() {
+        return folderId;
+    }
+
+    public void setFolderId(Long folderId) {
+        this.folderId = folderId;
     }
 
     public Long getAddedBy() {

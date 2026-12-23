@@ -20,6 +20,8 @@ public record ProjectPaperItem(
         List<String> tags,
         Boolean isFavorite,
         Integer lastReadPage,
-        LocalDateTime addedAt
+        LocalDateTime addedAt,
+        Long fileId,
+        Long folderId
 ) {
 }

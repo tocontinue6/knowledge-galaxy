@@ -10,6 +10,8 @@ public class ProjectPaperRow {
 
     private Long linkId;
     private Long paperId;
+    private Long fileId;
+    private Long folderId;
     private String title;
     private String authors;
     private Integer publicationYear;
@@ -37,6 +39,22 @@ public class ProjectPaperRow {
 
     public void setPaperId(Long paperId) {
         this.paperId = paperId;
+    }
+
+    public Long getFileId() {
+        return fileId;
+    }
+
+    public void setFileId(Long fileId) {
+        this.fileId = fileId;
+    }
+
+    public Long getFolderId() {
+        return folderId;
+    }
+
+    public void setFolderId(Long folderId) {
+        this.folderId = folderId;
     }
 
     public String getTitle() {

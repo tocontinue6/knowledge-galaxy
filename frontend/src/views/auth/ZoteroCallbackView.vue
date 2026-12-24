@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { useSessionStore } from '@/stores/session'
+import { useStartupFlow } from '@/composables/useStartupFlow'
 import { isApiError } from '@/request/error'
 
 /**
@@ -9,8 +10,8 @@ import { isApiError } from '@/request/error'
  * 前端用 code 换取 ResearchOS 令牌并写入会话，随后进入工作台。
  */
 const route = useRoute()
-const router = useRouter()
 const session = useSessionStore()
+const { continueAfterAuth } = useStartupFlow()
 
 const status = ref<'processing' | 'error'>('processing')
 const errorMessage = ref('')
@@ -30,7 +31,7 @@ onMounted(async () => {
     } else {
       await session.loginWithZotero(code)
     }
-    await router.replace('/dashboard')
+    await continueAfterAuth('/dashboard')
   } catch (error) {
     status.value = 'error'
     errorMessage.value = isApiError(error) && error.message ? error.message : '登录失败，请稍后重试'

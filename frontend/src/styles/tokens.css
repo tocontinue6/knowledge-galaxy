@@ -3,6 +3,36 @@
  * 约束：组件样式优先引用本文件变量，保持全局科研工作空间的统一视觉语言。
  * 视觉基调：明亮浅灰蓝底、白色卡片、低饱和雾蓝品牌色与灰紫 AI 功能色。
  */
+:root {
+  /* 登录与启动体验共享令牌：全部映射到工作台现有主题，保持视觉统一 */
+  --ros-bg: var(--color-bg-page);
+  --ros-surface: var(--color-bg-surface);
+  --ros-surface-muted: var(--color-bg-subtle);
+  --ros-border: var(--color-border);
+  --ros-border-strong: var(--color-border-strong);
+  --ros-text-primary: var(--color-text-primary);
+  --ros-text-secondary: var(--color-text-secondary);
+  --ros-text-muted: var(--color-text-tertiary);
+  --ros-primary: var(--color-primary);
+  --ros-primary-hover: var(--color-primary-hover);
+  --ros-primary-soft: var(--color-primary-soft);
+  --ros-accent-purple: var(--color-ai);
+  --ros-success: var(--color-success);
+  --ros-warning: var(--color-warning);
+  --ros-danger: var(--color-danger);
+  --ros-info: #7c9ab8;
+  /* 知识网络分类色：与单篇论文图谱保持一致的低饱和分类语义 */
+  --ros-node-background: #6685a5;
+  --ros-node-method: #5b8c78;
+  --ros-node-result: #b18a5b;
+  --ros-node-gap: #8276a6;
+  --ros-node-evidence: #a5afbc;
+  --ros-ai-bg: #e9eaf3;
+  --ros-ai-text: #858baf;
+  --ros-card-shadow: 0 2px 12px rgba(39, 55, 75, 0.04);
+  --ros-panel-shadow: 0 16px 48px rgba(39, 55, 75, 0.1);
+}
+
 :root,
 :root[data-theme='light'] {
   /* 品牌色：低饱和雾蓝，用于主操作、选中态与关键强调 */
@@ -436,4 +466,32 @@ button:focus-visible,
   font-size: var(--font-size-sm);
   line-height: var(--line-height-base);
   color: var(--color-text-tertiary);
+}
+
+/* 登录后「快速进入 / 观看产品介绍」轻量询问弹窗 */
+.startup-quick-dialog {
+  width: 420px;
+  max-width: calc(100vw - 32px);
+  padding: 24px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--ros-border);
+  box-shadow: var(--ros-panel-shadow);
+}
+
+.startup-quick-dialog .el-message-box__title {
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--ros-text-primary);
+}
+
+.startup-quick-dialog .el-message-box__message p {
+  white-space: pre-line;
+  font-size: var(--font-size-sm);
+  line-height: 1.7;
+  color: var(--ros-text-secondary);
+}
+
+.startup-quick-dialog .el-message-box__btns {
+  gap: var(--space-2);
 }

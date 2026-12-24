@@ -10,5 +10,5 @@ public record ConversationResponse(Long id, Long projectId, Long paperId, String
                                    Long modelProfileId, Long effectiveModelProfileId, String title,
                                    Integer messageCount, LocalDateTime lastMessageAt,
                                    LocalDateTime createdAt, Integer isPinned, Integer isFavorite,
-                                   String category) {
+                                   Integer archived, String category) {
 }

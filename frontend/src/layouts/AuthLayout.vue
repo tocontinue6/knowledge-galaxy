@@ -4,208 +4,286 @@ import { RouterView } from 'vue-router'
 
 <template>
   <div class="auth-layout">
-    <aside class="auth-showcase">
-      <div class="showcase-top">
+    <!-- 登录页背景只提供安静、低对比度的静态科研氛围，不播放产品宣传动画 -->
+    <div class="auth-backdrop" aria-hidden="true">
+      <div class="orbit orbit-outer"></div>
+      <div class="orbit orbit-inner"></div>
+      <div class="orbit-dot orbit-dot-a"></div>
+      <div class="orbit-dot orbit-dot-b"></div>
+      <div class="orbit-dot orbit-dot-c"></div>
+      <div class="paper-outline paper-a">
+        <span></span><span></span><span></span><span></span>
+      </div>
+      <div class="paper-outline paper-b">
+        <span></span><span></span><span></span>
+      </div>
+      <div class="paper-outline paper-c">
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+    </div>
+
+    <header class="auth-brand">
+      <div class="brand-row">
         <span class="brand-mark">KG</span>
-        <span class="brand-name">Knowledge Galaxy</span>
+        <div class="brand-text">
+          <span class="brand-name">Knowledge Galaxy</span>
+          <span class="brand-eyebrow">RESEARCH OS</span>
+        </div>
       </div>
-      <div class="showcase-body">
-        <p class="showcase-eyebrow">AI Research OS</p>
-        <h1 class="showcase-title">让文献、知识与证据<br />在同一张星图里生长。</h1>
-        <p class="showcase-desc">
-          从 PDF 解析到结构化知识，从 RAG 问答到知识图谱，
-          每一个结论都能回到原文页码。
-        </p>
-        <ul class="showcase-list">
-          <li>项目驱动的文献与知识空间</li>
-          <li>可追溯的引用与证据链</li>
-          <li>AI 推荐、人工确认的知识关系</li>
-          <li>基于已审核知识的前沿空白分析</li>
-        </ul>
-      </div>
-      <p class="showcase-foot">Knowledge Galaxy · Research Workspace</p>
-    </aside>
+    </header>
 
     <main class="auth-main">
       <div class="auth-card">
-        <header class="auth-brand">
-          <p class="auth-eyebrow">Welcome</p>
-          <h2 class="auth-title">进入科研工作台</h2>
-        </header>
         <RouterView />
       </div>
-      <p class="auth-footer">AI Research OS · 证据驱动的科研知识管理</p>
+      <p class="auth-tagline">文献 · 知识 · 证据，让科研脉络清晰可见</p>
     </main>
+
+    <footer class="auth-foot">ResearchOS · AI Research Workspace</footer>
   </div>
 </template>
 
 <style scoped>
 .auth-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  min-height: 100%;
-  background-color: var(--color-bg-page);
-}
-
-.auth-showcase {
   position: relative;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  padding: var(--space-9) var(--space-8);
-  color: var(--color-text-primary);
-  background-color: var(--color-primary-soft);
-  background-image:
-    radial-gradient(640px 420px at 12% 8%, rgba(113, 142, 175, 0.26), transparent 68%),
-    radial-gradient(560px 420px at 92% 88%, rgba(148, 134, 182, 0.22), transparent 70%);
-  border-right: 1px solid var(--color-border);
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 40px 16px 28px;
+  overflow: hidden;
+  background-color: var(--ros-bg, var(--color-bg-page));
 }
 
-.showcase-top {
+/* 静态低对比度背景：圆形轨道 + 论文页面轮廓 */
+.auth-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.orbit {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border: 1px solid var(--ros-border, var(--color-border));
+  border-radius: 50%;
+  opacity: 0.55;
+  transform: translate(-50%, -50%);
+}
+
+.orbit-outer {
+  width: 660px;
+  height: 660px;
+}
+
+.orbit-inner {
+  width: 460px;
+  height: 460px;
+  opacity: 0.4;
+}
+
+.orbit-dot {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  background-color: var(--ros-primary-soft, var(--color-primary-soft));
+  border: 1px solid var(--ros-border-strong, var(--color-border-strong));
+  border-radius: 50%;
+}
+
+.orbit-dot-a {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -336px);
+}
+
+.orbit-dot-b {
+  top: 50%;
+  left: 50%;
+  transform: translate(236px, 126px);
+  opacity: 0.75;
+}
+
+.orbit-dot-c {
+  top: 50%;
+  left: 50%;
+  transform: translate(-232px, -74px);
+  opacity: 0.65;
+}
+
+.paper-outline {
+  position: absolute;
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 128px;
+  height: 164px;
+  padding: 20px 16px;
+  background-color: rgba(255, 255, 255, 0.42);
+  border: 1px solid var(--ros-border, var(--color-border));
+  border-radius: 10px;
+  opacity: 0.6;
+}
+
+.paper-outline span {
+  display: block;
+  height: 4px;
+  background-color: var(--ros-border, var(--color-border));
+  border-radius: 2px;
+  opacity: 0.55;
+}
+
+.paper-outline span:first-child {
+  width: 62%;
+  height: 6px;
+  opacity: 0.8;
+}
+
+.paper-outline span:last-child {
+  width: 48%;
+}
+
+.paper-a {
+  top: 12%;
+  left: 9%;
+  transform: rotate(-7deg);
+}
+
+.paper-b {
+  right: 10%;
+  bottom: 14%;
+  transform: rotate(6deg);
+}
+
+.paper-c {
+  left: 15%;
+  bottom: 10%;
+  width: 112px;
+  height: 142px;
+  opacity: 0.38;
+  transform: rotate(4deg);
+}
+
+.auth-brand {
+  position: relative;
+  z-index: 1;
+  margin-bottom: 26px;
+  text-align: center;
+}
+
+.brand-row {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 12px;
 }
 
 .brand-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   font-family: var(--font-family-display);
-  font-size: var(--font-size-sm);
+  font-size: 13px;
   font-weight: var(--font-weight-bold);
   letter-spacing: 0.04em;
   color: #ffffff;
-  background-image: linear-gradient(135deg, var(--color-primary), var(--color-ai));
-  border-radius: var(--radius-md);
-  box-shadow: 0 4px 12px rgba(113, 142, 175, 0.28);
+  background-color: var(--ros-primary, var(--color-primary));
+  border-radius: 10px;
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
 }
 
 .brand-name {
   font-family: var(--font-family-display);
   font-size: var(--font-size-lg);
   font-weight: var(--font-weight-bold);
+  line-height: 1.2;
+  color: var(--ros-text-primary, var(--color-text-primary));
 }
 
-.showcase-body {
-  max-width: 460px;
-  margin: var(--space-8) 0;
-}
-
-.showcase-eyebrow {
-  margin: 0 0 var(--space-4);
+.brand-eyebrow {
   font-family: var(--font-family-mono);
   font-size: 10px;
   letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--color-primary);
-}
-
-.showcase-title {
-  margin: 0 0 var(--space-4);
-  font-family: var(--font-family-display);
-  font-size: var(--font-size-display);
-  font-weight: var(--font-weight-bold);
-  line-height: 1.2;
-  letter-spacing: -0.01em;
-}
-
-.showcase-desc {
-  margin: 0 0 var(--space-6);
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-base);
-  color: var(--color-text-secondary);
-}
-
-.showcase-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.showcase-list li {
-  position: relative;
-  padding-left: var(--space-5);
-  font-size: var(--font-size-sm);
-  color: var(--color-text-primary);
-}
-
-.showcase-list li::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: 14px;
-  height: 1px;
-  background-color: var(--color-primary-light-3);
-}
-
-.showcase-foot {
-  margin: 0;
-  font-family: var(--font-family-mono);
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  color: var(--color-text-tertiary);
+  color: var(--ros-text-muted, var(--color-text-tertiary));
 }
 
 .auth-main {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: var(--space-4);
-  padding: var(--space-7);
+  gap: 18px;
+  width: 100%;
 }
 
 .auth-card {
   width: 100%;
-  max-width: 380px;
-  padding: var(--space-7) var(--space-6);
-  background-color: var(--color-bg-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-modal);
-  box-shadow: var(--shadow-sm);
+  max-width: 420px;
+  padding: 34px 36px 32px;
+  background-color: var(--ros-surface, var(--color-bg-surface));
+  border: 1px solid var(--ros-border, var(--color-border));
+  border-radius: var(--radius-xl, 16px);
+  box-shadow: var(--ros-panel-shadow, var(--shadow-lg));
 }
 
-.auth-brand {
-  margin-bottom: var(--space-6);
-}
-
-.auth-eyebrow {
-  margin: 0 0 var(--space-2);
-  font-family: var(--font-family-mono);
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--color-text-tertiary);
-}
-
-.auth-title {
-  margin: 0;
-  font-family: var(--font-family-display);
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text-primary);
-}
-
-.auth-footer {
+.auth-tagline {
   margin: 0;
   font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
+  letter-spacing: 0.04em;
+  color: var(--ros-text-secondary, var(--color-text-secondary));
+  text-align: center;
 }
 
-@media (max-width: 900px) {
-  .auth-layout {
-    grid-template-columns: 1fr;
+.auth-foot {
+  position: relative;
+  z-index: 1;
+  margin-top: 26px;
+  font-family: var(--font-family-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--ros-text-muted, var(--color-text-tertiary));
+}
+
+@media (max-width: 760px) {
+  .orbit-outer {
+    width: 520px;
+    height: 520px;
   }
 
-  .auth-showcase {
+  .orbit-inner {
+    width: 360px;
+    height: 360px;
+  }
+
+  .paper-outline {
     display: none;
+  }
+
+  .orbit-dot {
+    display: none;
+  }
+
+  .auth-card {
+    max-width: calc(100vw - 32px);
+    padding: 26px 20px 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-layout * {
+    animation: none !important;
+    transition: none !important;
   }
 }
 </style>

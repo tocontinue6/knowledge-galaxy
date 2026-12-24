@@ -25,6 +25,12 @@ declare module 'vue-router' {
 export const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/dashboard' },
   {
+    path: '/startup',
+    name: 'startup-experience',
+    component: () => import('@/views/startup/StartupExperienceView.vue'),
+    meta: { title: '启动体验', public: true },
+  },
+  {
     path: '/auth',
     component: () => import('@/layouts/AuthLayout.vue'),
     children: [
@@ -289,6 +295,19 @@ export const routes: RouteRecordRaw[] = [
             { label: '工作台', to: '/dashboard' },
             { label: '设置', to: '/settings/account' },
             { label: 'AI 设置' },
+          ],
+        },
+      },
+      {
+        path: 'settings/startup',
+        name: 'settings-startup',
+        component: () => import('@/views/settings/StartupSettingsView.vue'),
+        meta: {
+          title: '启动体验',
+          breadcrumb: [
+            { label: '工作台', to: '/dashboard' },
+            { label: '设置', to: '/settings/account' },
+            { label: '启动体验' },
           ],
         },
       },

@@ -7,6 +7,7 @@ const tabs = [
   { path: '/settings/account', label: '账户' },
   { path: '/settings/security', label: '安全' },
   { path: '/settings/ai', label: 'AI 与 API 密钥' },
+  { path: '/settings/startup', label: '启动体验' },
   { path: '/settings/shortcuts', label: '快捷键' },
   { path: '/settings/data', label: '数据' },
 ]

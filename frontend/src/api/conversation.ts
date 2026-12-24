@@ -11,8 +11,8 @@ import type {
   SendMessageResult,
 } from '@/types/assistant'
 
-/** 会话列表范围：GENERAL 通用对话，UNASSIGNED_PAPER 未归属项目论文 */
-export type ConversationScope = 'GENERAL' | 'UNASSIGNED_PAPER'
+/** 会话列表范围：GENERAL 通用对话，UNASSIGNED_PAPER 未归属项目论文，NO_PROJECT 所有未归属项目对话 */
+export type ConversationScope = 'GENERAL' | 'UNASSIGNED_PAPER' | 'NO_PROJECT'
 
 export interface ConversationQuery {
   projectId?: number
@@ -24,6 +24,8 @@ export interface ConversationQuery {
   keyword?: string
   /** 仅返回收藏会话 */
   favoriteOnly?: boolean
+  /** 仅返回已归档会话（默认返回未归档） */
+  archived?: boolean
   /** 分类精确匹配 */
   category?: string
   pageNum: number
@@ -50,6 +52,9 @@ export function fetchConversations(query: ConversationQuery): Promise<PageResult
   }
   if (query.favoriteOnly) {
     params.favoriteOnly = true
+  }
+  if (query.archived) {
+    params.archived = true
   }
   if (query.category) {
     params.category = query.category
@@ -104,6 +109,7 @@ export interface UpdateConversationPayload {
   title?: string
   pinned?: boolean
   favorite?: boolean
+  archived?: boolean
   /** 传空字符串表示清空分类 */
   category?: string | null
 }
@@ -122,6 +128,14 @@ export function renameConversation(
   title: string,
 ): Promise<ConversationItem> {
   return updateConversation(conversationId, { title })
+}
+
+/** 迁移会话项目归属：projectId 为空表示移出项目，历史消息与引用保持不变 */
+export function moveConversationToProject(
+  conversationId: number,
+  projectId: number | null,
+): Promise<ConversationItem> {
+  return http.put<ConversationItem>(`/v1/conversations/${conversationId}/project`, { projectId })
 }
 
 export function deleteConversation(conversationId: number): Promise<null> {

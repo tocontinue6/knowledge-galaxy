@@ -12,6 +12,7 @@ import com.researchos.conversation.dto.ImportReaderHistoryResponse;
 import com.researchos.conversation.dto.LockConversationModelRequest;
 import com.researchos.conversation.dto.RecentConversationResponse;
 import com.researchos.conversation.dto.MessageResponse;
+import com.researchos.conversation.dto.MoveConversationProjectRequest;
 import com.researchos.conversation.dto.RegenerateResponse;
 import com.researchos.conversation.dto.SaveKnowledgeRequest;
 import com.researchos.conversation.dto.SendMessageRequest;
@@ -64,11 +65,12 @@ public class ConversationController {
             @RequestParam(required = false) String scope,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Boolean favoriteOnly,
+            @RequestParam(required = false) Boolean archived,
             @RequestParam(required = false) String category,
             @RequestParam(defaultValue = "1") int pageNum,
             @RequestParam(defaultValue = "20") int pageSize) {
         return Result.success(conversationService.list(principal.userId(), principal.roleCode(),
-                projectId, paperId, scope, keyword, favoriteOnly, category, pageNum, pageSize));
+                projectId, paperId, scope, keyword, favoriteOnly, archived, category, pageNum, pageSize));
     }
 
     @Operation(summary = "会话分类列表")
@@ -120,6 +122,16 @@ public class ConversationController {
                                                @Valid @RequestBody UpdateConversationRequest request) {
         return Result.success(conversationService.updateSettings(id, principal.userId(),
                 principal.roleCode(), request));
+    }
+
+    @Operation(summary = "迁移会话的项目归属（projectId 为空表示移出项目）")
+    @WebLog
+    @PutMapping("/conversations/{id}/project")
+    public Result<ConversationResponse> moveProject(@AuthenticationPrincipal AuthPrincipal principal,
+                                                    @PathVariable Long id,
+                                                    @RequestBody MoveConversationProjectRequest request) {
+        return Result.success(conversationService.moveProject(id, principal.userId(),
+                principal.roleCode(), request == null ? null : request.projectId()));
     }
 
     @Operation(summary = "锁定/解除会话模型")

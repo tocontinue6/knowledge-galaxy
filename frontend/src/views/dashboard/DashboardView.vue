@@ -59,6 +59,12 @@ const readingTargetProject = computed<DashboardProjectDetailItem | null>(() => {
   }, null)
 })
 
+/** 最近访问项目默认最多展示 4 个，其余通过「查看全部项目」进入列表 */
+const visibleRecentProjects = computed(() => (summary.value?.recentProjectDetails ?? []).slice(0, 4))
+
+/** 需关注系统任务默认最多展示 3 个，避免卡片无限拉长 */
+const visibleImportantTasks = computed(() => (summary.value?.importantTasks ?? []).slice(0, 3))
+
 const hasUserTodos = computed(() => {
   const data = summary.value
   if (!data) {
@@ -476,9 +482,10 @@ onMounted(loadSummary)
               <p class="panel-eyebrow">Projects</p>
               <h3 class="panel-title">最近访问的项目</h3>
             </div>
-            <RouterLink to="/projects" class="panel-link">查看全部项目</RouterLink>
+            <span class="panel-count">共 {{ summary.recentProjectDetails.length }} 个</span>
           </header>
 
+          <div class="panel-body">
           <div v-if="summary.recentProjectDetails.length === 0" class="panel-empty">
             <p>暂无项目，创建项目后即可在这里查看进度。</p>
             <RouterLink to="/projects" class="panel-empty-link">前往创建项目</RouterLink>
@@ -486,7 +493,7 @@ onMounted(loadSummary)
 
           <div v-else class="project-list">
             <button
-              v-for="project in summary.recentProjectDetails"
+              v-for="project in visibleRecentProjects"
               :key="project.id"
               type="button"
               class="project-card"
@@ -561,6 +568,18 @@ onMounted(loadSummary)
               <p v-else class="project-no-reading">暂无阅读记录</p>
             </button>
           </div>
+          </div>
+
+          <footer class="panel-footer">
+            <span class="panel-foot-note">
+              <template v-if="summary.recentProjectDetails.length > visibleRecentProjects.length">
+                已展示最近 {{ visibleRecentProjects.length }} 个，共
+                {{ summary.recentProjectDetails.length }} 个项目
+              </template>
+              <template v-else>按最近访问时间排序</template>
+            </span>
+            <RouterLink to="/projects" class="panel-link">查看全部项目</RouterLink>
+          </footer>
         </section>
 
         <!-- 待处理事项 -->
@@ -570,8 +589,10 @@ onMounted(loadSummary)
               <p class="panel-eyebrow">To-do</p>
               <h3 class="panel-title">待处理事项</h3>
             </div>
+            <span class="panel-count">系统任务 {{ summary.taskStats.total }} 个</span>
           </header>
 
+          <div class="panel-body">
           <div class="todo-group">
             <p class="group-title">
               <NavIcon name="check" :size="14" />
@@ -756,7 +777,7 @@ onMounted(loadSummary)
 
             <div v-if="summary.importantTasks.length > 0" class="task-list">
               <button
-                v-for="task in summary.importantTasks"
+                v-for="task in visibleImportantTasks"
                 :key="task.id"
                 type="button"
                 class="task-row"
@@ -788,6 +809,17 @@ onMounted(loadSummary)
             </div>
             <p v-else class="group-empty">当前没有需要关注的系统任务</p>
           </div>
+          </div>
+
+          <footer class="panel-footer">
+            <span class="panel-foot-note">
+              <template v-if="summary.importantTasks.length > visibleImportantTasks.length">
+                还有 {{ summary.importantTasks.length - visibleImportantTasks.length }} 个需关注任务
+              </template>
+              <template v-else>仅展示需要关注的系统任务</template>
+            </span>
+            <RouterLink to="/projects" class="panel-link">查看全部</RouterLink>
+          </footer>
         </section>
       </div>
 
@@ -1157,7 +1189,7 @@ onMounted(loadSummary)
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  margin-bottom: var(--space-4);
+  margin-bottom: var(--space-6);
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -1223,10 +1255,17 @@ onMounted(loadSummary)
 /* ---------- 主体双栏 ---------- */
 .main-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  gap: var(--space-4);
-  align-items: start;
-  margin-bottom: var(--space-4);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--space-6);
+  align-items: stretch;
+  margin-bottom: var(--space-6);
+}
+
+.main-grid > .panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 420px;
 }
 
 .panel {
@@ -1235,6 +1274,40 @@ onMounted(loadSummary)
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
+}
+
+.panel-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.panel-count {
+  flex: none;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+}
+
+.panel-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  margin-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.panel-foot-note {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .panel-header {
@@ -1296,12 +1369,14 @@ onMounted(loadSummary)
 /* ---------- 最近访问的项目 ---------- */
 .project-list {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--space-2);
 }
 
 .project-card {
   display: flex;
+  flex: 1 0 auto;
   flex-direction: column;
   gap: var(--space-2);
   width: 100%;
@@ -1785,6 +1860,12 @@ onMounted(loadSummary)
 @media (max-width: 1180px) {
   .main-grid {
     grid-template-columns: 1fr;
+    align-items: start;
+  }
+
+  .main-grid > .panel {
+    height: auto;
+    min-height: 0;
   }
 }
 

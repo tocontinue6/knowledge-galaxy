@@ -8,5 +8,6 @@ import jakarta.validation.constraints.Size;
 public record UpdateConversationRequest(@Size(max = 255, message = "标题不能超过 255 字") String title,
                                         Boolean pinned,
                                         Boolean favorite,
+                                        Boolean archived,
                                         @Size(max = 64, message = "分类不能超过 64 字") String category) {
 }

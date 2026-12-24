@@ -30,6 +30,8 @@ public class Conversation {
     private Integer isPinned;
     /** 1 收藏，0 未收藏 */
     private Integer isFavorite;
+    /** 1 归档，0 正常 */
+    private Integer archived;
     /** 用户自定义分类，可为空 */
     private String category;
     private LocalDateTime createdAt;
@@ -125,6 +127,14 @@ public class Conversation {
 
     public void setIsFavorite(Integer isFavorite) {
         this.isFavorite = isFavorite;
+    }
+
+    public Integer getArchived() {
+        return archived;
+    }
+
+    public void setArchived(Integer archived) {
+        this.archived = archived;
     }
 
     public String getCategory() {

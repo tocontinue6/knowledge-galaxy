@@ -18,6 +18,8 @@ export interface ConversationItem {
   isPinned: number
   /** 1 收藏，0 未收藏 */
   isFavorite: number
+  /** 1 归档，0 正常 */
+  archived: number
   /** 用户自定义分类，可为空 */
   category: string | null
 }

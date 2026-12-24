@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { useSessionStore } from '@/stores/session'
+import { useStartupFlow } from '@/composables/useStartupFlow'
 import { authorizeOAuthLogin, authorizeZoteroLogin, fetchAuthProviders, sendEmailLoginCode } from '@/api/auth'
 import { isApiError } from '@/request/error'
 import type { AuthProviders, LoginPayload, OAuth2Provider } from '@/types/auth'
@@ -14,8 +15,8 @@ const DEMO_PASSWORD = 'Demo@123456'
 const HOME_PATH = '/dashboard'
 
 const route = useRoute()
-const router = useRouter()
 const session = useSessionStore()
+const { continueAfterAuth } = useStartupFlow()
 
 const formRef = ref<FormInstance>()
 const submitting = ref(false)
@@ -118,7 +119,7 @@ async function handleSubmit(): Promise<void> {
   errorMessage.value = ''
   try {
     await session.login({ email: form.email.trim(), password: form.password })
-    await router.replace(resolveRedirect())
+    await continueAfterAuth(resolveRedirect())
   } catch (error) {
     errorMessage.value = isApiError(error) ? error.message : '登录失败，请稍后重试'
   } finally {
@@ -182,7 +183,7 @@ async function handleCodeLogin(): Promise<void> {
   errorMessage.value = ''
   try {
     await session.loginWithEmailCode({ email: codeForm.email.trim(), code: codeForm.code.trim() })
-    await router.replace(resolveRedirect())
+    await continueAfterAuth(resolveRedirect())
   } catch (error) {
     errorMessage.value =
       isApiError(error) && error.message ? error.message : '登录失败，请稍后重试'
@@ -229,9 +230,9 @@ async function handleOAuthLogin(provider: OAuth2Provider): Promise<void> {
 
 <template>
   <div class="auth-form">
-    <h2 class="form-title">登录</h2>
+    <h2 class="form-title">欢迎回到 ResearchOS</h2>
     <p class="form-desc">
-      {{ loginMode === 'password' ? '使用邮箱与密码进入科研工作台。' : '使用邮箱验证码登录，未注册邮箱验证通过后将自动创建账号。' }}
+      {{ loginMode === 'password' ? '让文献、知识与证据，在同一个研究空间中连接。' : '使用邮箱验证码登录，未注册邮箱验证通过后将自动创建账号。' }}
     </p>
 
     <div class="mode-tabs" role="tablist">

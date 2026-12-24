@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { fetchProjects } from '@/api/project'
+import { fetchProjects, updateProject } from '@/api/project'
 import { fetchGlobalPapers, fetchProjectPapers } from '@/api/paper'
 import {
   createConversation,
@@ -14,6 +14,7 @@ import {
   fetchMessages,
   fetchRecentConversation,
   lockConversationModel,
+  moveConversationToProject,
   regenerateMessage,
   saveAnswerAsKnowledge,
   sendMessage,
@@ -57,6 +58,7 @@ import type { GlobalPaperItem } from '@/types/paper'
 import type { Project } from '@/types/project'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import MessageBubble from './MessageBubble.vue'
+import ConversationListItem from './ConversationListItem.vue'
 import CitationPanel from './CitationPanel.vue'
 import AgentTracePanel from './AgentTracePanel.vue'
 import GlossaryPanel from './GlossaryPanel.vue'
@@ -91,14 +93,44 @@ const isPage = computed(() => props.mode === 'page')
 const isOverlay = computed(() => props.mode !== 'page')
 
 const conversations = ref<ConversationItem[]>([])
+/** 工作区侧栏数据：全部未归档会话与已归档会话 */
+const workspaceConversations = ref<ConversationItem[]>([])
+const archivedConversations = ref<ConversationItem[]>([])
+const workspaceLoading = ref(false)
+/** 项目文件夹展开状态：按项目独立保存 */
+const expandedProjectIds = ref<Record<number, boolean>>({})
+const archivedExpanded = ref(false)
+/** 会话迁移到项目的弹窗状态 */
+const moveDialogVisible = ref(false)
+const moveTargetConversation = ref<ConversationItem | null>(null)
+const moveTargetProjectId = ref<number | null>(null)
+const moveSaving = ref(false)
 const messages = ref<ChatMessage[]>([])
 const activeId = ref<number | null>(props.conversationId ?? null)
 const activeTitle = ref<string | null>(null)
 const currentRun = ref<AgentRunDetail | null>(null)
+function findConversation(id: number): ConversationItem | undefined {
+  return (
+    conversations.value.find((item) => item.id === id) ??
+    workspaceConversations.value.find((item) => item.id === id) ??
+    archivedConversations.value.find((item) => item.id === id)
+  )
+}
 /** 当前打开的会话（含锁定模型与有效默认） */
 const activeConversation = computed(
-  () => conversations.value.find((item) => item.id === activeId.value) ?? null,
+  () => findConversation(activeId.value ?? -1) ?? null,
 )
+/** 顶部归属面包屑：项目名或普通对话 */
+const activeProjectName = computed(() => {
+  const projectId = activeConversation.value?.projectId ?? selectedProjectId.value
+  if (activeConversation.value?.projectId == null && scopeMode.value !== 'PROJECT') {
+    return ''
+  }
+  if (projectId == null) {
+    return ''
+  }
+  return projects.value.find((item) => item.id === projectId)?.name ?? '项目'
+})
 /** 会话锁定模型弹窗 */
 const lockDialogVisible = ref(false)
 const lockTarget = ref<ConversationItem | null>(null)
@@ -202,6 +234,62 @@ const paperOptions = computed(() => {
     .filter((item) => !keyword || item.title.toLowerCase().includes(keyword))
     .sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''))
 })
+function sortByRecent(list: ConversationItem[]): ConversationItem[] {
+  return [...list].sort((a, b) =>
+    (b.lastMessageAt ?? b.createdAt ?? '').localeCompare(a.lastMessageAt ?? a.createdAt ?? ''),
+  )
+}
+
+/** 普通对话：project_id 为空的全部未归档会话，按最近更新时间排序 */
+const ordinaryConversations = computed(() =>
+  sortByRecent(workspaceConversations.value.filter((item) => item.projectId === null)),
+)
+
+/** 项目文件夹 → 该项目下的会话，按最近更新时间排序 */
+const projectConversationMap = computed<Record<number, ConversationItem[]>>(() => {
+  const map: Record<number, ConversationItem[]> = {}
+  for (const conversation of workspaceConversations.value) {
+    if (conversation.projectId === null) {
+      continue
+    }
+    const list = map[conversation.projectId] ?? []
+    list.push(conversation)
+    map[conversation.projectId] = list
+  }
+  for (const key of Object.keys(map)) {
+    map[Number(key)] = sortByRecent(map[Number(key)])
+  }
+  return map
+})
+
+/** 侧栏统一搜索：项目名称与跨项目会话标题 */
+const workspaceSearchActive = computed(() => keyword.value.trim().length > 0)
+const searchProjectGroups = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  if (!kw) {
+    return []
+  }
+  return projects.value
+    .map((project) => {
+      const convs = projectConversationMap.value[project.id] ?? []
+      const nameMatch = project.name.toLowerCase().includes(kw)
+      const matched = nameMatch
+        ? convs
+        : convs.filter((item) => (item.title ?? '').toLowerCase().includes(kw))
+      return { project, conversations: matched }
+    })
+    .filter((group) => group.project.name.toLowerCase().includes(kw) || group.conversations.length > 0)
+})
+const searchOrdinaryConversations = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  if (!kw) {
+    return []
+  }
+  return ordinaryConversations.value.filter((item) =>
+    (item.title ?? '').toLowerCase().includes(kw),
+  )
+})
+
 /** 项目选择器绑定值：0 通用提问，-1 未归属项目论文，其余为项目编号 */
 const projectSelectorValue = computed<number>(() => {
   if (scopeMode.value === 'GENERAL') {
@@ -412,6 +500,10 @@ function handlePageMoreCommand(command: unknown): void {
 }
 
 async function handleSidebarSelect(conversationId: number): Promise<void> {
+  const target = findConversation(conversationId)
+  if (target) {
+    applyConversationScope(target)
+  }
   await selectConversation(conversationId)
   if (isPage.value) {
     internalSidebarOpen.value = false
@@ -566,10 +658,6 @@ function messageOf(error: unknown, fallback: string): string {
   return isApiError(error) && error.message ? error.message : fallback
 }
 
-function formatTime(value: string | null): string {
-  return value ? value.replace('T', ' ').slice(5, 16) : ''
-}
-
 function displayContent(message: ChatMessage): string {
   let content = message.content
   if (running.value && message.agentRunId !== null && message.agentRunId === chatRun.runId.value) {
@@ -706,6 +794,30 @@ async function loadConversationsQuiet(): Promise<void> {
   }
 }
 
+/** 加载左侧工作区数据：全部未归档会话与已归档会话，按项目/普通对话分组展示 */
+async function loadWorkspaceConversations(): Promise<void> {
+  if (isDrawer.value) {
+    return
+  }
+  workspaceLoading.value = true
+  try {
+    const [all, archived] = await Promise.all([
+      fetchConversations({ pageNum: 1, pageSize: 100 }),
+      fetchConversations({ archived: true, pageNum: 1, pageSize: 100 }),
+    ])
+    workspaceConversations.value = all.records
+    archivedConversations.value = archived.records
+    const active = findConversation(activeId.value ?? -1)
+    if (active?.projectId != null) {
+      expandedProjectIds.value[active.projectId] = true
+    }
+  } catch {
+    // 侧栏分组加载失败不影响当前对话
+  } finally {
+    workspaceLoading.value = false
+  }
+}
+
 async function loadCategories(): Promise<void> {
   try {
     categories.value = await fetchConversationCategories()
@@ -719,17 +831,19 @@ async function loadCategories(): Promise<void> {
 
 /** 会话设置变更后统一刷新列表与分类，当前选中保持不变，避免列表闪烁 */
 async function refreshConversationList(): Promise<void> {
-  await loadConversationsQuiet()
-  await loadCategories()
+  await Promise.all([loadConversationsQuiet(), loadWorkspaceConversations(), loadCategories()])
 }
 
 async function selectConversation(conversationId: number): Promise<void> {
   if (activeId.value === conversationId) {
     return
   }
-  const target = conversations.value.find((item) => item.id === conversationId)
+  const target = findConversation(conversationId)
   activeTitle.value = target?.title ?? null
   selectedProfileId.value = target?.effectiveModelProfileId ?? 0
+  if (target?.projectId != null) {
+    expandedProjectIds.value[target.projectId] = true
+  }
   chatRun.reset()
   feedbackMap.value = {}
   activeId.value = conversationId
@@ -1171,7 +1285,7 @@ function applyConversationScope(conversation: ConversationItem): void {
   }
   if (conversation.projectId !== null) {
     selectedProjectId.value = conversation.projectId
-  } else if (scopeMode.value === 'GENERAL') {
+  } else {
     selectedProjectId.value = null
   }
 }
@@ -1288,6 +1402,22 @@ async function handleSelectPaper(paperId: number): Promise<void> {
   }
 }
 
+function activateNewConversation(conversation: ConversationItem): void {
+  chatRun.reset()
+  messages.value = []
+  currentRun.value = null
+  feedbackMap.value = {}
+  activeId.value = conversation.id
+  activeTitle.value = conversation.title
+  selectedProfileId.value = conversation.effectiveModelProfileId ?? 0
+  stickToBottom.value = true
+  contextAttachments.value = []
+  emit('select-conversation', conversation.id)
+  if (isPage.value) {
+    internalSidebarOpen.value = false
+  }
+}
+
 /** 一键开启新对话：按当前选择创建项目会话、论文会话或通用会话 */
 async function handleCreate(): Promise<void> {
   creating.value = true
@@ -1297,22 +1427,51 @@ async function handleCreate(): Promise<void> {
       projectId: binding.projectId ?? undefined,
       paperId: binding.paperId ?? undefined,
     })
-    chatRun.reset()
-    messages.value = []
-    currentRun.value = null
-    feedbackMap.value = {}
-    activeId.value = conversation.id
-    activeTitle.value = conversation.title
-    selectedProfileId.value = conversation.effectiveModelProfileId ?? 0
-    stickToBottom.value = true
-    contextAttachments.value = []
-    emit('select-conversation', conversation.id)
-    if (isPage.value) {
-      internalSidebarOpen.value = false
-    }
-    await loadConversationsQuiet()
+    activateNewConversation(conversation)
+    await refreshConversationList()
   } catch (error) {
     ElMessage.error(messageOf(error, '新建对话失败'))
+  } finally {
+    creating.value = false
+  }
+}
+
+/** 侧栏顶部「新建对话」：始终创建不绑定任何项目的普通对话 */
+async function handleCreateOrdinary(): Promise<void> {
+  creating.value = true
+  try {
+    const conversation = await createConversation({})
+    scopeMode.value = 'GENERAL'
+    selectedProjectId.value = null
+    selectedPaperId.value = null
+    paperKeyword.value = ''
+    activateNewConversation(conversation)
+    await refreshConversationList()
+    await loadConversations()
+  } catch (error) {
+    ElMessage.error(messageOf(error, '新建对话失败'))
+  } finally {
+    creating.value = false
+  }
+}
+
+/** 项目文件夹内新建对话：自动绑定该项目，不要求再次选择项目 */
+async function handleCreateInProject(project: Project): Promise<void> {
+  creating.value = true
+  try {
+    const conversation = await createConversation({ projectId: project.id })
+    scopeMode.value = 'PROJECT'
+    selectedProjectId.value = project.id
+    selectedPaperId.value = null
+    paperKeyword.value = ''
+    expandedProjectIds.value[project.id] = true
+    activateNewConversation(conversation)
+    await refreshConversationList()
+    await loadConversations()
+    await loadScopeConversations()
+    await loadProjectPapers()
+  } catch (error) {
+    ElMessage.error(messageOf(error, '新建项目对话失败'))
   } finally {
     creating.value = false
   }
@@ -1331,7 +1490,7 @@ async function ensureConversation(firstQuestion: string): Promise<number> {
   activeTitle.value = conversation.title
   selectedProfileId.value = conversation.effectiveModelProfileId ?? 0
   emit('select-conversation', conversation.id)
-  await loadConversationsQuiet()
+  await refreshConversationList()
   return conversation.id
 }
 
@@ -1436,6 +1595,128 @@ function handleDeleteActive(): void {
   }
 }
 
+async function handleArchive(conversation: ConversationItem): Promise<void> {
+  const archived = conversation.archived !== 1
+  try {
+    await updateConversation(conversation.id, { archived })
+    ElMessage.success(archived ? '已归档会话' : '已取消归档')
+    await refreshConversationList()
+  } catch (error) {
+    ElMessage.error(messageOf(error, '归档操作失败'))
+  }
+}
+
+function openMoveDialog(conversation: ConversationItem): void {
+  moveTargetConversation.value = conversation
+  moveTargetProjectId.value = conversation.projectId
+  moveDialogVisible.value = true
+}
+
+async function confirmMoveProject(): Promise<void> {
+  const target = moveTargetConversation.value
+  const projectId = moveTargetProjectId.value
+  if (!target || projectId === null) {
+    ElMessage.warning('请选择目标项目')
+    return
+  }
+  moveSaving.value = true
+  try {
+    const updated = await moveConversationToProject(target.id, projectId)
+    expandedProjectIds.value[projectId] = true
+    if (activeId.value === updated.id) {
+      applyConversationScope(updated)
+    }
+    moveDialogVisible.value = false
+    ElMessage.success('已移动会话到项目')
+    await refreshConversationList()
+    await loadConversations()
+    await loadScopeConversations()
+    await loadProjectPapers()
+  } catch (error) {
+    ElMessage.error(messageOf(error, '移动会话失败'))
+  } finally {
+    moveSaving.value = false
+  }
+}
+
+async function handleRemoveFromProject(conversation: ConversationItem): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      '移出项目只会改变会话归属，历史消息与论文引用仍会保留；科研资料范围需要重新确认。',
+      '移出项目',
+      {
+        type: 'warning',
+        confirmButtonText: '移出项目',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+  try {
+    const updated = await moveConversationToProject(conversation.id, null)
+    if (activeId.value === updated.id) {
+      applyConversationScope(updated)
+    }
+    ElMessage.success('已移出项目，归入普通对话')
+    await refreshConversationList()
+    await loadConversations()
+    await loadScopeConversations()
+    await loadProjectPapers()
+  } catch (error) {
+    ElMessage.error(messageOf(error, '移出项目失败'))
+  }
+}
+
+function toggleProjectExpand(projectId: number): void {
+  expandedProjectIds.value[projectId] = !expandedProjectIds.value[projectId]
+}
+
+async function handleRenameProject(project: Project): Promise<void> {
+  let name = ''
+  try {
+    const result = await ElMessageBox.prompt('请输入新的项目名称', '重命名项目', {
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValue: project.name,
+      inputValidator: (value: string) => (value && value.trim().length > 0 ? true : '项目名称不能为空'),
+    })
+    name = result.value.trim()
+  } catch {
+    return
+  }
+  try {
+    await updateProject(project.id, {
+      name,
+      description: project.description,
+      researchField: project.researchField,
+      startDate: project.startDate,
+      endDate: project.endDate,
+      status: project.status,
+      version: project.version,
+    })
+    ElMessage.success('已重命名项目')
+    await loadProjects()
+    await loadWorkspaceConversations()
+  } catch (error) {
+    ElMessage.error(messageOf(error, '重命名项目失败'))
+  }
+}
+
+function handleProjectCommand(project: Project, command: unknown): void {
+  if (command === 'new-chat') {
+    void handleCreateInProject(project)
+  } else if (command === 'open') {
+    void router.push(`/projects/${project.id}`)
+  } else if (command === 'settings') {
+    void router.push(`/projects/${project.id}/settings`)
+  } else if (command === 'rename') {
+    void handleRenameProject(project)
+  } else if (command === 'materials') {
+    void router.push(`/projects/${project.id}/literature`)
+  }
+}
+
 /** 右侧折叠框：引用 / 证据 / Agent / 术语可分别展开与收起 */
 function toggleSideSection(key: SideSectionKey): void {
   sideSections.value[key] = !sideSections.value[key]
@@ -1493,6 +1774,12 @@ function handleConversationCommand(conversation: ConversationItem, command: unkn
     void handleCategoryConversation(conversation)
   } else if (command === 'lock-model') {
     openLockDialog(conversation)
+  } else if (command === 'move') {
+    openMoveDialog(conversation)
+  } else if (command === 'remove-project') {
+    void handleRemoveFromProject(conversation)
+  } else if (command === 'archive') {
+    void handleArchive(conversation)
   } else if (command === 'delete') {
     void handleDelete(conversation.id)
   }
@@ -1691,6 +1978,9 @@ onMounted(async () => {
   }
   await initProjectScope()
   await loadConversations()
+  if (!isDrawer.value) {
+    await loadWorkspaceConversations()
+  }
   if (isDrawer.value) {
     if (
       props.conversationId !== undefined &&
@@ -1747,38 +2037,25 @@ onMounted(async () => {
     <aside v-if="!isDrawer" class="conversation-pane">
       <template v-if="isPage">
         <div class="drawer-head">
-          <span class="drawer-head-title">会话与科研资料</span>
-          <button
-            type="button"
-            class="header-icon-button"
-            title="关闭侧栏"
-            aria-label="关闭侧栏"
-            @click="internalSidebarOpen = false"
-          >
-            ×
-          </button>
-        </div>
-        <div class="sidebar-tabs" role="tablist" aria-label="科研助手侧栏">
-          <button
-            type="button"
-            role="tab"
-            class="sidebar-tab"
-            :class="{ 'is-active': sidebarTab === 'conversations' }"
-            :aria-selected="sidebarTab === 'conversations'"
-            @click="sidebarTab = 'conversations'"
-          >
-            会话历史
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="sidebar-tab"
-            :class="{ 'is-active': sidebarTab === 'materials' }"
-            :aria-selected="sidebarTab === 'materials'"
-            @click="sidebarTab = 'materials'"
-          >
-            科研资料
-          </button>
+          <span class="drawer-head-title">科研助手</span>
+          <div class="drawer-head-actions">
+            <button
+              type="button"
+              class="drawer-head-link"
+              @click="sidebarTab = sidebarTab === 'materials' ? 'conversations' : 'materials'"
+            >
+              {{ sidebarTab === 'materials' ? '返回对话' : '科研资料' }}
+            </button>
+            <button
+              type="button"
+              class="header-icon-button"
+              title="关闭侧栏"
+              aria-label="关闭侧栏"
+              @click="internalSidebarOpen = false"
+            >
+              ×
+            </button>
+          </div>
         </div>
       </template>
       <div v-show="!isPage || sidebarTab === 'materials'" class="materials-pane">
@@ -1827,114 +2104,225 @@ onMounted(async () => {
         </p>
       </div>
       </div>
-      <div v-show="!isPage || sidebarTab === 'conversations'" class="conversations-pane">
-      <div class="pane-header">
-        <span class="pane-title">会话</span>
-        <el-button size="small" type="primary" :loading="creating" @click="handleCreate">
-          新对话
-        </el-button>
-      </div>
-      <div class="pane-filters">
-        <el-input v-model="keyword" size="small" clearable placeholder="搜索会话标题" />
-        <div class="pane-filter-row">
-          <button
-            type="button"
-            class="filter-toggle"
-            :class="{ 'is-active': favoriteOnly }"
-            @click="favoriteOnly = !favoriteOnly"
-          >
-            仅收藏
-          </button>
-          <el-select
-            v-model="categoryFilter"
-            class="filter-select"
-            size="small"
-            clearable
-            placeholder="全部分类"
-          >
-            <el-option v-for="item in categories" :key="item" :label="item" :value="item" />
-          </el-select>
+      <div v-show="!isPage || sidebarTab === 'conversations'" class="workspace-pane">
+        <div class="workspace-search-row">
+          <el-input v-model="keyword" size="small" clearable placeholder="搜索项目或对话" />
         </div>
-      </div>
-      <p v-if="loadingList" class="pane-hint">加载中…</p>
-      <p v-else-if="conversations.length === 0" class="pane-hint">
-        {{ keyword || favoriteOnly || categoryFilter ? '没有符合条件的会话' : '暂无会话，直接输入问题即可开始' }}
-      </p>
-      <ul v-else class="conversation-list">
-        <li
-          v-for="conversation in conversations"
-          :key="conversation.id"
-          class="conversation-row"
-          :class="{ 'is-active': conversation.id === activeId }"
+        <button
+          type="button"
+          class="workspace-new-btn"
+          :disabled="creating"
+          data-feature="assistant.new-chat"
+          @click="handleCreateOrdinary"
         >
-          <button
-            type="button"
-            class="conversation-item"
-            :class="{ 'is-active': conversation.id === activeId }"
-            @click="handleSidebarSelect(conversation.id)"
-          >
-            <span class="conversation-line">
-              <span class="conversation-title">{{ conversation.title || '未命名会话' }}</span>
-              <span
-                v-if="conversation.isFavorite === 1"
-                class="conversation-star"
-                title="已收藏"
-              >★</span>
-            </span>
-            <span class="conversation-meta">
-              <span v-if="conversation.category" class="conversation-category">
-                {{ conversation.category }}
-              </span>
-              {{ conversation.messageCount }} 条 · {{ formatTime(conversation.lastMessageAt) }}
-            </span>
-          </button>
-          <span class="conversation-actions" @click.stop>
-            <button
-              type="button"
-              class="conversation-action conversation-pin"
-              :class="{ 'is-pinned': conversation.isPinned === 1 }"
-              :title="conversation.isPinned === 1 ? '取消置顶' : '置顶会话'"
-              @click="togglePin(conversation)"
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          新建对话
+        </button>
+
+        <div class="workspace-scroll">
+          <!-- 搜索：跨项目搜索项目名称与会话标题 -->
+          <template v-if="workspaceSearchActive">
+            <p class="workspace-section-label">项目</p>
+            <p v-if="searchProjectGroups.length === 0" class="pane-hint">未找到匹配项目</p>
+            <div
+              v-for="group in searchProjectGroups"
+              :key="`search-project-${group.project.id}`"
+              class="search-project-group"
             >
-              <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
-                <path
-                  d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a1 1 0 0 0 0-2H8a1 1 0 0 0 0 2h1z"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.6"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
+              <div class="search-project-name" :title="group.project.name">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                </svg>
+                <span>{{ group.project.name }}</span>
+              </div>
+              <ConversationListItem
+                v-for="conversation in group.conversations"
+                :key="conversation.id"
+                :conversation="conversation"
+                :active="conversation.id === activeId"
+                @select="handleSidebarSelect"
+                @command="handleConversationCommand"
+              />
+              <p v-if="group.conversations.length === 0" class="pane-hint search-hint">
+                该项目下暂无匹配对话
+              </p>
+            </div>
+            <p class="workspace-section-label">对话</p>
+            <p v-if="searchOrdinaryConversations.length === 0" class="pane-hint">未找到匹配对话</p>
+            <ConversationListItem
+              v-for="conversation in searchOrdinaryConversations"
+              :key="conversation.id"
+              :conversation="conversation"
+              :active="conversation.id === activeId"
+              @select="handleSidebarSelect"
+              @command="handleConversationCommand"
+            />
+          </template>
+
+          <!-- 正常分组：项目（工作区）+ 普通对话 + 已归档 -->
+          <template v-else>
+            <p v-if="workspaceLoading" class="pane-hint">加载中…</p>
+            <template v-else>
+              <div class="workspace-section-head">
+                <span class="workspace-section-label">项目（工作区）</span>
+                <button
+                  type="button"
+                  class="workspace-section-add"
+                  title="新建项目"
+                  aria-label="新建项目"
+                  @click="router.push('/projects')"
+                >
+                  +
+                </button>
+              </div>
+              <p v-if="projects.length === 0" class="pane-hint">暂无项目</p>
+              <div v-for="project in projects" :key="project.id" class="project-folder">
+                <div
+                  class="project-folder-row"
+                  :class="{ 'is-active': activeConversation?.projectId === project.id }"
+                >
+                  <button
+                    type="button"
+                    class="project-folder-toggle"
+                    :aria-expanded="Boolean(expandedProjectIds[project.id])"
+                    :title="project.name"
+                    @click="toggleProjectExpand(project.id)"
+                  >
+                    <svg
+                      v-if="expandedProjectIds[project.id]"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3z" />
+                      <path d="M3 10h18l-2 8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                    </svg>
+                    <svg
+                      v-else
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                    </svg>
+                    <span class="project-folder-name">{{ project.name }}</span>
+                    <span class="project-folder-count">
+                      {{ (projectConversationMap[project.id] ?? []).length }}
+                    </span>
+                  </button>
+                  <span class="project-folder-actions" @click.stop>
+                    <button
+                      type="button"
+                      class="workspace-icon-btn"
+                      title="在项目内新建对话"
+                      aria-label="在项目内新建对话"
+                      @click="handleCreateInProject(project)"
+                    >
+                      +
+                    </button>
+                    <el-dropdown
+                      trigger="click"
+                      placement="bottom-end"
+                      @command="handleProjectCommand(project, $event)"
+                    >
+                      <button type="button" class="workspace-icon-btn" aria-label="更多项目操作">
+                        ⋯
+                      </button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item command="new-chat">新建项目对话</el-dropdown-item>
+                          <el-dropdown-item command="open">打开项目</el-dropdown-item>
+                          <el-dropdown-item command="settings">项目设置</el-dropdown-item>
+                          <el-dropdown-item command="rename">重命名项目</el-dropdown-item>
+                          <el-dropdown-item command="materials">管理项目资料</el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                  </span>
+                </div>
+                <div
+                  v-show="expandedProjectIds[project.id]"
+                  class="project-folder-children"
+                >
+                  <p
+                    v-if="(projectConversationMap[project.id] ?? []).length === 0"
+                    class="pane-hint project-empty-hint"
+                  >
+                    暂无对话，点击 + 新建
+                  </p>
+                  <ConversationListItem
+                    v-for="conversation in projectConversationMap[project.id] ?? []"
+                    :key="conversation.id"
+                    :conversation="conversation"
+                    :active="conversation.id === activeId"
+                    @select="handleSidebarSelect"
+                    @command="handleConversationCommand"
+                  />
+                </div>
+              </div>
+
+              <div class="workspace-section-head">
+                <span class="workspace-section-label">对话</span>
+                <button
+                  type="button"
+                  class="workspace-section-add"
+                  title="新建普通对话"
+                  aria-label="新建普通对话"
+                  @click="handleCreateOrdinary"
+                >
+                  +
+                </button>
+              </div>
+              <p v-if="ordinaryConversations.length === 0" class="pane-hint">
+                暂无普通对话，点击上方新建或直接输入问题
+              </p>
+              <ConversationListItem
+                v-for="conversation in ordinaryConversations"
+                :key="conversation.id"
+                :conversation="conversation"
+                :active="conversation.id === activeId"
+                @select="handleSidebarSelect"
+                @command="handleConversationCommand"
+              />
+
+              <div class="workspace-section-head archived-head">
+                <button
+                  type="button"
+                  class="archived-toggle"
+                  :aria-expanded="archivedExpanded"
+                  @click="archivedExpanded = !archivedExpanded"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 4h18v4H3zM5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4" />
+                  </svg>
+                  <span>已归档</span>
+                  <span class="project-folder-count">{{ archivedConversations.length }}</span>
+                </button>
+              </div>
+              <div v-show="archivedExpanded" class="archived-list">
+                <p v-if="archivedConversations.length === 0" class="pane-hint">暂无已归档对话</p>
+                <ConversationListItem
+                  v-for="conversation in archivedConversations"
+                  :key="conversation.id"
+                  :conversation="conversation"
+                  :active="conversation.id === activeId"
+                  @select="handleSidebarSelect"
+                  @command="handleConversationCommand"
                 />
-              </svg>
-            </button>
-            <el-dropdown
-              trigger="click"
-              placement="bottom-end"
-              @command="handleConversationCommand(conversation, $event)"
-            >
-              <button
-                type="button"
-                class="conversation-action conversation-more"
-                aria-label="更多会话操作"
-              >⋯</button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="rename">重命名</el-dropdown-item>
-                  <el-dropdown-item command="pin">
-                    {{ conversation.isPinned === 1 ? '取消置顶' : '置顶' }}
-                  </el-dropdown-item>
-                  <el-dropdown-item command="favorite">
-                    {{ conversation.isFavorite === 1 ? '取消收藏' : '收藏' }}
-                  </el-dropdown-item>
-                  <el-dropdown-item command="category">设置分类</el-dropdown-item>
-                  <el-dropdown-item command="lock-model">锁定模型</el-dropdown-item>
-                  <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
-          </span>
-        </li>
-      </ul>
+              </div>
+            </template>
+          </template>
+        </div>
       </div>
     </aside>
 
@@ -1954,9 +2342,27 @@ onMounted(async () => {
           </button>
         </div>
         <div class="topbar-center">
-          <span class="topbar-title" :title="activeTitle || '科研助手'">
-            {{ activeTitle || '科研助手' }}
-          </span>
+          <div class="topbar-title-block">
+            <span class="topbar-owner">
+              <template v-if="activeProjectName">
+                <button
+                  type="button"
+                  class="topbar-owner-link"
+                  :title="`打开项目 ${activeProjectName}`"
+                  @click="router.push(`/projects/${activeConversation?.projectId ?? selectedProjectId}`)"
+                >
+                  {{ activeProjectName }}
+                </button>
+              </template>
+              <template v-else>
+                <span>普通对话</span>
+              </template>
+              <span class="topbar-owner-sep">/</span>
+            </span>
+            <span class="topbar-title" :title="activeTitle || '科研助手'">
+              {{ activeTitle || '科研助手' }}
+            </span>
+          </div>
           <div class="topbar-model">
             <ModelPicker
               :model-value="selectedProfileId"
@@ -2547,6 +2953,36 @@ onMounted(async () => {
       <template #footer>
         <el-button @click="lockDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="lockSaving" @click="handleLockModel">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="moveDialogVisible"
+      title="移动对话到项目"
+      width="420px"
+      append-to-body
+    >
+      <p class="move-dialog-tip">
+        移动对话只会改变对话的项目归属，不会自动替换历史回答中的论文引用。科研资料范围需要根据目标项目重新确认。
+      </p>
+      <el-select
+        v-model="moveTargetProjectId"
+        class="move-dialog-select"
+        filterable
+        placeholder="请选择目标项目"
+      >
+        <el-option
+          v-for="project in projects"
+          :key="project.id"
+          :label="project.name"
+          :value="project.id"
+        />
+      </el-select>
+      <template #footer>
+        <el-button @click="moveDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="moveSaving" @click="confirmMoveProject">
+          确认移动
+        </el-button>
       </template>
     </el-dialog>
 
@@ -3434,6 +3870,320 @@ onMounted(async () => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+
+.drawer-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.drawer-head-link {
+  padding: 3px 8px;
+  font-family: inherit;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.drawer-head-link:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary-light-5);
+}
+
+/* ---------- 左侧历史对话栏（项目工作区 + 普通对话 + 已归档） ---------- */
+.workspace-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.workspace-search-row {
+  flex: none;
+  padding: var(--space-3) var(--space-3) var(--space-2);
+}
+
+.workspace-new-btn {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 0 var(--space-3) var(--space-2);
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+  cursor: pointer;
+  background-color: var(--color-primary-soft);
+  border: none;
+  border-radius: var(--radius-md);
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.workspace-new-btn:hover {
+  background-color: var(--color-primary-light-5);
+}
+
+.workspace-new-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.workspace-new-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.workspace-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--space-2) var(--space-4);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.workspace-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 8px 6px 4px;
+}
+
+.workspace-section-label {
+  margin: 8px 6px 4px;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.04em;
+  color: var(--color-text-tertiary);
+}
+
+.workspace-section-head .workspace-section-label {
+  margin: 0;
+}
+
+.workspace-section-add,
+.workspace-icon-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+}
+
+.workspace-section-add:hover,
+.workspace-icon-btn:hover {
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-surface);
+}
+
+.project-folder {
+  margin-bottom: 2px;
+}
+
+.project-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius-md);
+}
+
+.project-folder-row:hover,
+.project-folder-row.is-active {
+  background-color: var(--color-bg-subtle);
+}
+
+.project-folder-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 7px 6px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+}
+
+.project-folder-toggle svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--color-text-tertiary);
+}
+
+.project-folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-folder-count {
+  flex: none;
+  font-family: var(--font-family-mono);
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--color-text-tertiary);
+}
+
+.project-folder-actions {
+  display: none;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  padding-right: 4px;
+}
+
+.project-folder-row:hover .project-folder-actions,
+.project-folder-row:focus-within .project-folder-actions {
+  display: inline-flex;
+}
+
+.project-folder-children {
+  padding-left: 16px;
+  margin-left: 8px;
+  border-left: 1px solid var(--color-border);
+}
+
+.project-empty-hint,
+.search-hint {
+  padding: 4px 10px;
+}
+
+.search-project-group {
+  margin-bottom: 4px;
+}
+
+.search-project-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+}
+
+.search-project-name svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--color-text-tertiary);
+}
+
+.search-project-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archived-head {
+  margin-top: 8px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 8px;
+}
+
+.archived-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 6px;
+  font-family: inherit;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.04em;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+}
+
+.archived-toggle:hover {
+  color: var(--color-text-primary);
+}
+
+.archived-toggle svg {
+  width: 14px;
+  height: 14px;
+}
+
+.archived-list {
+  padding-left: 4px;
+}
+
+.topbar-title-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+}
+
+.topbar-owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+}
+
+.topbar-owner-link {
+  max-width: 160px;
+  padding: 0;
+  overflow: hidden;
+  font-family: inherit;
+  font-size: 10px;
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+}
+
+.topbar-owner-link:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+
+.topbar-owner-sep {
+  color: var(--color-border);
+}
+
+.move-dialog-tip {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+}
+
+.move-dialog-select {
+  width: 100%;
 }
 
 /* 中央消息区：居中限制宽度，仅消息列表滚动 */

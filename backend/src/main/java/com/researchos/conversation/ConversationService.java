@@ -74,7 +74,7 @@ public class ConversationService {
      */
     public PageResult<ConversationResponse> list(Long userId, String roleCode, Long projectId, Long paperId,
                                                  String scope, String keyword, Boolean favoriteOnly,
-                                                 String category, int pageNum, int pageSize) {
+                                                 Boolean archived, String category, int pageNum, int pageSize) {
         if (projectId != null) {
             accessGuard.require(projectId, userId, roleCode);
         }
@@ -87,9 +87,11 @@ public class ConversationService {
         String safeKeyword = trimToNull(keyword);
         String safeCategory = trimToNull(category);
         boolean onlyFavorite = Boolean.TRUE.equals(favoriteOnly);
+        boolean onlyArchived = Boolean.TRUE.equals(archived);
         LambdaQueryWrapper<Conversation> wrapper = new LambdaQueryWrapper<Conversation>()
                 .eq(Conversation::getUserId, userId)
                 .eq(Conversation::getDeleted, 0L)
+                .eq(Conversation::getArchived, onlyArchived ? 1 : 0)
                 .eq(projectId != null, Conversation::getProjectId, projectId)
                 .eq(paperId != null, Conversation::getPaperId, paperId)
                 .like(safeKeyword != null, Conversation::getTitle, safeKeyword)
@@ -102,6 +104,8 @@ public class ConversationService {
             wrapper.isNull(Conversation::getProjectId).isNull(Conversation::getPaperId);
         } else if ("UNASSIGNED_PAPER".equals(safeScope)) {
             wrapper.isNull(Conversation::getProjectId).isNotNull(Conversation::getPaperId);
+        } else if ("NO_PROJECT".equals(safeScope)) {
+            wrapper.isNull(Conversation::getProjectId);
         }
         Page<Conversation> page = conversationMapper.selectPage(new Page<>(safePageNum, safePageSize), wrapper);
         List<ConversationResponse> records = page.getRecords().stream()
@@ -117,6 +121,7 @@ public class ConversationService {
                         .select(Conversation::getCategory)
                         .eq(Conversation::getUserId, userId)
                         .eq(Conversation::getDeleted, 0L)
+                        .eq(Conversation::getArchived, 0)
                         .isNotNull(Conversation::getCategory)
                         .ne(Conversation::getCategory, "")
                         .groupBy(Conversation::getCategory)
@@ -160,6 +165,7 @@ public class ConversationService {
                 new LambdaQueryWrapper<Conversation>()
                         .eq(Conversation::getUserId, userId)
                         .eq(Conversation::getDeleted, 0L)
+                        .eq(Conversation::getArchived, 0)
                         .isNotNull(Conversation::getPaperId)
                         .orderByDesc(Conversation::getLastMessageAt)
                         .orderByDesc(Conversation::getCreatedAt)
@@ -174,6 +180,7 @@ public class ConversationService {
                 new LambdaQueryWrapper<Conversation>()
                         .eq(Conversation::getUserId, userId)
                         .eq(Conversation::getDeleted, 0L)
+                        .eq(Conversation::getArchived, 0)
                         .isNull(Conversation::getProjectId)
                         .isNull(Conversation::getPaperId)
                         .orderByDesc(Conversation::getLastMessageAt)
@@ -258,7 +265,7 @@ public class ConversationService {
             throw new BusinessException(ResultCode.PARAM_VALIDATION_FAILED, "标题不能为空");
         }
         if (!hasTitle && request.pinned() == null && request.favorite() == null
-                && request.category() == null) {
+                && request.archived() == null && request.category() == null) {
             throw new BusinessException(ResultCode.PARAM_VALIDATION_FAILED, "请至少提供一项要修改的内容");
         }
 
@@ -275,6 +282,9 @@ public class ConversationService {
         if (request.favorite() != null) {
             update.set(Conversation::getIsFavorite, request.favorite() ? 1 : 0);
         }
+        if (request.archived() != null) {
+            update.set(Conversation::getArchived, request.archived() ? 1 : 0);
+        }
         if (request.category() != null) {
             update.set(Conversation::getCategory, trimToNull(request.category()));
         }
@@ -284,8 +294,32 @@ public class ConversationService {
         detail.put("title", title);
         detail.put("pinned", request.pinned());
         detail.put("favorite", request.favorite());
+        detail.put("archived", request.archived());
         detail.put("category", request.category());
         auditService.record(userId, "CONVERSATION_UPDATE", "CONVERSATION", conversationId, detail);
+        return toResponse(conversationMapper.selectById(conversationId), userId);
+    }
+
+    /**
+     * 迁移会话归属：只修改 project_id，保留全部历史消息、引用与知识来源。
+     * projectId 为空表示移出项目；目标项目必须属于当前用户且可访问。
+     */
+    public ConversationResponse moveProject(Long conversationId, Long userId, String roleCode,
+                                            Long projectId) {
+        Conversation conversation = requireOwned(conversationId, userId, roleCode);
+        if (projectId != null) {
+            accessGuard.require(projectId, userId, roleCode);
+        }
+        Long oldProjectId = conversation.getProjectId();
+        conversationMapper.update(null, new LambdaUpdateWrapper<Conversation>()
+                .eq(Conversation::getId, conversationId)
+                .eq(Conversation::getDeleted, 0L)
+                .set(Conversation::getProjectId, projectId)
+                .set(Conversation::getUpdatedBy, userId));
+        Map<String, Object> detail = new HashMap<>();
+        detail.put("fromProjectId", oldProjectId);
+        detail.put("toProjectId", projectId);
+        auditService.record(userId, "CONVERSATION_MOVE_PROJECT", "CONVERSATION", conversationId, detail);
         return toResponse(conversationMapper.selectById(conversationId), userId);
     }
 
@@ -444,7 +478,9 @@ public class ConversationService {
                 conversation.getModelProfileId(), effective, conversation.getTitle(),
                 conversation.getMessageCount(), conversation.getLastMessageAt(),
                 conversation.getCreatedAt(), conversation.getIsPinned(),
-                conversation.getIsFavorite(), conversation.getCategory());
+                conversation.getIsFavorite(),
+                conversation.getArchived() == null ? 0 : conversation.getArchived(),
+                conversation.getCategory());
     }
 
     private String normalizeScope(String scope) {
@@ -453,8 +489,10 @@ public class ConversationService {
             return null;
         }
         String upper = value.toUpperCase();
-        if (!"GENERAL".equals(upper) && !"UNASSIGNED_PAPER".equals(upper)) {
-            throw new BusinessException(ResultCode.PARAM_INVALID, "scope 仅支持 GENERAL / UNASSIGNED_PAPER");
+        if (!"GENERAL".equals(upper) && !"UNASSIGNED_PAPER".equals(upper)
+                && !"NO_PROJECT".equals(upper)) {
+            throw new BusinessException(ResultCode.PARAM_INVALID,
+                    "scope 仅支持 GENERAL / UNASSIGNED_PAPER / NO_PROJECT");
         }
         return upper;
     }

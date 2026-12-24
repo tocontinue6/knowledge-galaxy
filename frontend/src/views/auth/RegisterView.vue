@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import { useSessionStore } from '@/stores/session'
+import { useStartupFlow } from '@/composables/useStartupFlow'
 import { isApiError } from '@/request/error'
 import type { RegisterPayload } from '@/types/auth'
 
@@ -13,8 +14,8 @@ interface RegisterForm extends RegisterPayload {
 
 const HOME_PATH = '/dashboard'
 
-const router = useRouter()
 const session = useSessionStore()
+const { continueAfterAuth } = useStartupFlow()
 
 const formRef = ref<FormInstance>()
 const submitting = ref(false)
@@ -76,7 +77,7 @@ async function handleSubmit(): Promise<void> {
       displayName: form.displayName.trim(),
       password: form.password,
     })
-    await router.replace(HOME_PATH)
+    await continueAfterAuth(HOME_PATH, { firstTime: true })
   } catch (error) {
     errorMessage.value = isApiError(error) ? error.message : '注册失败，请稍后重试'
   } finally {

@@ -203,8 +203,8 @@ AssistantHost（MainLayout 全局挂载）
 ### 7.1 数据库迁移（V50，下一可用版本）
 
 - `biz_conversation`：
-  - `paper_id BIGINT UNSIGNED NULL`，索引 `idx_conversation_paper (user_id, paper_id, deleted)`；
-  - `source_key VARCHAR(128) NULL`，唯一索引 `uk_conversation_source (user_id, source_key, deleted)`；
+  - `paper_id` 与索引 `idx_biz_conversation_paper` 已在 V35 存在，V50 不重复加列，直接复用；
+  - `source_key VARCHAR(128) NULL`，唯一索引 `uk_biz_conversation_source (user_id, source_key, deleted)`；
   - 历史数据保持 `paper_id = NULL`，不自动回填；原项目会话按项目级会话展示，原通用会话按通用对话展示。
 - `biz_message`：
   - `context_json TEXT NULL`，用于选区上下文；历史数据为空。

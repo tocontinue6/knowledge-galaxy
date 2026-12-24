@@ -108,6 +108,8 @@ const pageTitle = computed(() => route.meta.title ?? '科研工作台')
 const isImmersive = computed(() => route.meta.immersive === true)
 /** 页面已有主标题时不再在顶栏重复展示标题 */
 const hideTopbarTitle = computed(() => route.meta.hideTopbarTitle === true)
+/** 隐藏全局顶栏但保留左侧全局导航，用于科研助手等全高工作区 */
+const hideTopbar = computed(() => route.meta.hideTopbar === true)
 /** 顶栏面包屑：优先使用路由声明；未声明时统一为「工作台 › 当前页面」 */
 const breadcrumbItems = computed<Array<{ label: string; to?: string }>>(() => {
   if (isImmersive.value || hideTopbarTitle.value) {
@@ -120,7 +122,9 @@ const breadcrumbItems = computed<Array<{ label: string; to?: string }>>(() => {
     ]
   )
 })
-const isFlushContent = computed(() => isImmersive.value || /^\/projects\/\d+/.test(route.path))
+const isFlushContent = computed(
+  () => isImmersive.value || hideTopbar.value || /^\/projects\/\d+/.test(route.path),
+)
 
 /** 窄屏与沉浸式阅读都折叠侧栏为图标栏，把横向空间让给正文 */
 const compactViewport = ref(false)
@@ -241,7 +245,7 @@ async function handleUserCommand(command: string): Promise<void> {
     </aside>
 
     <div class="workspace">
-      <header v-if="!isImmersive" class="topbar">
+      <header v-if="!isImmersive && !hideTopbar" class="topbar">
         <nav v-if="breadcrumbItems.length > 0" class="topbar-breadcrumb" aria-label="面包屑">
           <template v-for="(crumb, index) in breadcrumbItems" :key="crumb.label">
             <span v-if="index > 0" class="breadcrumb-sep" aria-hidden="true">›</span>

@@ -14,6 +14,8 @@ declare module 'vue-router' {
     immersive?: boolean
     /** 页面自带主标题时隐藏顶栏标题，避免重复 */
     hideTopbarTitle?: boolean
+    /** 隐藏全局顶栏并取消内容留白（保留左侧全局导航），用于科研助手等全高沉浸式工作区 */
+    hideTopbar?: boolean
     /** 顶栏面包屑：有值时顶栏展示面包屑并替代页面标题 */
     breadcrumb?: Array<{ label: string; to?: string }>
   }
@@ -160,7 +162,7 @@ export const routes: RouteRecordRaw[] = [
         path: 'assistant',
         name: 'assistant',
         component: () => import('@/views/assistant/AssistantView.vue'),
-        meta: { title: '科研助手' },
+        meta: { title: '科研助手', hideTopbar: true },
       },
       {
         path: 'assistant/:conversationId',
@@ -168,6 +170,7 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/assistant/AssistantView.vue'),
         meta: {
           title: '对话',
+          hideTopbar: true,
           breadcrumb: [
             { label: '工作台', to: '/dashboard' },
             { label: '科研助手', to: '/assistant' },

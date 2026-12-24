@@ -104,7 +104,10 @@ public class ChatService {
             return startRun(conversation, userMessage, null, userId, roleCode, modelProfileId,
                     IntentDetector.SELECTION_ASK, runContextJson);
         }
-        return startRun(conversation, userMessage, null, userId, roleCode, modelProfileId);
+        // 输入框「+」添加的论文/项目作为本轮附加参考资料说明，只进入模型输入，不污染用户消息正文
+        String contextNote = request.contextNote() == null ? null : request.contextNote().trim();
+        return startRun(conversation, userMessage, null, userId, roleCode, modelProfileId,
+                null, null, contextNote == null || contextNote.isEmpty() ? null : contextNote);
     }
 
     public RegenerateResponse regenerate(Long messageId, Long userId, String roleCode) {
@@ -211,10 +214,23 @@ public class ChatService {
     private SendMessageResponse startRun(Conversation conversation, Message userMessage,
                                          Long parentMessageId, Long userId, String roleCode,
                                          Long modelProfileId, String agentType, String contextJson) {
+        return startRun(conversation, userMessage, parentMessageId, userId, roleCode, modelProfileId,
+                agentType, contextJson, null);
+    }
+
+    private SendMessageResponse startRun(Conversation conversation, Message userMessage,
+                                         Long parentMessageId, Long userId, String roleCode,
+                                         Long modelProfileId, String agentType, String contextJson,
+                                         String contextNote) {
         Message assistant = insertMessage(conversation.getId(), "ASSISTANT", "", "STREAMING", null,
                 parentMessageId);
+        String runInput = contextNote == null
+                ? userMessage.getContent()
+                : userMessage.getContent() + "\n\n" + contextNote;
+        String effectiveAgentType = agentType != null
+                ? agentType : intentDetector.detect(userMessage.getContent());
         AgentRun run = agentRunService.createRun(conversation.getProjectId(), conversation.getId(),
-                userId, agentType, modelProfileId, userMessage.getContent());
+                userId, effectiveAgentType, modelProfileId, runInput);
         if (contextJson != null) {
             agentRunService.saveContext(run.getId(), contextJson);
         }
@@ -225,7 +241,7 @@ public class ChatService {
         messageMapper.updateById(patch);
 
         Map<String, Object> detail = new LinkedHashMap<>();
-        detail.put("agentType", agentType);
+        detail.put("agentType", effectiveAgentType);
         detail.put("conversationId", conversation.getId());
         if (modelProfileId != null) {
             detail.put("modelProfileId", modelProfileId);

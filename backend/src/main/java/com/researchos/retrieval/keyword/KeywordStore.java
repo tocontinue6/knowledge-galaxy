@@ -67,6 +67,34 @@ public class KeywordStore {
         return retrievalMapper.selectChunksByPaper(paperId, limit);
     }
 
+    /**
+     * 全局对话关键词召回：在用户可访问的全部文献分块内检索，
+     * 先全文索引，再按词元 LIKE 兜底；无可用词元时返回空。
+     */
+    public List<ChunkHit> searchForUser(Long userId, String query, List<String> tokens, int limit) {
+        String keyword = query == null ? "" : query.trim();
+        if (keyword.isEmpty() || limit <= 0) {
+            return List.of();
+        }
+        try {
+            List<ChunkHit> hits = retrievalMapper.fulltextSearchForUser(userId, keyword, limit);
+            if (!hits.isEmpty()) {
+                normalize(hits);
+                return hits;
+            }
+        } catch (RuntimeException ex) {
+            log.warn("全局 FULLTEXT 检索不可用，回退词元 LIKE：{}", ex.getMessage());
+        }
+        if (tokens == null || tokens.isEmpty()) {
+            return List.of();
+        }
+        List<ChunkHit> hits = retrievalMapper.likeSearchForUser(userId, tokens, limit);
+        for (ChunkHit hit : hits) {
+            hit.setScore(LIKE_SCORE);
+        }
+        return hits;
+    }
+
     private void normalize(List<ChunkHit> hits) {
         double max = hits.stream()
                 .mapToDouble(hit -> hit.getScore() == null ? 0 : hit.getScore())

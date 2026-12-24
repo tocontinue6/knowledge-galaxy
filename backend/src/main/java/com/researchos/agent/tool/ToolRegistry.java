@@ -7,6 +7,7 @@ import com.researchos.knowledge.KnowledgeTypes;
 import com.researchos.knowledge.mapper.KnowledgeItemMapper;
 import com.researchos.literature.Paper;
 import com.researchos.literature.PaperChunk;
+import com.researchos.literature.PaperService;
 import com.researchos.literature.ProjectPaper;
 import com.researchos.literature.mapper.PaperChunkMapper;
 import com.researchos.literature.mapper.PaperMapper;
@@ -43,13 +44,14 @@ public class ToolRegistry {
     private final GraphToolset graphToolset;
     private final TaskMapper taskMapper;
     private final RetrievalService retrievalService;
+    private final PaperService paperService;
     private final Map<String, AgentTool> tools;
 
     public ToolRegistry(ProjectMapper projectMapper, ProjectPaperMapper projectPaperMapper,
                         PaperMapper paperMapper, PaperChunkMapper paperChunkMapper,
                         KnowledgeItemMapper knowledgeItemMapper, KnowledgeMatcher knowledgeMatcher,
                         GraphToolset graphToolset, TaskMapper taskMapper,
-                        RetrievalService retrievalService) {
+                        RetrievalService retrievalService, PaperService paperService) {
         this.projectMapper = projectMapper;
         this.projectPaperMapper = projectPaperMapper;
         this.paperMapper = paperMapper;
@@ -59,6 +61,7 @@ public class ToolRegistry {
         this.graphToolset = graphToolset;
         this.taskMapper = taskMapper;
         this.retrievalService = retrievalService;
+        this.paperService = paperService;
 
         Map<String, AgentTool> registry = new LinkedHashMap<>();
         registry.put("get_project_context", new AgentTool("get_project_context", "项目背景",
@@ -133,17 +136,42 @@ public class ToolRegistry {
     }
 
     private ToolResult getProjectContext(ToolContext context, Map<String, Object> args) {
+        if (context.getProjectId() == null && context.getPaperId() == null) {
+            return getUserContext(context);
+        }
+        if (context.getProjectId() == null) {
+            Paper paper = paperMapper.selectById(context.getPaperId());
+            if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
+                return ToolResult.fail("文献不存在或已删除");
+            }
+            context.setUserOverview("当前论文概览：标题「" + safe(paper.getTitle()) + "」；摘要："
+                    + truncate(safe(paper.getAbstractText()), 400));
+            Map<String, Object> summary = map(
+                    "name", safe(paper.getTitle()),
+                    "researchField", "",
+                    "description", truncate(paper.getAbstractText(), 120),
+                    "paperCount", 1,
+                    "approvedKnowledgeCount", 0);
+            return ToolResult.ok(summary);
+        }
         Project project = projectMapper.selectById(context.getProjectId());
         if (project == null || (project.getDeleted() != null && project.getDeleted() != 0L)) {
             return ToolResult.fail("项目不存在或已删除");
         }
-        long paperCount = projectPaperMapper.selectCount(new LambdaQueryWrapper<ProjectPaper>()
-                .eq(ProjectPaper::getProjectId, context.getProjectId())
-                .eq(ProjectPaper::getDeleted, 0L));
+        List<Long> projectPaperIds = projectPaperMapper.selectList(new LambdaQueryWrapper<ProjectPaper>()
+                        .eq(ProjectPaper::getProjectId, context.getProjectId())
+                        .eq(ProjectPaper::getDeleted, 0L))
+                .stream().map(ProjectPaper::getPaperId).distinct().toList();
+        List<Paper> projectPapers = projectPaperIds.isEmpty() ? List.of()
+                : paperMapper.selectBatchIds(projectPaperIds).stream()
+                        .filter(paper -> paper.getDeleted() == null || paper.getDeleted() == 0L)
+                        .toList();
+        long paperCount = projectPapers.size();
         long knowledgeCount = knowledgeItemMapper.selectCount(new LambdaQueryWrapper<KnowledgeItem>()
                 .eq(KnowledgeItem::getProjectId, context.getProjectId())
                 .eq(KnowledgeItem::getReviewStatus, "APPROVED")
                 .eq(KnowledgeItem::getDeleted, 0L));
+        context.setUserOverview(buildProjectOverview(project, projectPapers, knowledgeCount));
         Map<String, Object> summary = map(
                 "name", safe(project.getName()),
                 "researchField", safe(project.getResearchField()),
@@ -153,7 +181,115 @@ public class ToolRegistry {
         return ToolResult.ok(summary);
     }
 
+    private String buildProjectOverview(Project project, List<Paper> papers, long knowledgeCount) {
+        StringBuilder builder = new StringBuilder();
+        builder.append("项目数据概览（当前项目，可用于回答数量、清单与范围类问题）：")
+                .append("项目「").append(truncate(safe(project.getName()), 60)).append("」");
+        if (project.getResearchField() != null && !project.getResearchField().isBlank()) {
+            builder.append("，研究方向：").append(truncate(project.getResearchField(), 40));
+        }
+        builder.append("；文献 ").append(papers.size()).append(" 篇");
+        if (!papers.isEmpty()) {
+            List<Paper> preview = papers.size() > 20 ? papers.subList(0, 20) : papers;
+            builder.append("，包括：").append(String.join("；", preview.stream()
+                    .map(paper -> truncate(safe(paper.getTitle()), 60)).toList()));
+            if (papers.size() > preview.size()) {
+                builder.append(" 等");
+            }
+        }
+        builder.append("；已审核知识 ").append(knowledgeCount).append(" 条。");
+        return builder.toString();
+    }
+
+    /** 全局对话背景：汇总当前用户可访问的全部项目、文献与已审核知识 */
+    private ToolResult getUserContext(ToolContext context) {
+        Long scopeUserId = "ADMIN".equals(context.getRoleCode()) ? null : context.getUserId();
+        LambdaQueryWrapper<Project> projectWrapper = new LambdaQueryWrapper<Project>()
+                .eq(Project::getDeleted, 0L)
+                .eq(scopeUserId != null, Project::getUserId, scopeUserId)
+                .orderByDesc(Project::getId);
+        long projectCount = projectMapper.selectCount(new LambdaQueryWrapper<Project>()
+                .eq(Project::getDeleted, 0L)
+                .eq(scopeUserId != null, Project::getUserId, scopeUserId));
+        List<Project> projects = projectMapper.selectList(projectWrapper.last("LIMIT 12"));
+        long paperCount = paperService.countAccessible(context.getUserId(), context.getRoleCode());
+        List<Paper> papers = paperService.listAccessible(context.getUserId(), context.getRoleCode(), 20);
+        List<Long> projectIds = accessibleProjectIds(scopeUserId);
+        long knowledgeCount;
+        if (scopeUserId == null) {
+            knowledgeCount = knowledgeItemMapper.selectCount(new LambdaQueryWrapper<KnowledgeItem>()
+                    .eq(KnowledgeItem::getReviewStatus, "APPROVED")
+                    .eq(KnowledgeItem::getDeleted, 0L));
+        } else if (projectIds.isEmpty()) {
+            knowledgeCount = 0;
+        } else {
+            knowledgeCount = knowledgeItemMapper.selectCount(new LambdaQueryWrapper<KnowledgeItem>()
+                    .in(KnowledgeItem::getProjectId, projectIds)
+                    .eq(KnowledgeItem::getReviewStatus, "APPROVED")
+                    .eq(KnowledgeItem::getDeleted, 0L));
+        }
+        context.setUserOverview(buildUserOverview(projectCount, projects, paperCount, papers,
+                knowledgeCount));
+        return ToolResult.ok(map(
+                "name", "全部数据",
+                "projectCount", projectCount,
+                "paperCount", paperCount,
+                "approvedKnowledgeCount", knowledgeCount));
+    }
+
+    private String buildUserOverview(long projectCount, List<Project> projects, long paperCount,
+                                     List<Paper> papers, long knowledgeCount) {
+        StringBuilder builder = new StringBuilder();
+        builder.append("用户数据概览（当前账号可访问的全部数据，可用于回答数量、清单与范围类问题）：")
+                .append("项目 ").append(projectCount).append(" 个");
+        if (!projects.isEmpty()) {
+            builder.append("（")
+                    .append(String.join("、", projects.stream()
+                            .map(project -> truncate(safe(project.getName()), 40)).toList()))
+                    .append("）");
+        }
+        builder.append("；文献 ").append(paperCount).append(" 篇");
+        if (!papers.isEmpty()) {
+            builder.append("，包括：")
+                    .append(String.join("；", papers.stream()
+                            .map(paper -> truncate(safe(paper.getTitle()), 60)).toList()));
+            if (paperCount > papers.size()) {
+                builder.append(" 等");
+            }
+        }
+        builder.append("；已审核知识 ").append(knowledgeCount).append(" 条。");
+        return builder.toString();
+    }
+
+    private List<Long> accessibleProjectIds(Long scopeUserId) {
+        if (scopeUserId == null) {
+            return projectMapper.selectList(new LambdaQueryWrapper<Project>()
+                            .select(Project::getId)
+                            .eq(Project::getDeleted, 0L))
+                    .stream().map(Project::getId).toList();
+        }
+        return projectMapper.selectList(new LambdaQueryWrapper<Project>()
+                        .select(Project::getId)
+                        .eq(Project::getUserId, scopeUserId)
+                        .eq(Project::getDeleted, 0L))
+                .stream().map(Project::getId).toList();
+    }
+
     private ToolResult listProjectPapers(ToolContext context, Map<String, Object> args) {
+        if (context.getProjectId() == null && context.getPaperId() == null) {
+            if (!context.hasUserOverview()) {
+                getUserContext(context);
+            }
+            List<Paper> all = paperService.listAccessible(context.getUserId(), context.getRoleCode(), 100);
+            context.setPapers(all);
+            List<Map<String, Object>> summaries = new ArrayList<>();
+            for (Paper paper : all) {
+                summaries.add(map("paperId", paper.getId(), "title", safe(paper.getTitle()),
+                        "parseStatus", safe(paper.getParseStatus()), "pageCount", paper.getPageCount()));
+            }
+            return ToolResult.ok(map("count", all.size(), "papers", summaries),
+                    map("papers", all));
+        }
         List<Long> paperIds = projectPaperMapper.selectList(new LambdaQueryWrapper<ProjectPaper>()
                         .eq(ProjectPaper::getProjectId, context.getProjectId())
                         .eq(ProjectPaper::getDeleted, 0L))
@@ -224,9 +360,6 @@ public class ToolRegistry {
      * 类型过滤只在类型已登记时生效，未登记类型忽略过滤，避免被注册表校验拦截。
      */
     private ToolResult searchKnowledge(ToolContext context, Map<String, Object> args) {
-        if (context.getProjectId() == null) {
-            return ToolResult.fail("当前会话未绑定项目，无法检索项目知识");
-        }
         String query = ToolArgs.text(args, "query");
         if (query == null) {
             query = context.getQuery();
@@ -237,7 +370,15 @@ public class ToolRegistry {
         int limit = ToolArgs.intValue(args, "limit", 5, 1, 10);
         String type = ToolArgs.text(args, "knowledgeType");
         boolean typeFilter = type != null && KnowledgeTypes.isValid(type.toUpperCase());
-        List<KnowledgeMatcher.Match> matches = knowledgeMatcher.match(context.getProjectId(), query, 30);
+        List<KnowledgeMatcher.Match> matches;
+        if (context.getProjectId() != null) {
+            matches = knowledgeMatcher.match(context.getProjectId(), query, 30);
+        } else if (context.getPaperId() != null) {
+            return ToolResult.fail("当前会话仅绑定单篇论文，无法检索项目知识");
+        } else {
+            Long scopeUserId = "ADMIN".equals(context.getRoleCode()) ? null : context.getUserId();
+            matches = knowledgeMatcher.matchByProjects(accessibleProjectIds(scopeUserId), query, 30);
+        }
         List<Map<String, Object>> summaries = new ArrayList<>();
         List<KnowledgeItem> matched = new ArrayList<>();
         for (KnowledgeMatcher.Match match : matches) {
@@ -267,14 +408,17 @@ public class ToolRegistry {
         RetrievalPreviewResponse preview;
         if (context.getProjectId() == null) {
             Long boundPaperId = context.getPaperId();
-            if (boundPaperId == null) {
-                return ToolResult.fail("当前会话未绑定项目或论文，无法检索资料");
+            if (boundPaperId != null) {
+                if (paperId != null && !paperId.equals(boundPaperId)) {
+                    return ToolResult.fail("当前会话仅允许检索绑定的文献");
+                }
+                preview = retrievalService.previewForPaper(boundPaperId, context.getUserId(),
+                        context.getRoleCode(), query == null ? context.getQuery() : query, 6);
+            } else {
+                // 全局对话：检索当前用户可访问的全部文献与已审核知识
+                preview = retrievalService.previewForUser(context.getUserId(), context.getRoleCode(),
+                        query == null ? context.getQuery() : query, 6);
             }
-            if (paperId != null && !paperId.equals(boundPaperId)) {
-                return ToolResult.fail("当前会话仅允许检索绑定的文献");
-            }
-            preview = retrievalService.previewForPaper(boundPaperId, context.getUserId(),
-                    context.getRoleCode(), query == null ? context.getQuery() : query, 6);
         } else {
             preview = retrievalService.preview(context.getProjectId(),
                     context.getUserId(), context.getRoleCode(),
@@ -332,12 +476,15 @@ public class ToolRegistry {
                 "message", "写操作需用户确认后才会执行"));
     }
 
-    /** 项目会话按项目归属校验；独立论文会话只允许访问当前绑定的文献 */
+    /** 项目会话按项目归属校验；独立论文会话限绑定文献；全局对话按用户可访问文献校验 */
     private boolean canAccessPaper(ToolContext context, Long paperId) {
         if (context.getProjectId() != null) {
             return paperInProject(paperId, context.getProjectId());
         }
-        return context.getPaperId() != null && context.getPaperId().equals(paperId);
+        if (context.getPaperId() != null) {
+            return context.getPaperId().equals(paperId);
+        }
+        return paperService.canAccess(paperId, context.getUserId(), context.getRoleCode());
     }
 
     private boolean paperInProject(Long paperId, Long projectId) {

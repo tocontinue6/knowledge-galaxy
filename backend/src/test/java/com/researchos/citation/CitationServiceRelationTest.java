@@ -39,7 +39,7 @@ class CitationServiceRelationTest {
     private final KnowledgeRelationMapper relationMapper = mock(KnowledgeRelationMapper.class);
     private final KnowledgeSourceMapper sourceMapper = mock(KnowledgeSourceMapper.class);
     private final CitationService service = new CitationService(citationMapper, chunkMapper,
-            paperMapper, projectPaperMapper, relationMapper, sourceMapper);
+            paperMapper, projectPaperMapper, relationMapper, sourceMapper, null);
 
     @Test
     void shouldPersistApprovedRelationCitation() {

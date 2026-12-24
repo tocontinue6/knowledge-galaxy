@@ -150,23 +150,28 @@ export function lockConversationModel(
   })
 }
 
-/** 发送消息：立即返回 runId，正文通过 SSE 订阅；带 selection 时走选区提问链路 */
+/** 发送消息：立即返回 runId，正文通过 SSE 订阅；带 selection 时走选区提问链路；contextNote 为「+」添加的附加参考资料说明 */
 export function sendMessage(
   conversationId: number,
   content: string,
   modelProfileId?: number | null,
   selection?: SelectionContext | null,
+  contextNote?: string | null,
 ): Promise<SendMessageResult> {
   const payload: {
     content: string
     modelProfileId?: number
     selection?: SelectionContext
+    contextNote?: string
   } = { content }
   if (modelProfileId) {
     payload.modelProfileId = modelProfileId
   }
   if (selection && selection.text.trim()) {
     payload.selection = selection
+  }
+  if (contextNote && contextNote.trim()) {
+    payload.contextNote = contextNote.trim()
   }
   return http.post<SendMessageResult>(`/v1/conversations/${conversationId}/messages`, payload)
 }

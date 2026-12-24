@@ -212,6 +212,8 @@ const selectedNodeId = ref<number | null>(null)
 const expandedIds = ref<Set<number>>(new Set())
 const childLimits = ref<Map<number, number>>(new Map())
 const stageRef = ref<HTMLDivElement | null>(null)
+const detailPanelRef = ref<HTMLElement | null>(null)
+const floatingPanelPos = ref<{ left: number; top: number } | null>(null)
 const panX = ref(0)
 const panY = ref(0)
 const zoom = ref(1)
@@ -227,6 +229,15 @@ let mainlinePollAttempts = 0
 const MAX_MAINLINE_POLL_ATTEMPTS = 200
 let cameraTimer: number | null = null
 let panState: PanState | null = null
+let panelDragState: {
+  pointerId: number
+  startX: number
+  startY: number
+  originLeft: number
+  originTop: number
+  currentLeft: number
+  currentTop: number
+} | null = null
 let suppressStageClick = false
 let hierarchyCamera: { panX: number; panY: number; zoom: number } | null = null
 let previousBodyOverflow: string | null = null
@@ -1937,6 +1948,7 @@ function toggleGraphFullscreen(): void {
   }
   previousBodyOverflow = document.body.style.overflow
   document.body.style.overflow = 'hidden'
+  floatingPanelPos.value = null
   graphFullscreen.value = true
   void nextTick(() => fitGraph())
 }
@@ -1945,10 +1957,126 @@ function exitGraphFullscreen(): void {
   if (!graphFullscreen.value) {
     return
   }
+  stopPanelDragListeners()
   graphFullscreen.value = false
+  floatingPanelPos.value = null
+  panelDragState = null
   document.body.style.overflow = previousBodyOverflow ?? ''
   previousBodyOverflow = null
   void nextTick(() => fitGraph())
+}
+
+const FLOATING_PANEL_MARGIN = 12
+const FLOATING_PANEL_DEFAULT_TOP = 104
+const FLOATING_PANEL_DEFAULT_RIGHT = 84
+
+/** 全屏悬浮详情窗的位置：默认贴在画布右侧空白处，拖动后使用自由位置 */
+const floatingPanelStyle = computed(() => {
+  if (!graphFullscreen.value) {
+    return undefined
+  }
+  if (!floatingPanelPos.value) {
+    const viewportWidth = document.documentElement.clientWidth
+    const width = Math.min(320, Math.max(240, viewportWidth - FLOATING_PANEL_MARGIN * 2))
+    return {
+      left: `${Math.max(FLOATING_PANEL_MARGIN, viewportWidth - FLOATING_PANEL_DEFAULT_RIGHT - width)}px`,
+      top: `${FLOATING_PANEL_DEFAULT_TOP}px`,
+      right: 'auto',
+    }
+  }
+  return {
+    left: `${floatingPanelPos.value.left}px`,
+    top: `${floatingPanelPos.value.top}px`,
+    right: 'auto',
+  }
+})
+
+function clampPanelPosition(
+  panel: HTMLElement,
+  left: number,
+  top: number,
+): { left: number; top: number } {
+  const maxLeft = Math.max(
+    FLOATING_PANEL_MARGIN,
+    document.documentElement.clientWidth - panel.offsetWidth - FLOATING_PANEL_MARGIN,
+  )
+  const maxTop = Math.max(
+    FLOATING_PANEL_MARGIN,
+    document.documentElement.clientHeight - panel.offsetHeight - FLOATING_PANEL_MARGIN,
+  )
+  return {
+    left: clampValue(left, FLOATING_PANEL_MARGIN, maxLeft),
+    top: clampValue(top, FLOATING_PANEL_MARGIN, maxTop),
+  }
+}
+
+function stopPanelDragListeners(): void {
+  window.removeEventListener('pointermove', movePanelDrag)
+  window.removeEventListener('pointerup', endPanelDrag)
+  window.removeEventListener('pointercancel', endPanelDrag)
+}
+
+function startPanelDrag(event: PointerEvent): void {
+  if (!graphFullscreen.value || event.button !== 0) {
+    return
+  }
+  if (event.target instanceof Element && event.target.closest('.panel-close')) {
+    return
+  }
+  const panel = detailPanelRef.value
+  if (!panel) {
+    return
+  }
+  const rect = panel.getBoundingClientRect()
+  panelDragState = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    originLeft: rect.left,
+    originTop: rect.top,
+    currentLeft: rect.left,
+    currentTop: rect.top,
+  }
+  floatingPanelPos.value = { left: rect.left, top: rect.top }
+  panel.style.left = `${rect.left}px`
+  panel.style.top = `${rect.top}px`
+  panel.style.right = 'auto'
+  // 使用 window 级监听，确保指针移出标题栏后仍持续跟随鼠标
+  stopPanelDragListeners()
+  window.addEventListener('pointermove', movePanelDrag)
+  window.addEventListener('pointerup', endPanelDrag)
+  window.addEventListener('pointercancel', endPanelDrag)
+  event.preventDefault()
+}
+
+function movePanelDrag(event: PointerEvent): void {
+  if (!panelDragState || event.pointerId !== panelDragState.pointerId) {
+    return
+  }
+  const panel = detailPanelRef.value
+  if (!panel) {
+    return
+  }
+  const next = clampPanelPosition(
+    panel,
+    panelDragState.originLeft + event.clientX - panelDragState.startX,
+    panelDragState.originTop + event.clientY - panelDragState.startY,
+  )
+  panelDragState.currentLeft = next.left
+  panelDragState.currentTop = next.top
+  // 拖动中直接写入样式，避免每次指针移动触发整页重渲染导致跟手延迟
+  panel.style.left = `${next.left}px`
+  panel.style.top = `${next.top}px`
+}
+
+function endPanelDrag(event: PointerEvent): void {
+  if (!panelDragState || event.pointerId !== panelDragState.pointerId) {
+    return
+  }
+  const { currentLeft, currentTop } = panelDragState
+  panelDragState = null
+  stopPanelDragListeners()
+  floatingPanelPos.value = { left: currentLeft, top: currentTop }
 }
 
 function handleFullscreenKeydown(event: KeyboardEvent): void {
@@ -2463,6 +2591,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleFullscreenKeydown)
+  stopPanelDragListeners()
+  panelDragState = null
   if (graphFullscreen.value) {
     document.body.style.overflow = previousBodyOverflow ?? ''
     previousBodyOverflow = null
@@ -3427,7 +3557,13 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <aside class="detail-panel">
+      <aside
+        v-show="!graphFullscreen || selectedNode || viewMode === 'mainline'"
+        ref="detailPanelRef"
+        class="detail-panel"
+        :class="{ 'is-floating': graphFullscreen }"
+        :style="floatingPanelStyle"
+      >
         <PaperMainlinePanel
           v-if="viewMode === 'mainline'"
           :mainline="mainline"
@@ -3453,11 +3589,36 @@ onBeforeUnmount(() => {
         />
 
         <template v-else>
-        <div class="panel-head">
-          <span class="panel-eyebrow">{{ panelEyebrow }}</span>
-        </div>
+          <div
+            class="panel-head"
+            :class="{ 'is-draggable': graphFullscreen }"
+            :title="graphFullscreen ? '按住拖动悬浮窗' : undefined"
+            @pointerdown="startPanelDrag"
+          >
+            <span class="panel-eyebrow">{{ panelEyebrow }}</span>
+            <button
+              v-if="graphFullscreen"
+              type="button"
+              class="panel-close"
+              title="关闭详情"
+              aria-label="关闭详情"
+              @click="clearSelection"
+            >
+              <svg class="panel-close-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M4 4l8 8M12 4l-8 8"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </button>
+          </div>
 
-        <template v-if="selectedNode && selectedNode.knowledgeType === 'PAPER'">
+          <div class="panel-body">
+        />
+
+          <template v-if="selectedNode && selectedNode.knowledgeType === 'PAPER'">
           <h3 class="panel-title">{{ selectedNode.title }}</h3>
           <p class="panel-desc">当前论文是整张图谱的中心节点，向外连接四个一级板块。</p>
           <p v-if="paperDetailLoading" class="panel-hint">论文详细信息加载中…</p>
@@ -3596,6 +3757,7 @@ onBeforeUnmount(() => {
             </ul>
           </div>
         </template>
+        </div>
         </template>
       </aside>
     </div>
@@ -4977,18 +5139,80 @@ onBeforeUnmount(() => {
   gap: var(--space-3);
   width: 330px;
   padding: var(--space-5);
-  overflow-y: auto;
+  overflow: hidden;
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
 }
 
+/* 标题栏固定在面板顶部（始终可拖动），仅内容区滚动 */
+.panel-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 整页模式下详情以悬浮窗形式展示在画布右侧空白处，不额外开窗 */
+.detail-panel.is-floating {
+  position: fixed;
+  top: 104px;
+  right: 84px;
+  z-index: 3001;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 204px);
+  padding: var(--space-4);
+  border-color: var(--color-border-strong, var(--color-border));
+  box-shadow: var(--shadow-lg);
+}
+
 .panel-head {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+}
+
+.detail-panel.is-floating .panel-head.is-draggable {
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+
+.panel-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.panel-close:hover {
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-light-5);
+}
+
+.panel-close-icon {
+  width: 14px;
+  height: 14px;
 }
 
 .panel-eyebrow {

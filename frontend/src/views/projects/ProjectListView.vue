@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchProjects, removeProject, updateProject } from '@/api/project'
 import { isApiError, ResultCode } from '@/request/error'
@@ -12,13 +12,20 @@ import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import ProjectFormDialog from './components/ProjectFormDialog.vue'
 
+const route = useRoute()
 const router = useRouter()
+
+/** 支持从科研工作台统计卡片带 status 进入已筛选列表 */
+function resolveInitialStatus(): ProjectStatus | '' {
+  const value = route.query.status
+  return value === 'ACTIVE' || value === 'ARCHIVED' ? value : ''
+}
 
 const records = ref<Project[]>([])
 const loading = ref(true)
 const errorMessage = ref('')
 const keyword = ref('')
-const statusFilter = ref<ProjectStatus | ''>('')
+const statusFilter = ref<ProjectStatus | ''>(resolveInitialStatus())
 const dialogVisible = ref(false)
 const editingProject = ref<Project | null>(null)
 

@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchProjects } from '@/api/project'
+import { fetchGlobalPapers, fetchProjectPapers } from '@/api/paper'
 import {
   createConversation,
   deleteConversation,
@@ -42,7 +43,6 @@ import type {
   AgentPlanView,
   ChatMessage,
   CitationItem,
-  ClaimItem,
   ConversationItem,
   EvidenceSummary,
   GlossaryHit,
@@ -53,6 +53,7 @@ import type { FeedbackRating } from '@/types/feedback'
 import type { ModelProfile } from '@/types/modelProfile'
 import ModelPicker from '@/components/model/ModelPicker.vue'
 import ModelProfileDialog from '@/components/model/ModelProfileDialog.vue'
+import type { GlobalPaperItem } from '@/types/paper'
 import type { Project } from '@/types/project'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import MessageBubble from './MessageBubble.vue'
@@ -86,6 +87,7 @@ const router = useRouter()
 const chatRun = useChatRun()
 const assistant = useAssistantStore()
 const isDrawer = computed(() => props.mode === 'drawer')
+const isPage = computed(() => props.mode === 'page')
 const isOverlay = computed(() => props.mode !== 'page')
 
 const conversations = ref<ConversationItem[]>([])
@@ -115,9 +117,24 @@ const input = ref(assistant.draft)
 watch(input, (value) => {
   assistant.draft = value
 })
-const sideTab = ref<'citations' | 'evidence' | 'agent' | 'glossary'>('citations')
+type SideSectionKey = 'citations' | 'evidence' | 'agent' | 'glossary' | 'run'
+const sideSections = ref<Record<SideSectionKey, boolean>>({
+  citations: true,
+  evidence: false,
+  agent: false,
+  glossary: false,
+  run: false,
+})
 const sidebarCollapsed = ref(false)
-const sideCollapsed = ref(false)
+/** 右侧信息面板默认折叠，把横向空间让给 AI 对话；可在头部按钮或各折叠框展开 */
+const sideCollapsed = ref(true)
+/** 科研助手页面：左侧会话/资料抽屉默认关闭，按需覆盖展开 */
+const internalSidebarOpen = ref(false)
+const sidebarTab = ref<'conversations' | 'materials'>('conversations')
+/** 科研助手页面：右侧引用/证据/运行详情抽屉默认关闭 */
+const sideDrawerOpen = ref(false)
+/** 是否吸附在消息底部：用户向上查看历史时不强制打断阅读位置 */
+const stickToBottom = ref(true)
 const inputRef = ref<{ focus: () => void } | null>(null)
 const chatBody = ref<HTMLElement | null>(null)
 /** 生成开始 30s 仍未出首字时提示响应较慢，出字或结束后清除 */
@@ -159,9 +176,15 @@ const scopeMode = ref<'PROJECT' | 'GENERAL' | 'UNASSIGNED_PAPER'>('PROJECT')
 /** 主窗口/页面侧栏选中的论文 */
 const selectedPaperId = ref<number | null>(props.paperId ?? null)
 const paperKeyword = ref('')
-/** 当前范围下全部会话，用于推导「有会话的论文」列表 */
+/** 当前范围下全部会话，用于推导未归属项目论文列表 */
 const scopeConversations = ref<ConversationItem[]>([])
+/** 项目下真实文献列表（不依赖是否已有会话），用于三级侧栏论文选择 */
+const projectPapers = ref<Array<{ paperId: number; title: string }>>([])
 const paperOptions = computed(() => {
+  const keyword = paperKeyword.value.trim().toLowerCase()
+  if (scopeMode.value === 'PROJECT') {
+    return projectPapers.value.filter((item) => !keyword || item.title.toLowerCase().includes(keyword))
+  }
   const map = new Map<number, { paperId: number; title: string; lastAt: string | null }>()
   for (const item of scopeConversations.value) {
     if (item.paperId === null) {
@@ -175,7 +198,6 @@ const paperOptions = computed(() => {
       })
     }
   }
-  const keyword = paperKeyword.value.trim().toLowerCase()
   return [...map.values()]
     .filter((item) => !keyword || item.title.toLowerCase().includes(keyword))
     .sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''))
@@ -192,6 +214,209 @@ const projectSelectorValue = computed<number>(() => {
 })
 const hasPaperContext = computed(() => (props.paperId ?? null) !== null)
 const selectionChipText = computed(() => (props.selectedText ?? '').trim())
+
+/** 科研助手页面欢迎页：新建会话或尚未产生消息时展示 */
+const showWelcome = computed(() => isPage.value && !loadingMessages.value && messages.value.length === 0)
+
+/** 输入框上方的轻量科研上下文提示 */
+const contextHintText = computed(() => {
+  if (scopeMode.value === 'GENERAL') {
+    return '当前范围：全部文献与已审核知识'
+  }
+  if (scopeMode.value === 'UNASSIGNED_PAPER') {
+    return `当前范围：未归属项目论文 · ${paperOptions.value.length} 篇`
+  }
+  const project = projects.value.find((item) => item.id === selectedProjectId.value)
+  const projectName = project?.name || '当前项目'
+  const selectedPaper = selectedPaperId.value !== null
+    ? projectPapers.value.find((item) => item.paperId === selectedPaperId.value)
+    : null
+  const paperSuffix = selectedPaper ? ` · 当前论文：${selectedPaper.title}` : ''
+  return `当前项目：${projectName} · 已关联资料：${projectPapers.value.length} 篇文献${paperSuffix}`
+})
+
+const QUICK_PROMPTS: Array<{ title: string; desc: string; prompt: string }> = [
+  {
+    title: '总结论文',
+    desc: '提取研究方法、实验结果和创新点',
+    prompt: '请总结当前项目中的核心论文，提炼研究方法、实验结果和创新点。',
+  },
+  {
+    title: '对比文献',
+    desc: '比较不同论文的研究思路和方法',
+    prompt: '请对比当前项目中的多篇文献，比较它们的研究思路、方法和差异。',
+  },
+  {
+    title: '探索知识关系',
+    desc: '发现研究主题之间的联系',
+    prompt: '请梳理当前项目知识图谱中的关键知识关系，并说明对应的证据来源。',
+  },
+  {
+    title: '科研问题分析',
+    desc: '围绕研究问题寻找证据和思路',
+    prompt: '请围绕我的研究问题，结合项目文献与已审核知识给出有证据支持的分析思路。',
+  },
+]
+
+function useQuickPrompt(prompt: string): void {
+  input.value = prompt
+  stickToBottom.value = true
+  void nextTick(() => inputRef.value?.focus())
+}
+
+/** 输入框「+」：为当前对话添加不同项目/论文作为附加参考资料 */
+interface ContextAttachment {
+  key: string
+  type: 'project' | 'paper'
+  id: number
+  label: string
+  sublabel: string
+}
+
+const contextAttachments = ref<ContextAttachment[]>([])
+const contextPickerOpen = ref(false)
+const contextPickerTab = ref<'all' | 'project' | 'paper'>('all')
+const contextPickerKeyword = ref('')
+const globalPapers = ref<GlobalPaperItem[]>([])
+const loadingGlobalPapers = ref(false)
+
+const pickerProjects = computed(() => {
+  const keyword = contextPickerKeyword.value.trim().toLowerCase()
+  return projects.value.filter((item) => !keyword || item.name.toLowerCase().includes(keyword))
+})
+
+const pickerPapers = computed(() => {
+  const keyword = contextPickerKeyword.value.trim().toLowerCase()
+  return globalPapers.value.filter((item) => {
+    if (!keyword) {
+      return true
+    }
+    const authors = (item.authors ?? []).join(' ').toLowerCase()
+    return (item.title ?? '').toLowerCase().includes(keyword) || authors.includes(keyword)
+  })
+})
+
+async function loadGlobalPapersForPicker(): Promise<void> {
+  if (globalPapers.value.length > 0 || loadingGlobalPapers.value) {
+    return
+  }
+  loadingGlobalPapers.value = true
+  try {
+    const result = await fetchGlobalPapers({ pageNum: 1, pageSize: 100 })
+    globalPapers.value = result.records
+  } catch {
+    globalPapers.value = []
+  } finally {
+    loadingGlobalPapers.value = false
+  }
+}
+
+function toggleContextPicker(): void {
+  contextPickerOpen.value = !contextPickerOpen.value
+  if (contextPickerOpen.value) {
+    void loadGlobalPapersForPicker()
+  }
+}
+
+function attachmentSelected(key: string): boolean {
+  return contextAttachments.value.some((item) => item.key === key)
+}
+
+function toggleProjectAttachment(project: Project): void {
+  const key = `project-${project.id}`
+  if (attachmentSelected(key)) {
+    contextAttachments.value = contextAttachments.value.filter((item) => item.key !== key)
+    return
+  }
+  contextAttachments.value = [
+    ...contextAttachments.value,
+    { key, type: 'project', id: project.id, label: project.name, sublabel: '项目' },
+  ]
+}
+
+function togglePaperAttachment(paper: GlobalPaperItem): void {
+  const key = `paper-${paper.id}`
+  if (attachmentSelected(key)) {
+    contextAttachments.value = contextAttachments.value.filter((item) => item.key !== key)
+    return
+  }
+  const meta = [paper.authors?.[0], paper.publicationYear].filter(Boolean).join(' · ')
+  contextAttachments.value = [
+    ...contextAttachments.value,
+    {
+      key,
+      type: 'paper',
+      id: paper.id,
+      label: paper.title || `文献 #${paper.id}`,
+      sublabel: meta || `文献 #${paper.id}`,
+    },
+  ]
+}
+
+function removeAttachment(key: string): void {
+  contextAttachments.value = contextAttachments.value.filter((item) => item.key !== key)
+}
+
+function buildContextNote(): string {
+  if (contextAttachments.value.length === 0) {
+    return ''
+  }
+  const projectLabels = contextAttachments.value
+    .filter((item) => item.type === 'project')
+    .map((item) => `${item.label}（项目 ID ${item.id}）`)
+  const paperLabels = contextAttachments.value
+    .filter((item) => item.type === 'paper')
+    .map((item) => `《${item.label}》（文献 #${item.id}）`)
+  const parts: string[] = []
+  if (projectLabels.length > 0) {
+    parts.push(`项目：${projectLabels.join('、')}`)
+  }
+  if (paperLabels.length > 0) {
+    parts.push(`论文：${paperLabels.join('、')}`)
+  }
+  return `【本轮附加参考资料】${parts.join('；')}。回答时请优先结合这些项目与论文的资料；如需其他资料可继续检索。`
+}
+
+function openMaterialsDrawer(): void {
+  sidebarTab.value = 'materials'
+  internalSidebarOpen.value = true
+}
+
+function openSideDrawer(section: SideSectionKey): void {
+  sideDrawerOpen.value = true
+  sideSections.value[section] = true
+}
+
+function closePageDrawers(): void {
+  internalSidebarOpen.value = false
+  sideDrawerOpen.value = false
+}
+
+/** 科研助手页面顶部更多操作菜单 */
+function handlePageMoreCommand(command: unknown): void {
+  if (command === 'rename') {
+    if (activeConversation.value) {
+      void handleRenameConversation(activeConversation.value)
+    }
+  } else if (command === 'favorite') {
+    if (activeConversation.value) {
+      void toggleFavorite(activeConversation.value)
+    }
+  } else if (command === 'delete') {
+    handleDeleteActive()
+  } else if (command === 'run-details') {
+    openSideDrawer('run')
+  } else if (command === 'scope') {
+    openMaterialsDrawer()
+  }
+}
+
+async function handleSidebarSelect(conversationId: number): Promise<void> {
+  await selectConversation(conversationId)
+  if (isPage.value) {
+    internalSidebarOpen.value = false
+  }
+}
 
 const running = computed(() => chatRun.running.value)
 const stageLabel = computed(() => chatRun.stage.value)
@@ -228,13 +453,6 @@ const planView = computed<AgentPlanView | null>(
 const evidenceView = computed<EvidenceSummary | null>(
   () => chatRun.evidence.value ?? currentRun.value?.evidence ?? null,
 )
-/** 结论依据：服务端已降级的断言优先 */
-const claimsView = computed<ClaimItem[]>(() => {
-  if (chatRun.claims.value.length > 0) {
-    return chatRun.claims.value
-  }
-  return currentRun.value?.claims ?? []
-})
 const evidenceCount = computed<number>(() => {
   const item = evidenceView.value
   return item
@@ -302,6 +520,14 @@ const usageText = computed(() => {
   }
   return parts.join(' · ')
 })
+/** 当前选择模型名称：顶部精简栏与运行详情展示 */
+const currentModelName = computed(() => {
+  if (!selectedProfileId.value) {
+    return '平台默认模型'
+  }
+  const profile = modelProfiles.value.find((item) => item.id === selectedProfileId.value)
+  return profile ? `${profile.name} · ${profile.modelName}` : '平台默认模型'
+})
 /** 当前运行的可读错误与建议，用于失败回答气泡 */
 const runErrorText = computed(() => {
   if (!chatRun.errorMessage.value) {
@@ -345,10 +571,17 @@ function formatTime(value: string | null): string {
 }
 
 function displayContent(message: ChatMessage): string {
+  let content = message.content
   if (running.value && message.agentRunId !== null && message.agentRunId === chatRun.runId.value) {
-    return chatRun.content.value || message.content
+    content = chatRun.content.value || message.content
   }
-  return message.content
+  if (message.role === 'ASSISTANT') {
+    // 历史回答可能带有旧版来源标签，展示时去除，直接呈现自然回答
+    content = content
+      .replace(/【(?:原文事实|模型归纳|模型推断)】/g, '')
+      .replace(/^[ \t]+/gm, '')
+  }
+  return content
 }
 
 function displayCitations(message: ChatMessage): CitationItem[] {
@@ -419,6 +652,23 @@ async function loadScopeConversations(): Promise<void> {
   }
 }
 
+/** 项目范围论文列表直接取项目文献，保证没有会话的论文也能在侧栏展示与选中 */
+async function loadProjectPapers(): Promise<void> {
+  if (props.mode === 'drawer' || scopeMode.value !== 'PROJECT' || selectedProjectId.value === null) {
+    projectPapers.value = []
+    return
+  }
+  try {
+    const result = await fetchProjectPapers(selectedProjectId.value, { pageNum: 1, pageSize: 100 })
+    projectPapers.value = result.records.map((item) => ({
+      paperId: item.paperId,
+      title: item.title || `论文 #${item.paperId}`,
+    }))
+  } catch {
+    projectPapers.value = []
+  }
+}
+
 function applyConversations(records: ConversationItem[]): void {
   conversations.value = records
   const current = records.find((item) => item.id === activeId.value)
@@ -434,6 +684,7 @@ async function loadConversations(): Promise<void> {
     applyConversations(result.records)
     if (props.mode !== 'drawer') {
       void loadScopeConversations()
+      void loadProjectPapers()
     }
   } catch (error) {
     errorMessage.value = messageOf(error, '会话列表加载失败，请稍后重试')
@@ -448,6 +699,7 @@ async function loadConversationsQuiet(): Promise<void> {
     applyConversations(result.records)
     if (props.mode !== 'drawer') {
       void loadScopeConversations()
+      void loadProjectPapers()
     }
   } catch {
     // 列表刷新失败不影响当前对话
@@ -481,6 +733,8 @@ async function selectConversation(conversationId: number): Promise<void> {
   chatRun.reset()
   feedbackMap.value = {}
   activeId.value = conversationId
+  stickToBottom.value = true
+  contextAttachments.value = []
   emit('select-conversation', conversationId)
   await loadMessages(conversationId)
 }
@@ -512,7 +766,8 @@ async function loadMessages(conversationId: number): Promise<void> {
     } else {
       chatRun.hydrate(detail)
     }
-    scrollToBottom()
+    stickToBottom.value = true
+    scrollToBottom(true)
   } catch (error) {
     messages.value = []
     errorMessage.value = messageOf(error, '消息加载失败，请稍后重试')
@@ -570,12 +825,19 @@ async function handleSend(): Promise<void> {
   input.value = ''
   sending.value = true
   errorMessage.value = ''
+  stickToBottom.value = true
   try {
     // 尚未选中会话时先自动创建，用户无需手动新建话题
     const conversationId = activeId.value ?? (await ensureConversation(content))
     // 阅读器抽屉携带选区上下文；主窗口/页面提问不带选区
     const selection = isDrawer.value && hasPaperContext.value ? assistant.currentSelection() : null
-    await sendMessage(conversationId, content, selectedProfileId.value || null, selection)
+    await sendMessage(
+      conversationId,
+      content,
+      selectedProfileId.value || null,
+      selection,
+      buildContextNote() || null,
+    )
     await loadMessages(conversationId)
     await loadConversationsQuiet()
   } catch (error) {
@@ -775,6 +1037,7 @@ async function handleRegenerate(message: ChatMessage): Promise<void> {
   if (activeId.value === null) {
     return
   }
+  stickToBottom.value = true
   try {
     await regenerateMessage(message.id)
     await loadMessages(activeId.value)
@@ -847,7 +1110,12 @@ function handleJump(citation: CitationItem): void {
     void router.push({
       name: 'literature-read',
       params: { paperId: citation.paperId },
-      query: { page: String(citation.pageNumber) },
+      query: {
+        page: String(citation.pageNumber),
+        ...(currentRun.value?.projectId
+          ? { projectId: String(currentRun.value.projectId) }
+          : {}),
+      },
     })
   }
 }
@@ -999,6 +1267,7 @@ async function handleProjectSelectorChange(value: number): Promise<void> {
   chatRun.reset()
   await loadConversations()
   await loadScopeConversations()
+  await loadProjectPapers()
   if (conversations.value.length > 0) {
     await selectConversation(conversations.value[0].id)
   }
@@ -1035,7 +1304,12 @@ async function handleCreate(): Promise<void> {
     activeId.value = conversation.id
     activeTitle.value = conversation.title
     selectedProfileId.value = conversation.effectiveModelProfileId ?? 0
+    stickToBottom.value = true
+    contextAttachments.value = []
     emit('select-conversation', conversation.id)
+    if (isPage.value) {
+      internalSidebarOpen.value = false
+    }
     await loadConversationsQuiet()
   } catch (error) {
     ElMessage.error(messageOf(error, '新建对话失败'))
@@ -1162,6 +1436,11 @@ function handleDeleteActive(): void {
   }
 }
 
+/** 右侧折叠框：引用 / 证据 / Agent / 术语可分别展开与收起 */
+function toggleSideSection(key: SideSectionKey): void {
+  sideSections.value[key] = !sideSections.value[key]
+}
+
 /** 抽屉展开为主窗口（不改变 URL、不卸载底层页面） */
 function handleExpandWindow(): void {
   assistant.expand()
@@ -1219,7 +1498,20 @@ function handleConversationCommand(conversation: ConversationItem, command: unkn
   }
 }
 
-function scrollToBottom(): void {
+/** 记录当前是否位于消息底部附近 */
+function updateStickToBottom(): void {
+  const el = chatBody.value
+  if (!el) {
+    return
+  }
+  stickToBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+}
+
+/** 仅当用户在底部（或强制滚动）时跟随新内容，避免打断查看历史消息 */
+function scrollToBottom(force = false): void {
+  if (!force && !stickToBottom.value) {
+    return
+  }
   void nextTick(() => {
     if (chatBody.value) {
       chatBody.value.scrollTop = chatBody.value.scrollHeight
@@ -1323,6 +1615,7 @@ watch(
       selectedProjectId.value = props.projectId
     }
     await loadScopeConversations()
+    await loadProjectPapers()
   },
 )
 
@@ -1440,11 +1733,55 @@ onMounted(async () => {
       'is-drawer': isDrawer,
       'is-window': mode === 'window',
       'is-page': mode === 'page',
-      'is-sidebar-collapsed': sidebarCollapsed,
-      'is-side-collapsed': sideCollapsed,
+      'is-sidebar-collapsed': !isPage && sidebarCollapsed,
+      'is-side-collapsed': !isPage && sideCollapsed,
+      'is-left-open': isPage && internalSidebarOpen,
+      'is-right-open': isPage && sideDrawerOpen,
     }"
   >
+    <div
+      v-if="isPage && (internalSidebarOpen || sideDrawerOpen)"
+      class="page-drawer-backdrop"
+      @click="closePageDrawers"
+    ></div>
     <aside v-if="!isDrawer" class="conversation-pane">
+      <template v-if="isPage">
+        <div class="drawer-head">
+          <span class="drawer-head-title">会话与科研资料</span>
+          <button
+            type="button"
+            class="header-icon-button"
+            title="关闭侧栏"
+            aria-label="关闭侧栏"
+            @click="internalSidebarOpen = false"
+          >
+            ×
+          </button>
+        </div>
+        <div class="sidebar-tabs" role="tablist" aria-label="科研助手侧栏">
+          <button
+            type="button"
+            role="tab"
+            class="sidebar-tab"
+            :class="{ 'is-active': sidebarTab === 'conversations' }"
+            :aria-selected="sidebarTab === 'conversations'"
+            @click="sidebarTab = 'conversations'"
+          >
+            会话历史
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="sidebar-tab"
+            :class="{ 'is-active': sidebarTab === 'materials' }"
+            :aria-selected="sidebarTab === 'materials'"
+            @click="sidebarTab = 'materials'"
+          >
+            科研资料
+          </button>
+        </div>
+      </template>
+      <div v-show="!isPage || sidebarTab === 'materials'" class="materials-pane">
       <div class="sidebar-scope">
         <span class="scope-label">项目 / 范围</span>
         <el-select
@@ -1485,7 +1822,12 @@ onMounted(async () => {
             </button>
           </li>
         </ul>
+        <p v-if="isPage" class="pane-hint">
+          知识库范围随当前项目自动关联；切换项目或论文后，新会话将使用新的资料范围。
+        </p>
       </div>
+      </div>
+      <div v-show="!isPage || sidebarTab === 'conversations'" class="conversations-pane">
       <div class="pane-header">
         <span class="pane-title">会话</span>
         <el-button size="small" type="primary" :loading="creating" @click="handleCreate">
@@ -1529,7 +1871,7 @@ onMounted(async () => {
             type="button"
             class="conversation-item"
             :class="{ 'is-active': conversation.id === activeId }"
-            @click="selectConversation(conversation.id)"
+            @click="handleSidebarSelect(conversation.id)"
           >
             <span class="conversation-line">
               <span class="conversation-title">{{ conversation.title || '未命名会话' }}</span>
@@ -1593,10 +1935,83 @@ onMounted(async () => {
           </span>
         </li>
       </ul>
+      </div>
     </aside>
 
     <main class="chat-pane">
-      <header class="chat-header">
+      <header v-if="isPage" class="page-topbar">
+        <div class="topbar-left">
+          <button
+            type="button"
+            class="topbar-icon-btn"
+            title="展开会话与科研资料"
+            aria-label="展开会话与科研资料"
+            @click="internalSidebarOpen = true"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+          </button>
+        </div>
+        <div class="topbar-center">
+          <span class="topbar-title" :title="activeTitle || '科研助手'">
+            {{ activeTitle || '科研助手' }}
+          </span>
+          <div class="topbar-model">
+            <ModelPicker
+              :model-value="selectedProfileId"
+              :profiles="modelProfiles"
+              :loading="loadingProfiles"
+              :demo-mode="demoMode"
+              :catalog="modelCatalog"
+              :status="modelStatus"
+              :error="modelStoreError"
+              placement="bottom-end"
+              @update:model-value="selectProfile"
+              @update:demo-mode="handleDemoModeChange"
+              @add="openProfileAdd"
+              @manage="router.push('/settings/ai')"
+              @set-default="handleSetDefaultModel"
+              @retry="loadModelProfiles"
+              @test="handleProfileTest"
+              @edit="handleProfileEdit"
+            />
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button
+            type="button"
+            class="topbar-pill-btn"
+            title="查看引用、证据与运行详情"
+            @click="openSideDrawer('citations')"
+          >
+            资料与引用
+          </button>
+          <el-dropdown trigger="click" placement="bottom-end" @command="handlePageMoreCommand">
+            <button type="button" class="topbar-icon-btn" title="更多操作" aria-label="更多操作">
+              ⋯
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="rename" :disabled="activeId === null">
+                  重命名会话
+                </el-dropdown-item>
+                <el-dropdown-item command="favorite" :disabled="activeId === null">
+                  {{ activeConversation?.isFavorite === 1 ? '取消收藏' : '收藏会话' }}
+                </el-dropdown-item>
+                <el-dropdown-item command="run-details" :disabled="activeId === null">
+                  查看运行详情
+                </el-dropdown-item>
+                <el-dropdown-item command="scope">查看资料范围</el-dropdown-item>
+                <el-dropdown-item command="delete" divided :disabled="activeId === null">
+                  删除会话
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
+      </header>
+      <header v-else class="chat-header">
         <div class="chat-header-title">
           <button
             v-if="!isDrawer"
@@ -1623,7 +2038,7 @@ onMounted(async () => {
                     ? '已绑定当前论文，可结合选中文本提问，回答会标注可跳转的证据。'
                     : '输入问题开始通用对话。'
                   : scopeMode === 'GENERAL'
-                    ? '未选择项目时为通用提问，不检索项目文献与知识。'
+                    ? '未选择项目时检索你的全部文献与已审核知识，也可直接通用提问。'
                     : '回答仅基于项目内已解析文献与已审核知识，并标注可跳转的证据。'
               }}
             </p>
@@ -1662,12 +2077,19 @@ onMounted(async () => {
           <template v-else-if="mode === 'window'">
             <el-button size="small" @click="handleCollapseWindow">收起回抽屉</el-button>
             <el-button size="small" @click="sideCollapsed = !sideCollapsed">
-              {{ sideCollapsed ? '展开引用' : '收起引用' }}
+              {{ sideCollapsed ? '展开右侧' : '收起右侧' }}
             </el-button>
             <button type="button" class="header-close-button" title="关闭" @click="handleCloseOverlay">
               ×
             </button>
           </template>
+          <el-button
+            v-else-if="mode === 'page'"
+            size="small"
+            @click="sideCollapsed = !sideCollapsed"
+          >
+            {{ sideCollapsed ? '展开右侧' : '收起右侧' }}
+          </el-button>
           <el-tooltip
             v-if="selectedProfileId !== 0"
             content="自有 Key 不扣平台积分，只记录 token 与预估费用"
@@ -1693,46 +2115,64 @@ onMounted(async () => {
         show-icon
       />
 
-      <div ref="chatBody" class="chat-body">
-        <el-empty
-          v-if="activeId === null"
-          :description="
-            isDrawer && hasPaperContext
-              ? '输入问题即可针对当前论文开始对话，系统会自动创建会话'
-              : scopeMode === 'GENERAL' && !isDrawer
-                ? '未选择项目，输入问题开始通用对话'
-                : '输入问题即可开始对话，系统会自动创建会话'
-          "
-          :image-size="72"
-        />
-        <div v-else-if="loadingMessages" class="chat-loading">
-          <LoadingSkeleton :rows="4" />
+      <div ref="chatBody" class="chat-body" :class="{ 'is-page-body': isPage }" @scroll="updateStickToBottom">
+        <div v-if="isPage && showWelcome" class="welcome">
+          <h2 class="welcome-title">今天想研究什么？</h2>
+          <p class="welcome-desc">连接项目文献、知识图谱与 AI 分析，帮助你探索科研问题。</p>
+          <div class="welcome-grid">
+            <button
+              v-for="item in QUICK_PROMPTS"
+              :key="item.title"
+              type="button"
+              class="welcome-card"
+              data-feature="assistant.welcome-prompt"
+              @click="useQuickPrompt(item.prompt)"
+            >
+              <span class="welcome-card-title">{{ item.title }}</span>
+              <span class="welcome-card-desc">{{ item.desc }}</span>
+            </button>
+          </div>
         </div>
-        <el-empty
-          v-else-if="messages.length === 0"
-          description="还没有消息，输入问题开始对话"
-          :image-size="72"
-        />
-        <div v-else class="message-list">
-          <MessageBubble
-            v-for="message in messages"
-            :key="message.id"
-            :message="message"
-            :content="displayContent(message)"
-            :citations="displayCitations(message)"
-            :glossary-hits="message.id === lastAssistantId ? restatedHits : []"
-            :claims="message.id === lastAssistantId ? claimsView : []"
-            :error-text="failureText(message)"
-            :feedback="feedbackMap[message.id] ?? null"
-            :is-last-assistant="message.id === lastAssistantId"
-            :streaming="isStreaming(message)"
-            :stage-label="stageLabel"
-            @regenerate="handleRegenerate"
-            @save="handleSave"
-            @jump="handleJump"
-            @feedback="handleFeedback"
+        <template v-else>
+          <div v-if="loadingMessages" class="chat-loading">
+            <LoadingSkeleton :rows="4" />
+          </div>
+          <el-empty
+            v-else-if="activeId === null"
+            :description="
+              isDrawer && hasPaperContext
+                ? '输入问题即可针对当前论文开始对话，系统会自动创建会话'
+                : scopeMode === 'GENERAL' && !isDrawer
+                  ? '未选择项目，将检索你的全部文献与知识；输入问题开始对话'
+                  : '输入问题即可开始对话，系统会自动创建会话'
+            "
+            :image-size="72"
           />
-        </div>
+          <el-empty
+            v-else-if="messages.length === 0"
+            description="还没有消息，输入问题开始对话"
+            :image-size="72"
+          />
+          <div v-else class="message-list" :class="{ 'is-page-column': isPage }">
+            <MessageBubble
+              v-for="message in messages"
+              :key="message.id"
+              :message="message"
+              :content="displayContent(message)"
+              :citations="displayCitations(message)"
+              :glossary-hits="message.id === lastAssistantId ? restatedHits : []"
+              :error-text="failureText(message)"
+              :feedback="feedbackMap[message.id] ?? null"
+              :is-last-assistant="message.id === lastAssistantId"
+              :streaming="isStreaming(message)"
+              :stage-label="stageLabel"
+              @regenerate="handleRegenerate"
+              @save="handleSave"
+              @jump="handleJump"
+              @feedback="handleFeedback"
+            />
+          </div>
+        </template>
       </div>
 
       <div v-if="waitingRunId !== null" class="confirm-bar">
@@ -1749,7 +2189,34 @@ onMounted(async () => {
         <span>响应较慢，可继续等待、点击「停止生成」，或切换模型后重试。</span>
       </div>
 
-      <div class="chat-input">
+      <div class="chat-input" :class="{ 'is-page-input': isPage }">
+        <div class="input-inner">
+        <div v-if="contextAttachments.length > 0" class="context-attachments">
+          <span
+            v-for="item in contextAttachments"
+            :key="item.key"
+            class="context-attachment-chip"
+            :title="item.sublabel"
+          >
+            <span class="context-attachment-type">{{ item.type === 'project' ? '项目' : '论文' }}</span>
+            <span class="context-attachment-label">{{ item.label }}</span>
+            <button
+              type="button"
+              class="context-attachment-remove"
+              aria-label="移除参考资料"
+              title="移除"
+              @click="removeAttachment(item.key)"
+            >
+              ×
+            </button>
+          </span>
+        </div>
+        <div v-if="isPage" class="context-hint">
+          <span class="context-hint-text" :title="contextHintText">{{ contextHintText }}</span>
+          <button type="button" class="context-hint-action" @click="openMaterialsDrawer">
+            调整范围
+          </button>
+        </div>
         <button
           v-if="isDrawer && selectionChipText"
           type="button"
@@ -1777,13 +2244,125 @@ onMounted(async () => {
               : activeId === null
                 ? '输入问题开始新的对话，系统会自动创建会话'
                 : scopeMode === 'GENERAL'
-                  ? '输入通用问题，不检索项目资料'
+                  ? '输入问题，检索你的全部文献与知识'
                   : '输入问题，例如：总结项目文献的核心方法'
           "
           @keydown.enter.exact.prevent="handleSend"
         />
         <div class="input-actions">
           <div class="input-actions-left">
+            <div v-if="contextPickerOpen" class="context-picker-backdrop" @click="contextPickerOpen = false"></div>
+            <div class="context-add-wrap">
+              <button
+                type="button"
+                class="context-add-btn"
+                title="添加论文或项目到本轮对话上下文"
+                aria-label="添加论文或项目"
+                data-feature="assistant.context-add"
+                @click.stop="toggleContextPicker"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </button>
+              <div v-if="contextPickerOpen" class="context-picker-popover" @click.stop>
+              <div class="context-picker">
+                <div class="context-picker-head">
+                  <span>添加参考资料</span>
+                  <span class="context-picker-count">已添加 {{ contextAttachments.length }} 项</span>
+                </div>
+                <div class="context-picker-tabs" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    class="context-picker-tab"
+                    :class="{ 'is-active': contextPickerTab === 'all' }"
+                    :aria-selected="contextPickerTab === 'all'"
+                    @click="contextPickerTab = 'all'"
+                  >
+                    全部
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    class="context-picker-tab"
+                    :class="{ 'is-active': contextPickerTab === 'project' }"
+                    :aria-selected="contextPickerTab === 'project'"
+                    @click="contextPickerTab = 'project'"
+                  >
+                    项目
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    class="context-picker-tab"
+                    :class="{ 'is-active': contextPickerTab === 'paper' }"
+                    :aria-selected="contextPickerTab === 'paper'"
+                    @click="contextPickerTab = 'paper'"
+                  >
+                    论文
+                  </button>
+                </div>
+                <el-input
+                  v-model="contextPickerKeyword"
+                  size="small"
+                  clearable
+                  placeholder="搜索项目或论文"
+                />
+                <div class="context-picker-list">
+                  <template v-if="contextPickerTab !== 'paper'">
+                    <p class="context-picker-section-title">项目（{{ pickerProjects.length }}）</p>
+                    <p v-if="pickerProjects.length === 0" class="context-picker-empty">
+                      暂无可添加的项目
+                    </p>
+                    <button
+                      v-for="project in pickerProjects"
+                      :key="`picker-project-${project.id}`"
+                      type="button"
+                      class="context-picker-item"
+                      :class="{ 'is-selected': attachmentSelected(`project-${project.id}`) }"
+                      @click="toggleProjectAttachment(project)"
+                    >
+                      <span class="context-picker-item-main">
+                        <span class="context-picker-item-title">{{ project.name }}</span>
+                        <span class="context-picker-item-sub">项目</span>
+                      </span>
+                      <span class="context-picker-item-action">
+                        {{ attachmentSelected(`project-${project.id}`) ? '已添加' : '添加' }}
+                      </span>
+                    </button>
+                  </template>
+                  <template v-if="contextPickerTab !== 'project'">
+                    <p class="context-picker-section-title">论文（{{ pickerPapers.length }}）</p>
+                    <p v-if="loadingGlobalPapers" class="context-picker-empty">正在加载论文…</p>
+                    <p v-else-if="pickerPapers.length === 0" class="context-picker-empty">
+                      暂无可添加的论文
+                    </p>
+                    <button
+                      v-for="paper in pickerPapers"
+                      :key="`picker-paper-${paper.id}`"
+                      type="button"
+                      class="context-picker-item"
+                      :class="{ 'is-selected': attachmentSelected(`paper-${paper.id}`) }"
+                      @click="togglePaperAttachment(paper)"
+                    >
+                      <span class="context-picker-item-main">
+                        <span class="context-picker-item-title">
+                          {{ paper.title || `文献 #${paper.id}` }}
+                        </span>
+                        <span class="context-picker-item-sub">
+                          {{ [paper.authors?.[0], paper.publicationYear].filter(Boolean).join(' · ') || `文献 #${paper.id}` }}
+                        </span>
+                      </span>
+                      <span class="context-picker-item-action">
+                        {{ attachmentSelected(`paper-${paper.id}`) ? '已添加' : '添加' }}
+                      </span>
+                    </button>
+                  </template>
+                </div>
+              </div>
+              </div>
+            </div>
             <ModelPicker
               :model-value="selectedProfileId"
               :profiles="modelProfiles"
@@ -1823,70 +2402,132 @@ onMounted(async () => {
             发送
           </el-button>
         </div>
+        </div>
       </div>
     </main>
 
     <aside v-if="!isDrawer" class="side-pane">
-      <div class="side-tabs">
+      <div v-if="isPage" class="drawer-head">
+        <span class="drawer-head-title">资料与运行详情</span>
         <button
           type="button"
-          class="side-tab"
-          :class="{ 'is-active': sideTab === 'citations' }"
-          @click="sideTab = 'citations'"
+          class="header-icon-button"
+          title="关闭资料抽屉"
+          aria-label="关闭资料抽屉"
+          @click="sideDrawerOpen = false"
         >
-          引用 {{ sideCitations.length }}
-        </button>
-        <button
-          type="button"
-          class="side-tab"
-          :class="{ 'is-active': sideTab === 'evidence' }"
-          data-feature="agent.graph-evidence"
-          @click="sideTab = 'evidence'"
-        >
-          证据 {{ evidenceCount }}
-        </button>
-        <button
-          type="button"
-          class="side-tab"
-          :class="{ 'is-active': sideTab === 'agent' }"
-          @click="sideTab = 'agent'"
-        >
-          Agent
-        </button>
-        <button
-          type="button"
-          class="side-tab"
-          :class="{ 'is-active': sideTab === 'glossary' }"
-          @click="sideTab = 'glossary'"
-        >
-          术语
+          ×
         </button>
       </div>
-      <div class="side-content">
-        <CitationPanel
-          v-if="sideTab === 'citations'"
-          :citations="sideCitations"
-          @jump="handleJump"
-        />
-        <AgentTracePanel
-          v-else-if="sideTab === 'agent'"
-          :status="traceStatus"
-          :stage="traceStage"
-          :tools="traceTools"
-          :planner="planView?.planner ?? ''"
-          :degraded="planView?.degraded ?? false"
-          :steps="planView?.steps ?? []"
-        />
-        <GraphEvidencePanel
-          v-else-if="sideTab === 'evidence'"
-          :evidence="evidenceView"
-          @open="handleEvidenceOpen"
-        />
-        <GlossaryPanel
-          v-else
-          :project-id="glossaryProjectId"
-          :restated="restatedHits"
-        />
+      <div class="side-sections">
+        <section class="side-section" :class="{ 'is-open': sideSections.citations }">
+          <button
+            type="button"
+            class="side-section-header"
+            :aria-expanded="sideSections.citations"
+            @click="toggleSideSection('citations')"
+          >
+            <span class="side-section-title">引用</span>
+            <span class="side-section-meta">{{ sideCitations.length }}</span>
+            <span class="side-section-arrow" aria-hidden="true">⌄</span>
+          </button>
+          <div v-show="sideSections.citations" class="side-section-body">
+            <CitationPanel :citations="sideCitations" @jump="handleJump" />
+          </div>
+        </section>
+        <section class="side-section" :class="{ 'is-open': sideSections.evidence }">
+          <button
+            type="button"
+            class="side-section-header"
+            data-feature="agent.graph-evidence"
+            :aria-expanded="sideSections.evidence"
+            @click="toggleSideSection('evidence')"
+          >
+            <span class="side-section-title">证据</span>
+            <span class="side-section-meta">{{ evidenceCount }}</span>
+            <span class="side-section-arrow" aria-hidden="true">⌄</span>
+          </button>
+          <div v-show="sideSections.evidence" class="side-section-body">
+            <GraphEvidencePanel :evidence="evidenceView" @open="handleEvidenceOpen" />
+          </div>
+        </section>
+        <section class="side-section" :class="{ 'is-open': sideSections.agent }">
+          <button
+            type="button"
+            class="side-section-header"
+            :aria-expanded="sideSections.agent"
+            @click="toggleSideSection('agent')"
+          >
+            <span class="side-section-title">Agent</span>
+            <span class="side-section-meta">{{ traceStatus ? traceStatus : '—' }}</span>
+            <span class="side-section-arrow" aria-hidden="true">⌄</span>
+          </button>
+          <div v-show="sideSections.agent" class="side-section-body">
+            <AgentTracePanel
+              :status="traceStatus"
+              :stage="traceStage"
+              :tools="traceTools"
+              :planner="planView?.planner ?? ''"
+              :degraded="planView?.degraded ?? false"
+              :steps="planView?.steps ?? []"
+            />
+          </div>
+        </section>
+        <section class="side-section" :class="{ 'is-open': sideSections.glossary }">
+          <button
+            type="button"
+            class="side-section-header"
+            :aria-expanded="sideSections.glossary"
+            @click="toggleSideSection('glossary')"
+          >
+            <span class="side-section-title">术语</span>
+            <span class="side-section-meta">{{ restatedHits.length }}</span>
+            <span class="side-section-arrow" aria-hidden="true">⌄</span>
+          </button>
+          <div v-show="sideSections.glossary" class="side-section-body">
+            <GlossaryPanel :project-id="glossaryProjectId" :restated="restatedHits" />
+          </div>
+        </section>
+        <section class="side-section" :class="{ 'is-open': sideSections.run }">
+          <button
+            type="button"
+            class="side-section-header"
+            :aria-expanded="sideSections.run"
+            @click="toggleSideSection('run')"
+          >
+            <span class="side-section-title">运行详情</span>
+            <span class="side-section-meta">{{ usageText ? '模型与用量' : '—' }}</span>
+            <span class="side-section-arrow" aria-hidden="true">⌄</span>
+          </button>
+          <div v-show="sideSections.run" class="side-section-body">
+            <dl class="run-detail">
+              <div class="run-row">
+                <dt>当前模型</dt>
+                <dd>{{ currentModelName }}</dd>
+              </div>
+              <div class="run-row">
+                <dt>调用模式</dt>
+                <dd>{{ demoMode ? '离线演示（不调用真实模型）' : '真实调用' }}</dd>
+              </div>
+              <div class="run-row">
+                <dt>用量与费用</dt>
+                <dd>{{ usageText || '暂无运行记录' }}</dd>
+              </div>
+              <div class="run-row">
+                <dt>运行耗时</dt>
+                <dd>{{ runDurationSeconds !== null ? `${runDurationSeconds} 秒` : '—' }}</dd>
+              </div>
+              <div class="run-row">
+                <dt>运行状态</dt>
+                <dd>{{ traceStatus || '—' }}</dd>
+              </div>
+              <div class="run-row">
+                <dt>资料范围</dt>
+                <dd>{{ contextHintText }}</dd>
+              </div>
+            </dl>
+          </div>
+        </section>
       </div>
     </aside>
 
@@ -2278,12 +2919,14 @@ onMounted(async () => {
 
 .chat-header-title {
   display: flex;
+  flex: 1;
   align-items: flex-start;
   gap: var(--space-2);
   min-width: 0;
 }
 
 .chat-title-block {
+  flex: 1;
   min-width: 0;
 }
 
@@ -2313,10 +2956,12 @@ onMounted(async () => {
 
 .chat-header-actions {
   display: flex;
+  flex: none;
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-2);
+  max-width: 55%;
 }
 
 .selection-chip {
@@ -2360,14 +3005,20 @@ onMounted(async () => {
 
 .chat-title {
   margin: 0;
+  overflow: hidden;
   font-size: var(--font-size-lg);
   color: var(--color-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-desc {
   margin: var(--space-1) 0 0;
+  overflow: hidden;
   font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-alert {
@@ -2484,38 +3135,752 @@ onMounted(async () => {
   border-left: 1px solid var(--color-border);
 }
 
-.side-tabs {
-  display: flex;
+.side-sections {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.side-section {
   border-bottom: 1px solid var(--color-border);
 }
 
-.side-tab {
-  flex: 1;
-  padding: var(--space-2) 0;
+.side-section-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
   font-size: var(--font-size-sm);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
+  text-align: left;
   cursor: pointer;
   background: none;
   border: none;
-  border-bottom: 2px solid transparent;
 }
 
-.side-tab.is-active {
+.side-section-header:hover {
+  background-color: var(--color-bg-page);
+}
+
+.side-section.is-open .side-section-header {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+}
+
+.side-section-title {
+  flex: none;
+}
+
+.side-section-meta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-section-arrow {
+  flex: none;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.side-section.is-open .side-section-arrow {
+  transform: rotate(180deg);
+}
+
+.side-section-body {
+  max-height: 50vh;
+  overflow-y: auto;
+  border-top: 1px solid var(--color-border);
+}
+
+/* ---------- 科研助手页面：参考 ChatGPT 的沉浸式居中对话布局 ---------- */
+.chat-workspace.is-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--color-bg-surface);
+  border: none;
+  border-radius: 0;
+}
+
+.is-page .chat-pane {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  background-color: var(--color-bg-surface);
+}
+
+.page-topbar {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  height: 52px;
+  padding: 0 var(--space-4);
+  background-color: var(--color-bg-surface);
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.topbar-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.topbar-title {
+  max-width: 320px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.topbar-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  font-size: var(--font-size-lg);
+  line-height: 1;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.topbar-icon-btn:hover {
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-subtle);
+}
+
+.topbar-icon-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.topbar-pill-btn {
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.topbar-pill-btn:hover {
   color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-light-5);
+}
+
+.topbar-model :deep(.model-trigger) {
+  max-width: 190px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: var(--font-size-xs);
+  border-color: var(--color-border);
+}
+
+/* 覆盖式抽屉：默认关闭，不挤压对话区 */
+.page-drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  background-color: rgba(18, 28, 24, 0.18);
+}
+
+.is-page .conversation-pane {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  width: 292px;
+  max-width: 86vw;
+  background-color: var(--color-bg-surface);
+  border-right: 1px solid var(--color-border);
+  box-shadow: var(--shadow-lg);
+  transform: translateX(-102%);
+  pointer-events: none;
+  transition: transform var(--duration-base) var(--ease-out);
+}
+
+.is-page.is-left-open .conversation-pane {
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+.is-page .side-pane {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  width: 360px;
+  max-width: 92vw;
+  overflow: hidden;
+  background-color: var(--color-bg-surface);
+  border-left: 1px solid var(--color-border);
+  box-shadow: var(--shadow-lg);
+  transform: translateX(102%);
+  pointer-events: none;
+  transition: transform var(--duration-base) var(--ease-out);
+}
+
+.is-page.is-right-open .side-pane {
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+.drawer-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.drawer-head-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+.sidebar-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.sidebar-tab {
+  flex: 1;
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.sidebar-tab.is-active {
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
   border-bottom-color: var(--color-primary);
 }
 
-.side-content {
+.materials-pane,
+.conversations-pane {
+  display: flex;
+  flex-direction: column;
+}
+
+.conversations-pane {
   flex: 1;
   min-height: 0;
 }
 
+.is-page .materials-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 中央消息区：居中限制宽度，仅消息列表滚动 */
+.is-page .chat-body {
+  padding: 20px var(--space-6) 12px;
+}
+
+.is-page .chat-body.is-page-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.message-list.is-page-column {
+  width: 100%;
+  max-width: 820px;
+  gap: 22px;
+  margin: 0 auto;
+}
+
+/* 新会话欢迎页 */
+.welcome {
+  width: 100%;
+  max-width: 820px;
+  padding: var(--space-4) 0;
+  margin: auto;
+  text-align: center;
+}
+
+.welcome-title {
+  margin: 0 0 var(--space-2);
+  font-family: var(--font-family-display);
+  font-size: 28px;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+}
+
+.welcome-desc {
+  margin: 0 0 var(--space-6);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.welcome-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  text-align: left;
+}
+
+.welcome-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.welcome-card:hover {
+  background-color: var(--color-bg-subtle);
+  border-color: var(--color-primary-light-5);
+}
+
+.welcome-card-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+.welcome-card-desc {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+/* 底部输入区：与消息列同宽居中 */
+.is-page .chat-input {
+  padding: 10px var(--space-6) 16px;
+  background-color: var(--color-bg-surface);
+  border-top: none;
+}
+
+.is-page .input-inner {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+.is-page .chat-input :deep(.el-textarea__inner) {
+  min-height: 76px !important;
+  padding: 12px 14px;
+  font-size: var(--font-size-base);
+  line-height: 1.6;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-xs);
+}
+
+.is-page .chat-input :deep(.el-textarea__inner:focus) {
+  border-color: var(--color-primary-light-5);
+  box-shadow: 0 0 0 2px var(--color-primary-soft);
+}
+
+.context-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: 8px;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.context-hint-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-hint-action {
+  flex: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: var(--font-size-2xs);
+  color: var(--color-primary);
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.context-hint-action:hover {
+  text-decoration: underline;
+}
+
+/* 输入框「+」添加论文/项目到本轮上下文 */
+.context-add-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.context-add-btn:hover {
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-light-5);
+}
+
+.context-add-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.context-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.context-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 260px;
+  padding: 2px 6px 2px 8px;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-secondary);
+  background-color: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-light-7);
+  border-radius: var(--radius-pill);
+}
+
+.context-attachment-type {
+  flex: none;
+  color: var(--color-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.context-attachment-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-attachment-remove {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+}
+
+.context-attachment-remove:hover {
+  color: var(--color-danger);
+  background-color: var(--color-bg-surface);
+}
+
+.context-add-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.context-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2998;
+}
+
+.context-picker-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 0;
+  z-index: 3000;
+  width: 380px;
+  max-width: min(380px, calc(100vw - 48px));
+  max-height: min(460px, calc(100vh - 160px));
+  padding: var(--space-3);
+  overflow-y: auto;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+.context-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.context-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+.context-picker-count {
+  font-size: var(--font-size-2xs);
+  font-weight: 400;
+  color: var(--color-text-tertiary);
+}
+
+.context-picker-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background-color: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+}
+
+.context-picker-tab {
+  flex: 1;
+  padding: 4px 8px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+}
+
+.context-picker-tab.is-active {
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.context-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.context-picker-section-title {
+  margin: 4px 0 2px;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.context-picker-empty {
+  margin: 0;
+  padding: var(--space-3) 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  text-align: center;
+}
+
+.context-picker-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 6px 8px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+}
+
+.context-picker-item:hover {
+  background-color: var(--color-bg-subtle);
+}
+
+.context-picker-item.is-selected {
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-light-7);
+}
+
+.context-picker-item-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.context-picker-item-title {
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-picker-item-sub {
+  overflow: hidden;
+  font-size: 10px;
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-picker-item-action {
+  flex: none;
+  font-size: var(--font-size-2xs);
+  color: var(--color-primary);
+}
+
+/* 右侧运行详情 */
+.run-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  margin: 0;
+}
+
+.run-row {
+  display: flex;
+  gap: var(--space-3);
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+}
+
+.run-row dt {
+  flex: none;
+  width: 72px;
+  color: var(--color-text-tertiary);
+}
+
+.run-row dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-text-primary);
+  word-break: break-word;
+}
+
 @media (max-width: 1080px) {
   .chat-workspace:not(.is-drawer) {
-    grid-template-columns: 210px minmax(0, 1fr);
+    grid-template-columns: 210px minmax(0, 1fr) 250px;
   }
 
-  .chat-workspace:not(.is-drawer) .side-pane {
+  .chat-workspace:not(.is-drawer).is-sidebar-collapsed {
+    grid-template-columns: 0 minmax(0, 1fr) 250px;
+  }
+
+  .chat-workspace:not(.is-drawer).is-side-collapsed {
+    grid-template-columns: 210px minmax(0, 1fr) 0;
+  }
+
+  .chat-workspace:not(.is-drawer).is-sidebar-collapsed.is-side-collapsed {
+    grid-template-columns: 0 minmax(0, 1fr) 0;
+  }
+}
+
+@media (max-width: 900px) {
+  .welcome-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .is-page .chat-body {
+    padding: 16px var(--space-4) 10px;
+  }
+
+  .is-page .chat-input {
+    padding: 8px var(--space-4) 12px;
+  }
+
+  .is-page .conversation-pane {
+    width: min(300px, 88vw);
+  }
+
+  .is-page .side-pane {
+    width: min(360px, 92vw);
+  }
+
+  .topbar-model {
     display: none;
   }
 }

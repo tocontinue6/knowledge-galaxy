@@ -25,7 +25,7 @@ class AgentPlanCoordinatorTest {
     private final ModelAgentPlanner modelPlanner = mock(ModelAgentPlanner.class);
     private final PlannerProperties properties = new PlannerProperties();
     private final ToolRegistry toolRegistry = new ToolRegistry(null, null, null, null, null, null,
-            new GraphToolset(null, null, null, null, null), null, null);
+            new GraphToolset(null, null, null, null, null), null, null, null);
     private final AgentPlanCoordinator coordinator = new AgentPlanCoordinator(rulePlanner,
             modelPlanner, new ToolPlanValidator(), toolRegistry, properties);
     private final ModelClient client = mock(ModelClient.class);

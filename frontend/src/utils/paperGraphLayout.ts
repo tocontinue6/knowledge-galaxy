@@ -1,8 +1,9 @@
 /**
  * 单篇论文知识图谱层级视图布局：
- * 中心论文固定居中，四个一级板块分列左右两侧；板块下知识按“向外 + 向下”生长，
+ * 中心论文固定居中，四个一级板块分列左右两侧并各自围绕中心论文垂直居中，
+ * 保证左右两侧整体视觉对称；板块下知识按“向外 + 向下”生长，
  * 每个节点与标题占位使用固定包围盒，兄弟子树按包围盒高度依次排布，避免节点与标题重叠。
- * 展开某个分支时仅在该板块附近扩展；同一侧下方板块仅在发生垂直碰撞时顺延。
+ * 展开某个分支时仅在该板块附近扩展；同一侧下方板块依次顺延，不产生垂直重叠。
  */
 import type { PaperGraphNodeItem } from '@/types/paperGraph'
 import {
@@ -66,7 +67,7 @@ interface BoardPlacement {
   node: PaperGraphNodeItem
   key: PaperGraphBoardKey
   side: 'left' | 'right'
-  preferredY: number
+  order: number
 }
 
 const ROOT_SIZE: NodeSize = { width: 300, height: 124 }
@@ -79,7 +80,6 @@ const KNOWLEDGE_SIZES: NodeSize[] = [
 const MORE_SIZE: NodeSize = { width: 148, height: 32 }
 
 const BOARD_OFFSET_X = 288
-const BOARD_OFFSET_Y = 176
 const HORIZONTAL_GAP = 36
 const PARENT_CHILD_GAP = 22
 const SIBLING_GAP = 14
@@ -310,23 +310,26 @@ export function buildPaperGraphLayout(
       node,
       key,
       side: leftSide ? 'left' : 'right',
-      preferredY: order < 2 ? -BOARD_OFFSET_Y : BOARD_OFFSET_Y,
+      order,
     })
   }
 
   for (const side of ['left', 'right'] as const) {
     const sideBoards = boardPlacements
       .filter((board) => board.side === side)
-      .sort((left, right) => left.preferredY - right.preferredY)
-    let previousBottom = Number.NEGATIVE_INFINITY
+      .sort((left, right) => left.order - right.order)
+    const blocks = sideBoards.map((board) => ({
+      board,
+      blockHeight: Math.max(BOARD_SIZE.height, boardColumnHeight(board.node)),
+    }))
+    // 同一侧板块整体围绕中心论文（y = 0）垂直居中，左右两侧高度不同也保持上下对称
+    const totalHeight =
+      blocks.reduce((sum, block) => sum + block.blockHeight, 0) +
+      BLOCK_GAP * Math.max(blocks.length - 1, 0)
+    let blockTop = -totalHeight / 2
     const direction = side === 'left' ? -1 : 1
-    for (const board of sideBoards) {
+    for (const { board, blockHeight } of blocks) {
       const columnHeight = boardColumnHeight(board.node)
-      const blockHeight = Math.max(BOARD_SIZE.height, columnHeight)
-      let blockTop = board.preferredY - blockHeight / 2
-      if (previousBottom !== Number.NEGATIVE_INFINITY) {
-        blockTop = Math.max(blockTop, previousBottom + BLOCK_GAP)
-      }
       const boardX = side === 'left' ? -BOARD_OFFSET_X : BOARD_OFFSET_X
       const centerY = blockTop + blockHeight / 2
       rawNodes.push(buildNodeEntry(board.node, 0, boardX, centerY, side, board.key))
@@ -353,7 +356,7 @@ export function buildPaperGraphLayout(
           boardKey: board.key,
         })
       }
-      previousBottom = blockTop + blockHeight
+      blockTop += blockHeight + BLOCK_GAP
     }
   }
 

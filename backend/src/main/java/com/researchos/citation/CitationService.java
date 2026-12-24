@@ -10,6 +10,7 @@ import com.researchos.knowledge.KnowledgeSource;
 import com.researchos.knowledge.mapper.KnowledgeSourceMapper;
 import com.researchos.literature.Paper;
 import com.researchos.literature.PaperChunk;
+import com.researchos.literature.PaperService;
 import com.researchos.literature.ProjectPaper;
 import com.researchos.literature.mapper.PaperChunkMapper;
 import com.researchos.literature.mapper.PaperMapper;
@@ -49,16 +50,19 @@ public class CitationService {
     private final ProjectPaperMapper projectPaperMapper;
     private final KnowledgeRelationMapper relationMapper;
     private final KnowledgeSourceMapper sourceMapper;
+    private final PaperService paperService;
 
     public CitationService(CitationMapper citationMapper, PaperChunkMapper paperChunkMapper,
                            PaperMapper paperMapper, ProjectPaperMapper projectPaperMapper,
-                           KnowledgeRelationMapper relationMapper, KnowledgeSourceMapper sourceMapper) {
+                           KnowledgeRelationMapper relationMapper, KnowledgeSourceMapper sourceMapper,
+                           PaperService paperService) {
         this.citationMapper = citationMapper;
         this.paperChunkMapper = paperChunkMapper;
         this.paperMapper = paperMapper;
         this.projectPaperMapper = projectPaperMapper;
         this.relationMapper = relationMapper;
         this.sourceMapper = sourceMapper;
+        this.paperService = paperService;
     }
 
     /**
@@ -75,6 +79,18 @@ public class CitationService {
      * 用于未归属项目论文会话；项目会话仍按项目归属校验，paperIdScope 不放开跨项目引用。
      */
     public List<CitationResponse> validateAndSave(Long messageId, Long projectId, Long paperIdScope,
+                                                  List<ModelCitation> modelCitations,
+                                                  List<RetrievalItem> retrievalItems) {
+        return validateAndSave(messageId, projectId, paperIdScope, null, null, modelCitations,
+                retrievalItems);
+    }
+
+    /**
+     * 全局对话引用校验：projectId 与 paperIdScope 均为空时，按当前用户可访问文献校验，
+     * 引用只能落在本人创建或关联到本人项目的文献上。
+     */
+    public List<CitationResponse> validateAndSave(Long messageId, Long projectId, Long paperIdScope,
+                                                  Long userId, String roleCode,
                                                   List<ModelCitation> modelCitations,
                                                   List<RetrievalItem> retrievalItems) {
         Map<Long, Double> scoreByChunk = new HashMap<>();
@@ -96,8 +112,9 @@ public class CitationService {
                 if (!seen.add("CHUNK:" + citation.chunkId())) {
                     continue;
                 }
-                Validated result = validateOne(projectId, paperIdScope, citation.chunkId(),
-                        citation.quote(), scoreByChunk.getOrDefault(citation.chunkId(), 0d));
+                Validated result = validateOne(projectId, paperIdScope, userId, roleCode,
+                        citation.chunkId(), citation.quote(),
+                        scoreByChunk.getOrDefault(citation.chunkId(), 0d));
                 if (result != null) {
                     validated.add(result);
                 }
@@ -113,7 +130,7 @@ public class CitationService {
         }
 
         if (validated.isEmpty()) {
-            validated = fallback(projectId, paperIdScope, chunkItems);
+            validated = fallback(projectId, paperIdScope, userId, roleCode, chunkItems);
         }
         if (validated.isEmpty()) {
             return List.of();
@@ -157,7 +174,7 @@ public class CitationService {
             return null;
         }
         PaperChunk chunk = chunks.get(0);
-        Validated validated = validateOne(projectId, paperIdScope, chunk.getId(),
+        Validated validated = validateOne(projectId, paperIdScope, null, null, chunk.getId(),
                 truncate(chunk.getChunkText(), 160), 1d);
         return validated == null ? null : persist(messageId, validated);
     }
@@ -200,7 +217,7 @@ public class CitationService {
             return null;
         }
         PaperChunk chunk = chunks.get(0);
-        Validated validated = validateOne(projectId, paperIdScope, chunk.getId(),
+        Validated validated = validateOne(projectId, paperIdScope, null, null, chunk.getId(),
                 truncate(chunk.getChunkText(), 160), 1d);
         return validated == null ? null : persist(messageId, validated);
     }
@@ -222,7 +239,8 @@ public class CitationService {
         return result;
     }
 
-    private List<Validated> fallback(Long projectId, Long paperIdScope, List<RetrievalItem> chunkItems) {
+    private List<Validated> fallback(Long projectId, Long paperIdScope, Long userId, String roleCode,
+                                     List<RetrievalItem> chunkItems) {
         List<Validated> result = new ArrayList<>();
         Set<Long> fallbackSeen = new HashSet<>();
         for (RetrievalItem item : chunkItems) {
@@ -236,8 +254,8 @@ public class CitationService {
             if (chunk == null || chunk.getChunkText() == null) {
                 continue;
             }
-            Validated validated = validateOne(projectId, paperIdScope, item.chunkId(),
-                    truncate(chunk.getChunkText(), 160), item.score());
+            Validated validated = validateOne(projectId, paperIdScope, userId, roleCode,
+                    item.chunkId(), truncate(chunk.getChunkText(), 160), item.score());
             if (validated != null) {
                 result.add(validated);
             }
@@ -245,14 +263,14 @@ public class CitationService {
         return result;
     }
 
-    private Validated validateOne(Long projectId, Long paperIdScope, Long chunkId, String quote,
-                                  double score) {
+    private Validated validateOne(Long projectId, Long paperIdScope, Long userId, String roleCode,
+                                  Long chunkId, String quote, double score) {
         PaperChunk chunk = paperChunkMapper.selectById(chunkId);
         if (chunk == null || (chunk.getDeleted() != null && chunk.getDeleted() != 0L)) {
             return null;
         }
         Long paperId = chunk.getPaperId();
-        if (paperId == null || !paperAllowed(projectId, paperIdScope, paperId)) {
+        if (paperId == null || !paperAllowed(projectId, paperIdScope, userId, roleCode, paperId)) {
             return null;
         }
         Paper paper = paperMapper.selectById(paperId);
@@ -359,12 +377,16 @@ public class CitationService {
         return text != null && !text.isBlank() && normalize(text).contains(normalizedQuote);
     }
 
-    /** 项目会话按项目归属校验；独立论文会话仅允许绑定的单篇文献 */
-    private boolean paperAllowed(Long projectId, Long paperIdScope, Long paperId) {
+    /** 项目会话按项目归属校验；独立论文会话仅允许绑定文献；全局对话按用户可访问文献校验 */
+    private boolean paperAllowed(Long projectId, Long paperIdScope, Long userId, String roleCode,
+                                 Long paperId) {
         if (projectId != null) {
             return paperInProject(paperId, projectId);
         }
-        return paperIdScope != null && paperIdScope.equals(paperId);
+        if (paperIdScope != null) {
+            return paperIdScope.equals(paperId);
+        }
+        return userId != null && paperService.canAccess(paperId, userId, roleCode);
     }
 
     private boolean paperInProject(Long paperId, Long projectId) {

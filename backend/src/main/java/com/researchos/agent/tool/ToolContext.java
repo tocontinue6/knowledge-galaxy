@@ -31,6 +31,8 @@ public class ToolContext {
     private List<Paper> papers = List.of();
     private List<KnowledgeItem> knowledgeItems = List.of();
     private List<EvidenceItem> evidenceItems = List.of();
+    /** 全局对话（未绑定项目/论文）时当前用户可访问数据的概览文本，供回答数量/清单类问题 */
+    private String userOverview = "";
     private boolean toolBudgetExhausted;
 
     public ToolContext(Long runId, Long projectId, Long userId, String roleCode, String query) {
@@ -130,6 +132,18 @@ public class ToolContext {
             }
         }
         evidenceItems = List.copyOf(merged);
+    }
+
+    public String getUserOverview() {
+        return userOverview;
+    }
+
+    public void setUserOverview(String userOverview) {
+        this.userOverview = userOverview == null ? "" : userOverview;
+    }
+
+    public boolean hasUserOverview() {
+        return userOverview != null && !userOverview.isBlank();
     }
 
     public void setToolBudgetExhausted(boolean toolBudgetExhausted) {

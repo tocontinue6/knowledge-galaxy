@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { downloadProjectFile, fetchProjectFiles, moveFile, removeFile, retryFile } from '@/api/file'
 import { fetchFolders } from '@/api/folder'
-import { fetchMetadataOnlyPapers, fetchPaperByFile, unlinkProjectPaper } from '@/api/paper'
+import { fetchMetadataOnlyPapers, fetchPaperByFile, fetchProjectPapers, unlinkProjectPaper } from '@/api/paper'
 import { fetchProject } from '@/api/project'
 import { isApiError, ResultCode } from '@/request/error'
 import { usePagination } from '@/composables/usePagination'
@@ -25,7 +25,7 @@ import IdentifierImportDialog from '@/components/import/IdentifierImportDialog.v
 import ZoteroImportDialog from '@/components/import/ZoteroImportDialog.vue'
 import ReferencePaperDialog from '@/components/reference/ReferencePaperDialog.vue'
 import type { IdentifierImportResult } from '@/types/literature-extra'
-import type { ProjectPaperItem } from '@/types/paper'
+import type { PaperReadingStatus, ProjectPaperItem } from '@/types/paper'
 
 const route = useRoute()
 const router = useRouter()
@@ -55,6 +55,59 @@ const downloadingReferenceFileId = ref<number | null>(null)
 const { pageNum, pageSize, total, applyPage } = usePagination()
 
 const projectId = computed(() => Number(route.params.id ?? 0))
+
+/** 支持从科研工作台「待阅读文献」带 readingStatus 进入，自动按阅读状态筛选项目文献 */
+const readingFilter = computed<PaperReadingStatus | ''>(() => {
+  const value = route.query.readingStatus
+  return value === 'UNREAD' || value === 'READING' || value === 'READ' ? value : ''
+})
+const readingFilterLabel = computed(() => {
+  switch (readingFilter.value) {
+    case 'UNREAD':
+      return '待阅读文献'
+    case 'READING':
+      return '阅读中文献'
+    case 'READ':
+      return '已完成阅读文献'
+    default:
+      return ''
+  }
+})
+const filteredPapers = ref<ProjectPaperItem[]>([])
+
+async function loadFilteredPapers(): Promise<void> {
+  if (!readingFilter.value) {
+    filteredPapers.value = []
+    return
+  }
+  try {
+    const result = await fetchProjectPapers(projectId.value, {
+      readingStatus: readingFilter.value,
+      pageNum: 1,
+      pageSize: 100,
+    })
+    filteredPapers.value = result.records
+  } catch {
+    filteredPapers.value = []
+  }
+}
+
+function clearReadingFilter(): void {
+  void router.replace({ name: 'project-literature', params: { id: projectId.value } })
+}
+
+/** 打开筛选出的项目文献：解析完成后进入阅读器并携带阅读状态上下文 */
+function openFilteredPaper(paper: ProjectPaperItem): void {
+  if (paper.parseStatus !== 'COMPLETED') {
+    ElMessage.warning('文献解析完成后才能阅读')
+    return
+  }
+  void router.push({
+    name: 'literature-read',
+    params: { paperId: paper.paperId },
+    query: { projectId: String(projectId.value), readingStatus: paper.readingStatus },
+  })
+}
 /** 项目名称用作根目录展示名，加载完成前回落到“根目录” */
 const projectName = ref('')
 const rootFolderName = computed(() => projectName.value || ROOT_FOLDER_NAME)
@@ -161,10 +214,19 @@ watch(keyword, () => {
   }, 300)
 })
 
+watch(() => route.query.readingStatus, () => {
+  void loadFilteredPapers()
+})
+
 onMounted(() => {
   void loadProjectName()
   void loadFolders()
   void loadFiles()
+  void loadFilteredPapers()
+  // 从科研工作台「导入文献」快捷操作进入时自动打开本地导入弹窗
+  if (route.query.import === '1') {
+    uploadVisible.value = true
+  }
 })
 
 onBeforeUnmount(() => window.clearTimeout(keywordTimer))
@@ -505,6 +567,26 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
             placeholder="搜索当前目录下的文件名"
             clearable
           />
+        </div>
+
+        <div v-if="readingFilter" class="reading-filter-panel" data-feature="project.files.reading-filter">
+          <div class="reading-filter-head">
+            <span class="reading-filter-title">{{ readingFilterLabel }}（{{ filteredPapers.length }} 篇）</span>
+            <button type="button" class="reading-filter-clear" @click="clearReadingFilter">清除筛选</button>
+          </div>
+          <p v-if="filteredPapers.length === 0" class="reading-filter-empty">当前筛选条件下暂无文献</p>
+          <ul v-else class="reading-filter-list">
+            <li v-for="paper in filteredPapers" :key="paper.paperId">
+              <button type="button" class="reading-filter-item" @click="openFilteredPaper(paper)">
+                <span class="reading-filter-item-title">{{ paper.title }}</span>
+                <span class="reading-filter-item-meta">
+                  {{ paper.authors.length ? paper.authors.slice(0, 3).join('、') : '未知作者' }}
+                  <template v-if="paper.publicationYear"> · {{ paper.publicationYear }}</template>
+                </span>
+                <span class="reading-filter-item-action">阅读 →</span>
+              </button>
+            </li>
+          </ul>
         </div>
 
         <StateWrapper :loading="loading" :error="errorMessage" :empty="isEmpty" @retry="loadFiles">
@@ -977,6 +1059,106 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
   color: var(--color-text-primary);
   background-color: var(--color-bg-page);
   border-color: var(--color-border);
+}
+
+.reading-filter-panel {
+  padding: var(--space-3);
+  margin-bottom: var(--space-4);
+  background-color: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-light-7);
+  border-radius: var(--radius-md);
+}
+
+.reading-filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.reading-filter-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+.reading-filter-clear {
+  padding: 2px var(--space-2);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.reading-filter-clear:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary-light-5);
+}
+
+.reading-filter-empty {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.reading-filter-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 220px;
+  padding: 0;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.reading-filter-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+
+.reading-filter-item:hover {
+  border-color: var(--color-primary-light-5);
+}
+
+.reading-filter-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reading-filter-item-meta {
+  flex: none;
+  max-width: 220px;
+  overflow: hidden;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reading-filter-item-action {
+  flex: none;
+  font-size: var(--font-size-xs);
+  color: var(--color-primary);
 }
 
 .metadata-panel {

@@ -30,6 +30,7 @@ type IconName =
   | 'more'
   | 'flag'
   | 'trash'
+  | 'workflow'
 
 const props = defineProps<{ name: IconName; size?: number }>()
 
@@ -61,6 +62,7 @@ const PATHS: Record<IconName, string[]> = {
   more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
   flag: ['M12 4l9 16H3z', 'M12 10v4', 'M12 17h.01'],
   trash: ['M4 7h16', 'M9 7V5h6v2', 'M6 7l1 13h10l1-13', 'M10 11v6', 'M14 11v6'],
+  workflow: ['M3 4h7v7H3z', 'M14 13h7v7h-7z', 'M7 11v4a2 2 0 0 0 2 2h5'],
 }
 
 const paths = computed(() => PATHS[props.name] ?? [])

@@ -133,14 +133,9 @@ public class AgentOrchestrator {
             publish(runId, "agent_status", map("stage", "PLANNING", "label", "理解问题"));
 
             RunContext runContext = parseContext(run);
-            // 通用会话（无项目无论文）没有可检索资料；独立论文会话按绑定文献走单篇检索
-            boolean paperScoped = run.getProjectId() == null
-                    && runContext != null && runContext.paperId() != null;
-            if (run.getProjectId() == null && !paperScoped) {
-                streamAnswer(run, message.getId(), INSUFFICIENT_ANSWER);
-                complete(run, message);
-                return;
-            }
+            // 全局对话（无项目无论文）检索当前用户可访问的全部文献与知识；独立论文会话按绑定文献走单篇检索
+            boolean globalScope = run.getProjectId() == null
+                    && (runContext == null || runContext.paperId() == null);
 
             Restatement restatement = restateGlossary(run);
             if (agentRunService.isCancelled(runId)) {
@@ -156,6 +151,10 @@ public class AgentOrchestrator {
                     run.getUserId(), roleCode, run.getInputText());
             Map<String, Object> trace = new LinkedHashMap<>();
             runTools(run, context, restatement, execution, trace);
+            if (!context.hasUserOverview()) {
+                // 保证项目/全局/单篇对话始终带有范围数据概览，避免数量/清单类问题被误判为资料不足
+                executeTool(run, context, "get_project_context", Map.of());
+            }
             if (agentRunService.isCancelled(runId)) {
                 return;
             }
@@ -171,7 +170,7 @@ public class AgentOrchestrator {
             }
 
             List<RetrievalItem> items = context.getRetrievalItems();
-            if (bundle.isEmpty()) {
+            if (bundle.isEmpty() && !context.hasUserOverview()) {
                 streamAnswer(run, message.getId(), INSUFFICIENT_ANSWER);
                 complete(run, message);
                 return;
@@ -223,7 +222,8 @@ public class AgentOrchestrator {
             publish(runId, "agent_status", map("stage", "VALIDATING", "label", "校验引用"));
             List<CitationResponse> citations = new ArrayList<>(citationService.validateAndSave(
                     message.getId(), run.getProjectId(),
-                    runContext == null ? null : runContext.paperId(), qa.citations(), items));
+                    runContext == null ? null : runContext.paperId(), run.getUserId(), roleCode,
+                    qa.citations(), items));
             ensureSelectionCitation(run, message.getId(), runContext, citations);
             for (CitationResponse citation : citations) {
                 publish(runId, "citation", map(
@@ -551,11 +551,15 @@ public class AgentOrchestrator {
         if (annotationBlock != null && !annotationBlock.isBlank()) {
             prompt.append("\n\n").append(annotationBlock);
         }
+        String overview = context.getUserOverview();
+        if (overview != null && !overview.isBlank()) {
+            prompt.append("\n\n").append(overview);
+        }
         String evidence = bundle.context().isBlank() ? context.getRetrievalContext() : bundle.context();
         prompt.append("\n\n可用证据（[n]=原文/知识，[R]=关系，[E]=关系证据；"
                         + "[序号] 仅为本次编号，不是 chunkId）：\n")
                 .append(evidence);
-        if (bundle.insufficient()) {
+        if (bundle.insufficient() && (overview == null || overview.isBlank())) {
             prompt.append("\n\n证据不足约束：本次没有可引用的原文分块或相关度过低。"
                     + "不得给出确定结论，不得用领域常识补充；只能陈述已审核知识或关系线索，"
                     + "并明确说明缺少原文依据。");

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { ChatMessage, CitationItem, ClaimItem, GlossaryHit } from '@/types/assistant'
+import type { ChatMessage, CitationItem, GlossaryHit } from '@/types/assistant'
 import type { FeedbackRating } from '@/types/feedback'
+import { renderMarkdown } from '@/utils/markdown'
 
 interface Props {
   message: ChatMessage
@@ -10,8 +11,6 @@ interface Props {
   citations: CitationItem[]
   /** 本次回答中被重述的项目术语，空数组表示没有命中 */
   glossaryHits?: GlossaryHit[]
-  /** 结论依据：FACT / SYNTHESIS / INFERENCE */
-  claims?: ClaimItem[]
   /** 运行失败的可读原因与建议，优先于通用失败文案 */
   errorText?: string
   /** 当前用户对该回答的评价 */
@@ -23,7 +22,6 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   glossaryHits: () => [],
-  claims: () => [],
   feedback: null,
 })
 
@@ -61,23 +59,15 @@ const modeLabel = computed(() => {
   return offlineMessage.value ? '离线演示' : '真实调用'
 })
 
+const renderedContent = computed(() => (isAssistant() ? renderMarkdown(props.content) : ''))
+
 function canAct(): boolean {
   return isAssistant() && !props.streaming && props.content.trim().length > 0
     && props.message.status !== 'FAILED'
 }
 
 function formatTime(value: string): string {
-  return value ? value.replace('T', ' ').slice(0, 16) : ''
-}
-
-const CLAIM_KIND_TEXT: Record<string, string> = {
-  FACT: '原文事实',
-  SYNTHESIS: '跨证据归纳',
-  INFERENCE: 'AI 推断',
-}
-
-function claimKindText(kind: string): string {
-  return CLAIM_KIND_TEXT[kind] ?? '归纳'
+  return value ? value.replace('T', ' ').slice(11, 16) : ''
 }
 
 async function copyAnswer(): Promise<void> {
@@ -107,7 +97,12 @@ async function copyAnswer(): Promise<void> {
 
     <div class="message-body">
       <template v-if="content">
-        <p class="message-text">{{ content }}</p>
+        <div
+          v-if="isAssistant()"
+          class="message-markdown"
+          v-html="renderedContent"
+        ></div>
+        <p v-else class="message-text">{{ content }}</p>
       </template>
       <p v-else-if="streaming" class="message-hint">
         {{ stageLabel ? `正在${stageLabel}…` : '正在生成…' }}
@@ -137,52 +132,86 @@ async function copyAnswer(): Promise<void> {
       </el-popover>
     </div>
 
-    <div v-if="isAssistant() && claims.length > 0" class="message-claims" data-feature="agent.claim-kind">
-      <span class="claims-label">结论依据</span>
-      <ul class="claims-list">
-        <li v-for="(claim, index) in claims" :key="index" class="claim-item">
-          <span class="claim-kind" :class="`claim-kind--${claim.kind.toLowerCase()}`">
-            {{ claimKindText(claim.kind) }}
-          </span>
-          <span class="claim-text">{{ claim.text }}</span>
-          <span v-if="claim.downgraded" class="claim-note">已降级为归纳</span>
-        </li>
-      </ul>
-    </div>
-
     <div v-if="isAssistant() && citations.length > 0" class="message-citations">
       <button
         v-for="citation in citations"
         :key="citation.id"
         type="button"
         class="citation-chip"
+        :title="citation.evidenceText || '点击定位到原文页码'"
         @click="emit('jump', citation)"
       >
-        {{ citation.paperTitle || `文献 #${citation.paperId}` }} · 第 {{ citation.pageNumber }} 页
+        {{ citation.evidenceType === 'RELATION'
+          ? `关系 #${citation.relationId ?? '-'}`
+          : `${citation.paperTitle || `文献 #${citation.paperId}`} · 第 ${citation.pageNumber ?? '-'} 页` }}
       </button>
     </div>
 
     <footer v-if="isAssistant() && canAct()" class="message-actions">
-      <el-button v-if="isLastAssistant && message.status !== 'SUPERSEDED'" link type="primary" @click="emit('regenerate', message)">
-        重新生成
-      </el-button>
-      <el-button link type="primary" @click="copyAnswer">复制</el-button>
-      <el-button link type="primary" @click="emit('save', message)">保存为知识</el-button>
+      <button
+        v-if="isLastAssistant && message.status !== 'SUPERSEDED'"
+        type="button"
+        class="action-icon-btn"
+        title="重新生成"
+        aria-label="重新生成"
+        @click="emit('regenerate', message)"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 11a8 8 0 1 0-2.3 5.7" />
+          <path d="M20 4v7h-7" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="action-icon-btn"
+        title="复制"
+        aria-label="复制"
+        @click="copyAnswer"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="11" height="11" rx="2" />
+          <path d="M5 15V5a2 2 0 0 1 2-2h10" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="action-icon-btn"
+        title="保存为知识"
+        aria-label="保存为知识"
+        @click="emit('save', message)"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 1-2-2z" />
+          <path d="M12 8v6M9 11h6" />
+        </svg>
+      </button>
       <span class="message-feedback" :data-feature="'feedback.answer'">
-        <el-button
-          link
-          :type="feedback === 'GOOD' ? 'primary' : 'default'"
+        <button
+          type="button"
+          class="action-icon-btn"
+          :class="{ 'is-good': feedback === 'GOOD' }"
+          title="有帮助"
+          aria-label="有帮助"
           @click="emit('feedback', message, 'GOOD')"
         >
-          有帮助
-        </el-button>
-        <el-button
-          link
-          :type="feedback === 'BAD' ? 'danger' : 'default'"
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 10v10H4V10z" />
+            <path d="M7 10l4-7a2 2 0 0 1 2 2v4h5a2 2 0 0 1 2 2.3l-1.2 6A2 2 0 0 1 16.8 20H7" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="action-icon-btn"
+          :class="{ 'is-bad': feedback === 'BAD' }"
+          title="需要改进"
+          aria-label="需要改进"
           @click="emit('feedback', message, 'BAD')"
         >
-          需改进
-        </el-button>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M17 14V4h3v10z" />
+            <path d="M17 14l-4 7a2 2 0 0 1-2-2v-4H6a2 2 0 0 1-2-2.3l1.2-6A2 2 0 0 1 7.2 4H17" />
+          </svg>
+        </button>
       </span>
     </footer>
   </article>
@@ -190,50 +219,55 @@ async function copyAnswer(): Promise<void> {
 
 <style scoped>
 .message {
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
+  padding: 0;
 }
 
 .message--assistant {
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
+  width: 100%;
+  background: transparent;
 }
 
 .message--user {
-  background-color: var(--color-primary-light, var(--color-bg-page));
-  border: 1px solid var(--color-border);
+  align-self: flex-end;
+  max-width: min(78%, 680px);
+  padding: 10px 14px;
+  background-color: var(--color-bg-subtle);
+  border-radius: var(--radius-xl) var(--radius-xl) var(--radius-sm) var(--radius-xl);
 }
 
 .message-header {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-2xs);
   color: var(--color-text-tertiary);
 }
 
+.message--user .message-header {
+  justify-content: flex-end;
+}
+
 .message-role {
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   color: var(--color-text-secondary);
 }
 
 .message-status {
-  padding: 0 var(--space-1);
-  color: var(--color-warning, #b88230);
-  background-color: var(--color-bg-page);
+  padding: 0 4px;
+  color: var(--color-warning);
+  background-color: var(--color-bg-subtle);
   border-radius: var(--radius-sm);
 }
 
 .message-mode {
-  padding: 0 var(--space-1);
+  padding: 0 4px;
   color: var(--color-text-tertiary);
-  background-color: var(--color-bg-page);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
 }
 
 .message-mode.is-offline {
-  color: var(--color-warning, #b88230);
+  color: var(--color-warning);
   border-color: currentcolor;
 }
 
@@ -241,14 +275,18 @@ async function copyAnswer(): Promise<void> {
   margin-left: auto;
 }
 
+.message--user .message-time {
+  margin-left: 0;
+}
+
 .message-body {
-  margin-top: var(--space-2);
+  margin-top: 6px;
 }
 
 .message-text {
   margin: 0;
-  font-size: var(--font-size-sm);
-  line-height: 1.75;
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-base);
   color: var(--color-text-primary);
   white-space: pre-wrap;
   word-break: break-word;
@@ -264,11 +302,140 @@ async function copyAnswer(): Promise<void> {
   color: var(--color-danger);
 }
 
+/* ---------- Markdown 正文 ---------- */
+.message-markdown {
+  font-size: var(--font-size-base);
+  line-height: 1.8;
+  color: var(--color-text-primary);
+  word-break: break-word;
+}
+
+.message-markdown :deep(.md-paragraph) {
+  margin: 0 0 10px;
+}
+
+.message-markdown :deep(.md-paragraph:last-child) {
+  margin-bottom: 0;
+}
+
+.message-markdown :deep(.md-heading) {
+  margin: 18px 0 8px;
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-snug);
+  color: var(--color-text-primary);
+}
+
+.message-markdown :deep(.md-heading:first-child) {
+  margin-top: 0;
+}
+
+.message-markdown :deep(.md-heading-1) {
+  font-size: 19px;
+}
+
+.message-markdown :deep(.md-heading-2) {
+  font-size: 17px;
+}
+
+.message-markdown :deep(.md-heading-3),
+.message-markdown :deep(.md-heading-4) {
+  font-size: 15px;
+}
+
+.message-markdown :deep(.md-list) {
+  margin: 0 0 10px;
+  padding-left: 22px;
+}
+
+.message-markdown :deep(.md-list li) {
+  margin: 3px 0;
+}
+
+.message-markdown :deep(.md-inline-code) {
+  padding: 1px 5px;
+  font-family: var(--font-family-mono);
+  font-size: 0.9em;
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.message-markdown :deep(.md-code-block) {
+  margin: 0 0 12px;
+  padding: var(--space-3) var(--space-4);
+  overflow-x: auto;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+  line-height: 1.7;
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+}
+
+.message-markdown :deep(.md-quote) {
+  margin: 0 0 12px;
+  padding: 2px 0 2px var(--space-3);
+  color: var(--color-text-secondary);
+  border-left: 3px solid var(--color-border-strong);
+}
+
+.message-markdown :deep(.md-hr) {
+  margin: 14px 0;
+  border: none;
+  border-top: 1px solid var(--color-border);
+}
+
+.message-markdown :deep(.md-table-wrap) {
+  margin: 0 0 12px;
+  overflow-x: auto;
+}
+
+.message-markdown :deep(.md-table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.message-markdown :deep(.md-table th),
+.message-markdown :deep(.md-table td) {
+  padding: 6px 10px;
+  text-align: left;
+  border: 1px solid var(--color-border);
+}
+
+.message-markdown :deep(.md-table th) {
+  font-weight: var(--font-weight-medium);
+  background-color: var(--color-bg-subtle);
+}
+
+.message-markdown :deep(.md-link) {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+
+.message-markdown :deep(.md-math-inline) {
+  padding: 0 3px;
+  font-family: var(--font-family-display);
+  font-style: italic;
+}
+
+.message-markdown :deep(.md-math-block) {
+  margin: 0 0 12px;
+  padding: var(--space-2) var(--space-3);
+  overflow-x: auto;
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-md);
+  text-align: center;
+  white-space: pre-wrap;
+  background-color: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+}
+
 .message-citations {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
+  gap: 6px;
+  margin-top: 10px;
 }
 
 .message-glossary {
@@ -280,18 +447,19 @@ async function copyAnswer(): Promise<void> {
 }
 
 .glossary-label {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-2xs);
   color: var(--color-text-tertiary);
 }
 
 .glossary-chip {
   padding: 1px var(--space-2);
-  font-size: var(--font-size-xs);
+  font-family: inherit;
+  font-size: var(--font-size-2xs);
   color: var(--color-text-secondary);
   cursor: pointer;
-  background-color: var(--color-bg-page);
+  background-color: transparent;
   border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
 }
 
 .glossary-chip:hover {
@@ -312,89 +480,80 @@ async function copyAnswer(): Promise<void> {
   color: var(--color-text-tertiary);
 }
 
-.message-claims {
-  margin-top: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px dashed var(--color-border);
-}
-
-.claims-label {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-
-.claims-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: var(--space-1) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.claim-item {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
-}
-
-.claim-kind {
-  flex: none;
-  padding: 0 var(--space-1);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-}
-
-.claim-kind--fact {
-  color: var(--color-success, #2f9e44);
-  border-color: currentcolor;
-}
-
-.claim-kind--synthesis {
-  color: var(--color-primary);
-  border-color: currentcolor;
-}
-
-.claim-kind--inference {
-  color: var(--color-text-tertiary);
-}
-
-.claim-text {
-  line-height: 1.6;
-}
-
-.claim-note {
-  flex: none;
-  color: var(--color-warning, #b88230);
-}
-
 .citation-chip {
-  padding: 2px var(--space-2);
-  font-size: var(--font-size-xs);
+  padding: 1px 8px;
+  font-family: inherit;
+  font-size: var(--font-size-2xs);
+  line-height: 20px;
   color: var(--color-primary);
   cursor: pointer;
-  background-color: var(--color-bg-page);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  background-color: var(--color-primary-soft);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
 }
 
 .citation-chip:hover {
-  border-color: var(--color-primary);
+  border-color: var(--color-primary-light-5);
 }
 
 .message-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  margin-top: var(--space-2);
+  gap: 2px;
+  margin-top: 8px;
+  opacity: 0.55;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+.message--assistant:hover .message-actions,
+.message--assistant:focus-within .message-actions {
+  opacity: 1;
 }
 
 .message-feedback {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 2px;
   margin-left: auto;
+}
+
+.action-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.action-icon-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.action-icon-btn:hover {
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-subtle);
+}
+
+.action-icon-btn.is-good {
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+}
+
+.action-icon-btn.is-bad {
+  color: var(--color-danger);
+  background-color: var(--color-bg-subtle);
 }
 </style>

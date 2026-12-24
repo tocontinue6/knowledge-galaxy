@@ -22,6 +22,11 @@
   --color-danger: #b77b76;
   --color-info: #72827c;
 
+  /* 数据可视化辅助色：处理中/未开始/知识数量，保持低饱和 */
+  --color-chart-info: #5b7fa6;
+  --color-chart-neutral: #c9d3cf;
+  --color-chart-knowledge: #7f9db8;
+
   /* 文本色 */
   --color-text-primary: #24302c;
   --color-text-secondary: #5c6b66;

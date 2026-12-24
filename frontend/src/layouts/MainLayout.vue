@@ -35,7 +35,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: '工作台',
     items: [
-      { path: '/dashboard', label: '仪表盘', icon: 'dashboard' },
+      { path: '/dashboard', label: '科研工作台', icon: 'dashboard' },
       { path: '/projects', label: '项目', icon: 'projects' },
       { path: '/graph', label: '知识图谱', icon: 'graph' },
       { path: '/insights', label: '科研空白', icon: 'insight' },

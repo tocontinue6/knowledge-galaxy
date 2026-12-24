@@ -248,6 +248,35 @@ public class PaperService {
         throw new BusinessException(ResultCode.FORBIDDEN, "无权访问该文献");
     }
 
+    /** 当前用户可访问的文献列表：创建者本人或关联到本人项目；管理员不限 */
+    public List<Paper> listAccessible(Long userId, String roleCode, int limit) {
+        Long scopeUserId = "ADMIN".equals(roleCode) ? null : userId;
+        int safeLimit = Math.max(1, Math.min(limit, 200));
+        return projectPaperMapper.selectAccessiblePaperEntities(scopeUserId, safeLimit);
+    }
+
+    public long countAccessible(Long userId, String roleCode) {
+        Long scopeUserId = "ADMIN".equals(roleCode) ? null : userId;
+        return projectPaperMapper.countAccessiblePapers(scopeUserId);
+    }
+
+    /** 文献访问判定：不抛异常，供全局检索与引用校验复用 */
+    public boolean canAccess(Long paperId, Long userId, String roleCode) {
+        if (paperId == null) {
+            return false;
+        }
+        if ("ADMIN".equals(roleCode)) {
+            Paper paper = paperMapper.selectById(paperId);
+            return paper != null && (paper.getDeleted() == null || paper.getDeleted() == 0L);
+        }
+        try {
+            requireAccessible(paperId, userId, roleCode);
+            return true;
+        } catch (BusinessException ex) {
+            return false;
+        }
+    }
+
     /** 仅校验文献存在且未删除，不校验用户访问权限 */
     public Paper requireExisting(Long paperId) {
         Paper paper = paperMapper.selectById(paperId);

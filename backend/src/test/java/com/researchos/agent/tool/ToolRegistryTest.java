@@ -10,7 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ToolRegistryTest {
 
     private final ToolRegistry registry = new ToolRegistry(null, null, null, null, null, null,
-            new GraphToolset(null, null, null, null, null), null, null);
+            new GraphToolset(null, null, null, null, null), null, null, null);
 
     @Test
     void shouldRegisterExistingAndGraphTools() {

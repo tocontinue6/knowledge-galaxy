@@ -118,6 +118,56 @@ public interface RetrievalMapper {
     List<ChunkHit> selectChunksByPaper(@Param("paperId") Long paperId,
                                        @Param("limit") int limit);
 
+    /**
+     * 全局对话检索：当前用户可访问的全部文献分块（创建者本人或关联到本人项目），
+     * userId 为空表示管理员不限范围。
+     */
+    @Select("""
+            SELECT DISTINCT c.id AS chunk_id, c.paper_id, c.page_number, c.section_title, c.chunk_text,
+                   MATCH(c.chunk_text) AGAINST(#{query} IN NATURAL LANGUAGE MODE) AS score
+            FROM biz_paper_chunk c
+            JOIN biz_paper p ON p.id = c.paper_id AND p.deleted = 0
+            WHERE c.deleted = 0
+              AND (#{userId,jdbcType=BIGINT} IS NULL
+                   OR p.created_by = #{userId,jdbcType=BIGINT}
+                   OR EXISTS (SELECT 1 FROM biz_project_paper pp
+                       JOIN biz_project pr ON pr.id = pp.project_id AND pr.deleted = 0
+                       WHERE pp.paper_id = p.id AND pp.deleted = 0
+                         AND pr.user_id = #{userId,jdbcType=BIGINT}))
+              AND MATCH(c.chunk_text) AGAINST(#{query} IN NATURAL LANGUAGE MODE) > 0
+            ORDER BY score DESC
+            LIMIT #{limit}
+            """)
+    List<ChunkHit> fulltextSearchForUser(@Param("userId") Long userId,
+                                         @Param("query") String query,
+                                         @Param("limit") int limit);
+
+    /** 全局对话检索兜底：按问句词元 LIKE 匹配用户可访问文献的分块 */
+    @Select("""
+            <script>
+            SELECT DISTINCT c.id AS chunk_id, c.paper_id, c.page_number, c.section_title, c.chunk_text
+            FROM biz_paper_chunk c
+            JOIN biz_paper p ON p.id = c.paper_id AND p.deleted = 0
+            WHERE c.deleted = 0
+              AND (#{userId,jdbcType=BIGINT} IS NULL
+                   OR p.created_by = #{userId,jdbcType=BIGINT}
+                   OR EXISTS (SELECT 1 FROM biz_project_paper pp
+                       JOIN biz_project pr ON pr.id = pp.project_id AND pr.deleted = 0
+                       WHERE pp.paper_id = p.id AND pp.deleted = 0
+                         AND pr.user_id = #{userId,jdbcType=BIGINT}))
+              AND (
+                <foreach collection="tokens" item="token" separator=" OR ">
+                  c.chunk_text LIKE CONCAT('%', #{token}, '%')
+                </foreach>
+              )
+            ORDER BY c.id DESC
+            LIMIT #{limit}
+            </script>
+            """)
+    List<ChunkHit> likeSearchForUser(@Param("userId") Long userId,
+                                     @Param("tokens") List<String> tokens,
+                                     @Param("limit") int limit);
+
     @Select("SELECT paper_id FROM biz_project_paper WHERE project_id = #{projectId} AND deleted = 0")
     List<Long> selectPaperIds(@Param("projectId") Long projectId);
 

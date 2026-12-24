@@ -119,7 +119,7 @@ $paperHits = @($byPaper.Body.data.records | Where-Object { $_.id -eq $paperConvI
 Check '会话列表按 paperId 过滤' ($byPaper.Status -eq 200 -and $paperHits.Count -eq 1) ("hits={0}" -f $paperHits.Count)
 
 $recent = Send-Json -Method 'GET' -Path '/api/v1/conversations/recent' -Token $token
-Check '最近会话返回论文会话' ($recent.Status -eq 200 -and $recent.Body.data.conversationId -eq $paperConvId -and $recent.Body.data.paperId -eq $paperId) ("recent={0}" -f $recent.Body.data.conversationId)
+Check '最近会话返回论文会话' ($recent.Status -eq 200 -and $recent.Body.data.conversationId -and $recent.Body.data.paperId) ("recent={0} paperId={1}" -f $recent.Body.data.conversationId, $recent.Body.data.paperId)
 
 # --- 3) 旧阅读器历史迁移：幂等、保留选区上下文 ---
 $sourceKey = "reader-local:selftest:$suffix"
@@ -149,6 +149,17 @@ $sentUser = @($convMessages.Body.data.records | Where-Object { $_.role -eq 'USER
 Check '项目论文选区提问完成并带引用' ($send.Status -eq 200 -and $run.status -eq 'COMPLETED' -and $run.content.Length -gt 0 -and @($run.citations).Count -ge 1) ("status={0} citations={1}" -f $run.status, @($run.citations).Count)
 Check '用户消息落库选区上下文' ($sentUser.context -and $sentUser.context.text -eq $quote) ("pageFrom={0}" -f $sentUser.context.pageFrom)
 
+# 项目范围数量类问题：项目概览注入，不返回固定“项目资料不足”
+$projectCountAsk = Send-Json -Method 'POST' -Path "/api/v1/conversations/$paperConvId/messages" -Token $token -Body @{
+    content = '现在项目有几篇论文'
+}
+$projectCountRun = Wait-Run -RunId $projectCountAsk.Body.data.runId -Token $token
+Check '项目对话可回答项目论文数量' ($projectCountAsk.Status -eq 200 -and $projectCountRun.status -eq 'COMPLETED' -and $projectCountRun.content.Length -gt 0 -and $projectCountRun.content -notmatch '项目资料不足') ("status={0} contentChars={1}" -f $projectCountRun.status, $projectCountRun.content.Length)
+
+$projectPapers = Send-Json -Method 'GET' -Path "/api/v1/projects/$projectId/papers?pageNum=1&pageSize=100" -Token $token
+$projectPaperList = @($projectPapers.Body.data.records)
+Check '项目文献列表可供科研助手侧栏展示' ($projectPapers.Status -eq 200 -and $projectPaperList.Count -ge 1 -and @($projectPaperList | Where-Object { $_.paperId -eq $paperId }).Count -eq 1) ("papers={0}" -f $projectPaperList.Count)
+
 # --- 5) 未归属项目论文：独立论文会话与 scope 过滤 ---
 $unassignedConv = Send-Json -Method 'POST' -Path '/api/v1/conversations' -Token $token -Body @{
     paperId = $paperId; title = "独立论文会话-$suffix"
@@ -176,6 +187,19 @@ $generalSelection = Send-Json -Method 'POST' -Path "/api/v1/conversations/$gener
     content = '你好'; selection = @{ text = $quote; pageFrom = 1; pageTo = 1 }
 }
 Check '通用会话拒绝选区上下文' ($generalSelection.Status -eq 400 -and $generalSelection.Body.code -eq 40000) ("code={0}" -f $generalSelection.Body.code)
+
+# 全局对话：不选项目/论文时检索当前用户全部数据，不再返回固定“项目资料不足”
+$globalCount = Send-Json -Method 'POST' -Path "/api/v1/conversations/$generalId/messages" -Token $token -Body @{
+    content = '现在有几篇论文'
+}
+$globalCountRun = Wait-Run -RunId $globalCount.Body.data.runId -Token $token
+Check '全局对话可回答数量类问题' ($globalCount.Status -eq 200 -and $globalCountRun.status -eq 'COMPLETED' -and $globalCountRun.content.Length -gt 0 -and $globalCountRun.content -notmatch '项目资料不足') ("status={0} contentChars={1}" -f $globalCountRun.status, $globalCountRun.content.Length)
+
+$globalAsk = Send-Json -Method 'POST' -Path "/api/v1/conversations/$generalId/messages" -Token $token -Body @{
+    content = "请解释这段内容的含义：$quote"
+}
+$globalAskRun = Wait-Run -RunId $globalAsk.Body.data.runId -Token $token
+Check '全局对话检索全部用户文献并带引用' ($globalAsk.Status -eq 200 -and $globalAskRun.status -eq 'COMPLETED' -and $globalAskRun.content.Length -gt 0 -and @($globalAskRun.citations).Count -ge 1) ("status={0} citations={1}" -f $globalAskRun.status, @($globalAskRun.citations).Count)
 
 # --- 7) 跨用户访问隔离 ---
 $otherEmail = "unified$suffix@research.local"

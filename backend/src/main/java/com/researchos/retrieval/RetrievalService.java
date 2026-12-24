@@ -6,7 +6,9 @@ import com.researchos.knowledge.KnowledgeItem;
 import com.researchos.knowledge.KnowledgeMatcher;
 import com.researchos.literature.PaperService;
 import com.researchos.model.EmbeddingClient;
+import com.researchos.project.Project;
 import com.researchos.project.ProjectAccessGuard;
+import com.researchos.project.mapper.ProjectMapper;
 import com.researchos.retrieval.dto.RetrievalItem;
 import com.researchos.retrieval.dto.RetrievalPreviewResponse;
 import com.researchos.retrieval.embedding.EmbeddingClientResolver;
@@ -44,16 +46,74 @@ public class RetrievalService {
     private final VectorStore vectorStore;
     private final KnowledgeMatcher knowledgeMatcher;
     private final PaperService paperService;
+    private final ProjectMapper projectMapper;
 
     public RetrievalService(ProjectAccessGuard accessGuard, EmbeddingClientResolver clientResolver,
                             KeywordStore keywordStore, VectorStore vectorStore,
-                            KnowledgeMatcher knowledgeMatcher, PaperService paperService) {
+                            KnowledgeMatcher knowledgeMatcher, PaperService paperService,
+                            ProjectMapper projectMapper) {
         this.accessGuard = accessGuard;
         this.clientResolver = clientResolver;
         this.keywordStore = keywordStore;
         this.vectorStore = vectorStore;
         this.knowledgeMatcher = knowledgeMatcher;
         this.paperService = paperService;
+        this.projectMapper = projectMapper;
+    }
+
+    /**
+     * 全局对话检索：范围覆盖当前用户可访问的全部文献分块与全部项目的已审核知识，
+     * 不依赖具体项目或论文；管理员按全局数据范围检索。
+     */
+    public RetrievalPreviewResponse previewForUser(Long userId, String roleCode, String query, int topK) {
+        long startedAt = System.currentTimeMillis();
+        String keyword = query == null ? "" : query.trim();
+        if (keyword.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "检索内容不能为空");
+        }
+        int limit = Math.max(1, Math.min(topK, MAX_TOP_K));
+        int candidateLimit = limit * CANDIDATE_FACTOR;
+        Long scopeUserId = "ADMIN".equals(roleCode) ? null : userId;
+        List<String> tokens = KnowledgeMatcher.tokenize(keyword);
+
+        Map<String, Candidate> candidates = new LinkedHashMap<>();
+        for (ChunkHit hit : keywordStore.searchForUser(scopeUserId, keyword, tokens, candidateLimit)) {
+            Candidate candidate = candidates.computeIfAbsent("CHUNK:" + hit.getChunkId(),
+                    key -> Candidate.fromChunk(hit));
+            candidate.keywordScore = Math.max(candidate.keywordScore,
+                    hit.getScore() == null ? 0 : hit.getScore());
+        }
+        List<Long> projectIds = accessibleProjectIds(scopeUserId);
+        for (KnowledgeMatcher.Match match : knowledgeMatcher.matchByProjects(projectIds, keyword, limit)) {
+            KnowledgeItem item = match.item();
+            Candidate candidate = Candidate.fromKnowledge(item);
+            candidate.keywordScore = match.score();
+            candidates.put("KNOWLEDGE:" + item.getId(), candidate);
+        }
+
+        List<RetrievalItem> items = candidates.values().stream()
+                .map(candidate -> candidate.toItem(true))
+                .sorted(Comparator.comparingDouble(RetrievalItem::score).reversed()
+                        .thenComparing(item -> item.chunkId() == null ? Long.MAX_VALUE : item.chunkId()))
+                .limit(limit)
+                .toList();
+        long elapsedMs = System.currentTimeMillis() - startedAt;
+        return new RetrievalPreviewResponse(keyword, "KEYWORD_ONLY", true, false, limit, elapsedMs,
+                items, buildContext(items));
+    }
+
+    /** 可检索的已审核知识范围：普通用户限本人项目，管理员不限项目 */
+    private List<Long> accessibleProjectIds(Long scopeUserId) {
+        if (scopeUserId == null) {
+            return null;
+        }
+        return projectMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Project>()
+                        .select(Project::getId)
+                        .eq(Project::getUserId, scopeUserId)
+                        .eq(Project::getDeleted, 0L))
+                .stream()
+                .map(Project::getId)
+                .toList();
     }
 
     /**

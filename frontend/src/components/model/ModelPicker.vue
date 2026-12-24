@@ -24,6 +24,8 @@ interface Props {
   catalog?: ModelCatalogItem[]
   /** 用户最近 24h 模型状态：成功率与平均延迟 */
   status?: ModelStatusItem[]
+  /** 弹出面板方向：输入区向上弹出，顶部导航栏向下弹出 */
+  placement?: 'top-start' | 'bottom-end' | 'bottom-start'
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -32,6 +34,7 @@ const props = withDefaults(defineProps<Props>(), {
   error: '',
   catalog: () => [],
   status: () => [],
+  placement: 'top-start',
 })
 const emit = defineEmits<{
   'update:modelValue': [value: number]
@@ -335,7 +338,7 @@ function healthClass(item: PickerItem): string {
 <template>
   <el-popover
     v-model:visible="visible"
-    placement="top-start"
+    :placement="placement"
     :width="340"
     trigger="click"
     popper-class="model-picker-popper"

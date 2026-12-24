@@ -67,7 +67,7 @@ export const routes: RouteRecordRaw[] = [
         path: 'dashboard',
         name: 'dashboard',
         component: () => import('@/views/dashboard/DashboardView.vue'),
-        meta: { title: '仪表盘', hideTopbarTitle: true },
+        meta: { title: '科研工作台', hideTopbarTitle: true },
       },
       {
         path: 'projects',
@@ -160,7 +160,7 @@ export const routes: RouteRecordRaw[] = [
         path: 'assistant',
         name: 'assistant',
         component: () => import('@/views/assistant/AssistantView.vue'),
-        meta: { title: '对话助手' },
+        meta: { title: '科研助手' },
       },
       {
         path: 'assistant/:conversationId',
@@ -170,7 +170,7 @@ export const routes: RouteRecordRaw[] = [
           title: '对话',
           breadcrumb: [
             { label: '工作台', to: '/dashboard' },
-            { label: '对话助手', to: '/assistant' },
+            { label: '科研助手', to: '/assistant' },
             { label: '对话' },
           ],
         },

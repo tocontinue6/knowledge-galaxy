@@ -2,6 +2,7 @@ package com.researchos.literature.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.researchos.literature.Paper;
 import com.researchos.literature.ProjectPaper;
 import com.researchos.literature.dto.PaperListRow;
 import com.researchos.literature.dto.ProjectPaperRow;
@@ -68,4 +69,31 @@ public interface ProjectPaperMapper extends BaseMapper<ProjectPaper> {
     IPage<PaperListRow> selectAccessiblePapers(IPage<PaperListRow> page,
                                                @Param("userId") Long userId,
                                                @Param("keyword") String keyword);
+
+    /**
+     * 全局对话检索范围：当前用户可访问的全部文献（创建者本人或关联到本人项目）。
+     * userId 为空表示管理员不限范围；仅返回未删除且已解析完成的文献实体。
+     */
+    @Select("SELECT p.* FROM biz_paper p "
+            + "WHERE p.deleted = 0 "
+            + "AND (#{userId,jdbcType=BIGINT} IS NULL "
+            + "     OR p.created_by = #{userId,jdbcType=BIGINT} "
+            + "     OR EXISTS (SELECT 1 FROM biz_project_paper pp "
+            + "       JOIN biz_project pr ON pr.id = pp.project_id AND pr.deleted = 0 "
+            + "       WHERE pp.paper_id = p.id AND pp.deleted = 0 "
+            + "       AND pr.user_id = #{userId,jdbcType=BIGINT})) "
+            + "ORDER BY p.id DESC LIMIT #{limit}")
+    java.util.List<Paper> selectAccessiblePaperEntities(@Param("userId") Long userId,
+                                                        @Param("limit") int limit);
+
+    /** 当前用户可访问的文献总数，规则与全局文献列表一致 */
+    @Select("SELECT COUNT(*) FROM biz_paper p "
+            + "WHERE p.deleted = 0 "
+            + "AND (#{userId,jdbcType=BIGINT} IS NULL "
+            + "     OR p.created_by = #{userId,jdbcType=BIGINT} "
+            + "     OR EXISTS (SELECT 1 FROM biz_project_paper pp "
+            + "       JOIN biz_project pr ON pr.id = pp.project_id AND pr.deleted = 0 "
+            + "       WHERE pp.paper_id = p.id AND pp.deleted = 0 "
+            + "       AND pr.user_id = #{userId,jdbcType=BIGINT}))")
+    long countAccessiblePapers(@Param("userId") Long userId);
 }

@@ -64,8 +64,31 @@ public class KnowledgeMatcher {
         return matches.size() <= limit ? matches : matches.subList(0, limit);
     }
 
+    /**
+     * 按相关度返回一组项目内的已审核知识，用于全局对话跨项目检索；
+     * projectIds 为空列表表示无可用项目，返回空；projectIds 为 null 表示不限项目（管理员）。
+     */
+    public List<Match> matchByProjects(List<Long> projectIds, String query, int limit) {
+        if (limit <= 0 || (projectIds != null && projectIds.isEmpty())) {
+            return List.of();
+        }
+        List<String> tokens = tokenize(query);
+        if (tokens.isEmpty()) {
+            return List.of();
+        }
+        List<Match> matches = new ArrayList<>();
+        for (KnowledgeItem item : loadCandidatesByProjects(projectIds)) {
+            double score = score(item, tokens);
+            if (score > 0) {
+                matches.add(new Match(item, score));
+            }
+        }
+        matches.sort(KnowledgeMatcher::compare);
+        return matches.size() <= limit ? matches : matches.subList(0, limit);
+    }
+
     /** 词元：英文/数字词 + 中文二元组，去停用词并保序去重 */
-    static List<String> tokenize(String query) {
+    public static List<String> tokenize(String query) {
         if (query == null || query.isBlank()) {
             return List.of();
         }
@@ -104,6 +127,18 @@ public class KnowledgeMatcher {
                 .eq("project_id", projectId)
                 .eq("review_status", "APPROVED")
                 .eq("deleted", 0L)
+                .orderByDesc("confidence", "id")
+                .last("LIMIT " + MAX_CANDIDATES);
+        return itemMapper.selectList(wrapper);
+    }
+
+    private List<KnowledgeItem> loadCandidatesByProjects(List<Long> projectIds) {
+        QueryWrapper<KnowledgeItem> wrapper = new QueryWrapper<>();
+        wrapper.select("id", "project_id", "title", "alias", "knowledge_type", "confidence",
+                        "LEFT(content, " + CONTENT_PREVIEW_CHARS + ") AS content")
+                .eq("review_status", "APPROVED")
+                .eq("deleted", 0L)
+                .in(projectIds != null, "project_id", projectIds)
                 .orderByDesc("confidence", "id")
                 .last("LIMIT " + MAX_CANDIDATES);
         return itemMapper.selectList(wrapper);

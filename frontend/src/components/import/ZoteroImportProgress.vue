@@ -389,15 +389,15 @@ onBeforeUnmount(() => {
 }
 
 .progress-stats .is-success {
-  color: #2b7a4b;
+  color: var(--color-success);
 }
 
 .progress-stats .is-warn {
-  color: #a35b1a;
+  color: var(--color-warning);
 }
 
 .progress-stats .is-danger {
-  color: #a33a3a;
+  color: var(--color-danger);
 }
 
 .items-block {
@@ -470,7 +470,7 @@ onBeforeUnmount(() => {
 }
 
 .result-note.is-warn {
-  color: #a35b1a;
+  color: var(--color-warning);
 }
 
 .pager {

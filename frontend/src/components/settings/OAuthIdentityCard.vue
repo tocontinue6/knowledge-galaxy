@@ -251,6 +251,6 @@ onMounted(() => {
 .unbind-hint {
   margin: var(--space-2) 0 0;
   font-size: var(--font-size-xs);
-  color: #a35b1a;
+  color: var(--color-warning);
 }
 </style>

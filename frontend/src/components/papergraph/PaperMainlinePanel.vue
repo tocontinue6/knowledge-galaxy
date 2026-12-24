@@ -750,18 +750,18 @@ function relatedEdgeDirectionLabel(edge: PaperMainlineEdgeItem): string {
   font-family: inherit;
   font-size: var(--font-size-xs);
   line-height: 1.4;
-  color: #2f5d45;
+  color: var(--color-secondary);
   cursor: pointer;
-  background-color: #eef6f1;
-  border: 1px solid #a9cfb8;
+  background-color: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-light-5);
   border-radius: var(--radius-md);
   transition: all 0.15s ease;
 }
 
 .joint-reading-btn:hover {
-  color: #fff;
-  background-color: #3f8f6b;
-  border-color: #3f8f6b;
+  color: #ffffff;
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
 }
 
 .related-relation-card {
@@ -1019,21 +1019,21 @@ function relatedEdgeDirectionLabel(edge: PaperMainlineEdgeItem): string {
 }
 
 .badge.is-direct {
-  color: #2f7a4f;
-  background-color: #eaf5ee;
-  border-color: #a9d6ba;
+  color: var(--color-success);
+  background-color: var(--color-success-soft);
+  border-color: #bcd9c9;
 }
 
 .badge.is-inferred {
-  color: #5b4b9a;
-  background-color: #f0edfa;
-  border-color: #c9c0e8;
+  color: var(--color-ai-text);
+  background-color: var(--color-ai-soft);
+  border-color: var(--color-ai-border);
 }
 
 .badge.is-page {
-  color: #2f6b8f;
-  background-color: #eef5fa;
-  border-color: #b3d0e2;
+  color: var(--color-info);
+  background-color: var(--color-info-soft);
+  border-color: #c5d5e5;
 }
 
 .evidence-section,

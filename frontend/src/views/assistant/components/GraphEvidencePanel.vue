@@ -128,7 +128,7 @@ function confidenceText(value: number): string {
 }
 
 .evidence-warning {
-  color: var(--color-warning, #b88230);
+  color: var(--color-warning);
   border-bottom: 1px solid var(--color-border);
 }
 

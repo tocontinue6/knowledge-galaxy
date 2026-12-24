@@ -707,15 +707,15 @@ onMounted(async () => {
 }
 
 .origin-badge.is-author {
-  color: #2f6b4a;
-  background-color: #eef6f1;
-  border-color: #b9d8c6;
+  color: var(--color-success);
+  background-color: var(--color-success-soft);
+  border-color: #bcd9c9;
 }
 
 .origin-badge.is-ai {
-  color: #6a5a8a;
-  background-color: #f3f0f8;
-  border-color: #d9d0e9;
+  color: var(--color-ai-text);
+  background-color: var(--color-ai-soft);
+  border-color: var(--color-ai-border);
 }
 
 .evidence-note {

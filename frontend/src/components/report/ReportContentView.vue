@@ -445,13 +445,13 @@ function forwardUpdate(path: FieldPath, value: unknown): void {
 }
 
 .inline-editor:hover {
-  border-color: var(--color-primary-light-5, #b9d8c6);
+  border-color: var(--color-primary-light-5);
 }
 
 .inline-editor:focus {
-  background-color: #fbfefc;
-  border-color: var(--color-primary, #3f8f6b);
-  box-shadow: 0 0 0 2px rgba(63, 143, 107, 0.12);
+  background-color: var(--color-bg-surface);
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px rgba(113, 142, 175, 0.16);
 }
 
 .inline-editor::placeholder {

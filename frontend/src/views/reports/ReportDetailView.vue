@@ -523,14 +523,14 @@ onMounted(loadReport)
   gap: var(--space-3);
   margin-bottom: var(--space-3);
   padding: 8px 10px;
-  background-color: #f4faf6;
-  border: 1px solid #c9e0d2;
+  background-color: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-light-5);
   border-radius: var(--radius-md, 8px);
 }
 
 .inline-edit-hint {
   font-size: var(--font-size-xs);
-  color: #3d6b52;
+  color: var(--color-secondary);
   white-space: nowrap;
 }
 

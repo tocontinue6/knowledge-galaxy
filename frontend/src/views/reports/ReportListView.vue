@@ -1055,7 +1055,7 @@ onBeforeUnmount(() => {
   font-family: inherit;
   font-size: var(--font-size-xs);
   color: var(--color-text-primary);
-  background-color: #fafbfb;
+  background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   border-radius: 999px;
   outline: none;
@@ -1147,7 +1147,7 @@ onBeforeUnmount(() => {
 .report-table {
   width: 100%;
   --el-table-border-color: var(--color-border);
-  --el-table-row-hover-bg-color: #f2f8f5;
+  --el-table-row-hover-bg-color: var(--color-bg-hover);
   --el-table-header-bg-color: var(--color-bg-surface);
   --el-table-text-color: var(--color-text-primary);
   --el-table-header-text-color: var(--color-text-tertiary);
@@ -1162,13 +1162,13 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-2xs);
   font-weight: var(--font-weight-medium);
   background-color: var(--color-bg-surface);
-  border-bottom-color: #eef2f0;
+  border-bottom-color: var(--color-border-subtle);
 }
 
 .report-table :deep(td.el-table__cell) {
   padding: 9px 0;
   font-size: var(--font-size-xs);
-  border-bottom-color: #eef2f0;
+  border-bottom-color: var(--color-border-subtle);
 }
 
 .report-table :deep(.el-table__body tr:last-child td.el-table__cell) {
@@ -1224,7 +1224,7 @@ onBeforeUnmount(() => {
 }
 
 .report-icon.is-compare {
-  color: #4f7fa3;
+  color: var(--color-info);
 }
 
 .type-badge {
@@ -1238,13 +1238,13 @@ onBeforeUnmount(() => {
 }
 
 .type-badge.is-single {
-  color: #3d6b52;
-  background-color: #e8f3ec;
+  color: var(--color-secondary);
+  background-color: var(--color-primary-soft);
 }
 
 .type-badge.is-compare {
-  color: #476d96;
-  background-color: #eaf1f9;
+  color: var(--color-info);
+  background-color: var(--color-info-soft);
 }
 
 .row-actions {
@@ -1261,10 +1261,10 @@ onBeforeUnmount(() => {
   padding: 0 12px;
   font-family: inherit;
   font-size: var(--font-size-2xs);
-  color: #3d6b52;
+  color: var(--color-secondary);
   cursor: pointer;
   background-color: var(--color-bg-surface);
-  border: 1px solid #c7dcd2;
+  border: 1px solid var(--color-primary-light-5);
   border-radius: 999px;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
@@ -1318,7 +1318,7 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: flex-end;
   padding: 12px 20px 16px;
-  border-top: 1px solid #eef2f0;
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 @media (max-width: 860px) {

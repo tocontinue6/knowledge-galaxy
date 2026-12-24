@@ -327,8 +327,8 @@ onBeforeUnmount(stopPolling)
 .node-type {
   padding: 2px 8px;
   font-size: 11px;
-  color: #3d6b52;
-  background-color: #e8f3ec;
+  color: var(--color-secondary);
+  background-color: var(--color-primary-soft);
   border-radius: 999px;
 }
 
@@ -372,7 +372,7 @@ onBeforeUnmount(stopPolling)
 }
 
 .section-state.is-error {
-  color: #b45309;
+  color: var(--color-danger);
 }
 
 .section-state.is-empty {
@@ -382,7 +382,7 @@ onBeforeUnmount(stopPolling)
 .state-dot {
   width: 7px;
   height: 7px;
-  background-color: #3f8f6b;
+  background-color: var(--color-primary);
   border-radius: 50%;
   animation: pulse-dot 1.2s ease-in-out infinite;
 }
@@ -417,13 +417,13 @@ onBeforeUnmount(stopPolling)
 }
 
 .paper-row:hover {
-  border-color: #b9cfc2;
-  background-color: #fbfdfc;
+  border-color: var(--color-border-strong);
+  background-color: var(--color-bg-hover);
 }
 
 .paper-row.is-current {
-  background-color: #f7faf8;
-  border-color: #d5e5da;
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-light-5);
 }
 
 .paper-check {
@@ -444,15 +444,15 @@ onBeforeUnmount(stopPolling)
   display: inline-block;
   width: 16px;
   height: 16px;
-  border: 1.5px solid #b6bdc6;
+  border: 1.5px solid var(--color-border-strong);
   border-radius: 4px;
-  background-color: #fff;
+  background-color: var(--color-bg-surface);
   transition: all 0.15s ease;
 }
 
 .check-box.is-checked {
-  border-color: #3f8f6b;
-  background-color: #3f8f6b;
+  border-color: var(--color-primary);
+  background-color: var(--color-primary);
 }
 
 .check-box.is-checked::after {
@@ -498,11 +498,11 @@ onBeforeUnmount(stopPolling)
 }
 
 .current-tag {
-  color: #3d6b52;
+  color: var(--color-secondary);
 }
 
 .match-label {
-  color: #4b6b8a;
+  color: var(--color-info);
 }
 
 .evidence-count {
@@ -513,8 +513,8 @@ onBeforeUnmount(stopPolling)
   flex-shrink: 0;
   padding: 2px 8px;
   font-size: 11px;
-  color: #3d6b52;
-  background-color: #e8f3ec;
+  color: var(--color-secondary);
+  background-color: var(--color-primary-soft);
   border-radius: 999px;
   white-space: nowrap;
 }

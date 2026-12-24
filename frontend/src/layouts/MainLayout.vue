@@ -26,29 +26,14 @@ interface NavItem {
   icon: IconName
 }
 
-interface NavGroup {
-  label: string
-  items: NavItem[]
-}
-
-const NAV_GROUPS: NavGroup[] = [
-  {
-    label: '工作台',
-    items: [
-      { path: '/dashboard', label: '科研工作台', icon: 'dashboard' },
-      { path: '/projects', label: '项目', icon: 'projects' },
-      { path: '/graph', label: '知识图谱', icon: 'graph' },
-      { path: '/insights', label: '科研空白', icon: 'insight' },
-      { path: '/knowledge', label: '知识库', icon: 'knowledge' },
-    ],
-  },
-  {
-    label: '协作',
-    items: [
-      { path: '/assistant', label: '科研助手', icon: 'assistant' },
-      { path: '/reports', label: '分析报告', icon: 'report' },
-    ],
-  },
+const NAV_ITEMS: NavItem[] = [
+  { path: '/dashboard', label: '科研工作台', icon: 'dashboard' },
+  { path: '/projects', label: '项目', icon: 'projects' },
+  { path: '/graph', label: '知识图谱', icon: 'graph' },
+  { path: '/reports', label: '分析报告', icon: 'report' },
+  { path: '/insights', label: '科研空白', icon: 'insight' },
+  { path: '/knowledge', label: '知识库', icon: 'knowledge' },
+  { path: '/assistant', label: '科研助手', icon: 'assistant' },
 ]
 
 const route = useRoute()
@@ -207,19 +192,16 @@ async function handleUserCommand(command: string): Promise<void> {
 
 
       <nav class="nav">
-        <div v-for="group in NAV_GROUPS" :key="group.label" class="nav-group">
-          <p class="nav-group-label">{{ group.label }}</p>
-          <RouterLink
-            v-for="item in group.items"
-            :key="item.path"
-            :to="item.path"
-            class="nav-item"
-            :class="{ 'is-active': isActive(item.path) }"
-          >
-            <NavIcon :name="item.icon" />
-            <span class="nav-label">{{ item.label }}</span>
-          </RouterLink>
-        </div>
+        <RouterLink
+          v-for="item in NAV_ITEMS"
+          :key="item.path"
+          :to="item.path"
+          class="nav-item"
+          :class="{ 'is-active': isActive(item.path) }"
+        >
+          <NavIcon :name="item.icon" />
+          <span class="nav-label">{{ item.label }}</span>
+        </RouterLink>
       </nav>
 
       <div class="sidebar-footer">
@@ -337,7 +319,9 @@ async function handleUserCommand(command: string): Promise<void> {
   display: flex;
   height: 100%;
   background-color: var(--color-bg-page);
-  background-image: radial-gradient(1200px 420px at 50% -160px, rgba(95, 141, 134, 0.09), transparent 70%);
+  background-image:
+    radial-gradient(1100px 420px at 18% -160px, rgba(113, 142, 175, 0.14), transparent 70%),
+    radial-gradient(900px 420px at 86% -140px, rgba(148, 134, 182, 0.1), transparent 72%);
   background-repeat: no-repeat;
 }
 
@@ -347,7 +331,7 @@ async function handleUserCommand(command: string): Promise<void> {
   width: var(--layout-sidebar-width);
   flex-shrink: 0;
   padding: var(--space-5) var(--space-3) var(--space-4);
-  background-color: var(--color-bg-surface);
+  background-color: var(--color-bg-sidebar);
   border-right: 1px solid var(--color-border);
   overflow-y: auto;
 }
@@ -371,9 +355,10 @@ async function handleUserCommand(command: string): Promise<void> {
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-bold);
   letter-spacing: 0.04em;
-  color: var(--color-text-inverse);
-  background-color: var(--color-primary);
+  color: #ffffff;
+  background-image: linear-gradient(135deg, var(--color-primary), var(--color-ai));
   border-radius: var(--radius-md);
+  box-shadow: 0 4px 12px rgba(113, 142, 175, 0.28);
 }
 
 .brand-text {
@@ -399,17 +384,7 @@ async function handleUserCommand(command: string): Promise<void> {
 .nav {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
-}
-
-.nav-group-label {
-  margin: 0 0 var(--space-2);
-  padding-left: var(--space-3);
-  font-size: 11px;
-  font-weight: var(--font-weight-medium);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--color-text-tertiary);
+  gap: var(--space-1);
 }
 
 .nav-item {
@@ -481,7 +456,8 @@ async function handleUserCommand(command: string): Promise<void> {
   gap: var(--space-4);
   height: var(--layout-header-height);
   padding: 0 var(--layout-content-padding);
-  background-color: var(--color-bg-page);
+  background-color: rgba(248, 249, 252, 0.78);
+  backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -668,7 +644,6 @@ async function handleUserCommand(command: string): Promise<void> {
 }
 
 .sidebar.is-collapsed .brand-text,
-.sidebar.is-collapsed .nav-group-label,
 .sidebar.is-collapsed .nav-label,
 .sidebar.is-collapsed .nav-dot {
   display: none;

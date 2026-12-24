@@ -4037,10 +4037,10 @@ onBeforeUnmount(() => {
   height: 32px;
   padding: 0 10px;
   font-size: 11px;
-  color: #2f6b4a;
+  color: var(--color-secondary);
   white-space: nowrap;
-  background-color: #eef6f1;
-  border: 1px solid #b9d8c6;
+  background-color: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-light-5);
   border-radius: var(--radius-md);
 }
 
@@ -4370,7 +4370,7 @@ onBeforeUnmount(() => {
   padding: 6px 16px;
   font-size: var(--font-size-xs);
   color: var(--color-danger);
-  background-color: var(--color-danger-soft, #fdeeee);
+  background-color: var(--color-danger-soft);
   border-top: 1px solid var(--color-border);
 }
 
@@ -4412,7 +4412,8 @@ onBeforeUnmount(() => {
 }
 
 .mainline-edge.is-pending {
-  stroke-dasharray: 3 3;
+  stroke: var(--color-ai);
+  stroke-dasharray: 5 4;
 }
 
 .mainline-edge-hit {
@@ -4534,7 +4535,7 @@ onBeforeUnmount(() => {
   text-align: left;
   color: var(--color-text-primary);
   cursor: pointer;
-  background-color: var(--color-bg-surface);
+  background-color: var(--board-soft, var(--color-bg-surface));
   border: 1px solid var(--board-border, var(--color-border));
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-xs);
@@ -4700,7 +4701,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: var(--font-size-xs);
   line-height: 1.5;
-  color: #8a5a12;
+  color: var(--color-warning);
 }
 
 .graph-node {
@@ -4776,7 +4777,7 @@ onBeforeUnmount(() => {
 }
 
 .graph-node.is-knowledge {
-  background-color: var(--color-bg-surface);
+  background-color: var(--board-soft);
   border-color: var(--board-border);
 }
 
@@ -4865,9 +4866,9 @@ onBeforeUnmount(() => {
 }
 
 .mini-badge.is-ai {
-  color: var(--color-info);
-  background-color: var(--color-primary-light-9);
-  border-color: var(--color-border-strong);
+  color: var(--color-ai-text);
+  background-color: var(--color-ai-soft);
+  border-color: var(--color-ai-border);
 }
 
 .node-kicker {
@@ -5060,9 +5061,9 @@ onBeforeUnmount(() => {
   padding: 0 4px;
   font-size: var(--font-size-2xs);
   line-height: 16px;
-  color: var(--color-info);
-  background-color: var(--color-primary-light-9);
-  border: 1px solid var(--color-border-strong);
+  color: var(--color-ai-text);
+  background-color: var(--color-ai-soft);
+  border: 1px solid var(--color-ai-border);
   border-radius: var(--radius-pill);
 }
 
@@ -5285,9 +5286,9 @@ onBeforeUnmount(() => {
 }
 
 .panel-chip.is-ai {
-  color: var(--color-info);
-  background-color: var(--color-primary-light-9);
-  border-color: var(--color-border-strong);
+  color: var(--color-ai-text);
+  background-color: var(--color-ai-soft);
+  border-color: var(--color-ai-border);
 }
 
 .graph-actions {

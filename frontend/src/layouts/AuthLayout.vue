@@ -48,12 +48,17 @@ import { RouterView } from 'vue-router'
 }
 
 .auth-showcase {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   padding: var(--space-9) var(--space-8);
-  color: var(--color-text-inverse);
-  background-color: var(--color-bg-ink);
+  color: var(--color-text-primary);
+  background-color: var(--color-primary-soft);
+  background-image:
+    radial-gradient(640px 420px at 12% 8%, rgba(113, 142, 175, 0.26), transparent 68%),
+    radial-gradient(560px 420px at 92% 88%, rgba(148, 134, 182, 0.22), transparent 70%);
+  border-right: 1px solid var(--color-border);
 }
 
 .showcase-top {
@@ -72,9 +77,10 @@ import { RouterView } from 'vue-router'
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-bold);
   letter-spacing: 0.04em;
-  color: var(--color-text-primary);
-  background-color: var(--color-text-inverse);
+  color: #ffffff;
+  background-image: linear-gradient(135deg, var(--color-primary), var(--color-ai));
   border-radius: var(--radius-md);
+  box-shadow: 0 4px 12px rgba(113, 142, 175, 0.28);
 }
 
 .brand-name {
@@ -94,7 +100,7 @@ import { RouterView } from 'vue-router'
   font-size: 10px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.55);
+  color: var(--color-primary);
 }
 
 .showcase-title {
@@ -110,7 +116,7 @@ import { RouterView } from 'vue-router'
   margin: 0 0 var(--space-6);
   font-size: var(--font-size-sm);
   line-height: var(--line-height-base);
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--color-text-secondary);
 }
 
 .showcase-list {
@@ -126,7 +132,7 @@ import { RouterView } from 'vue-router'
   position: relative;
   padding-left: var(--space-5);
   font-size: var(--font-size-sm);
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--color-text-primary);
 }
 
 .showcase-list li::before {
@@ -136,7 +142,7 @@ import { RouterView } from 'vue-router'
   top: 50%;
   width: 14px;
   height: 1px;
-  background-color: rgba(255, 255, 255, 0.45);
+  background-color: var(--color-primary-light-3);
 }
 
 .showcase-foot {
@@ -144,7 +150,7 @@ import { RouterView } from 'vue-router'
   font-family: var(--font-family-mono);
   font-size: 10px;
   letter-spacing: 0.12em;
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--color-text-tertiary);
 }
 
 .auth-main {
@@ -159,6 +165,11 @@ import { RouterView } from 'vue-router'
 .auth-card {
   width: 100%;
   max-width: 380px;
+  padding: var(--space-7) var(--space-6);
+  background-color: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-modal);
+  box-shadow: var(--shadow-sm);
 }
 
 .auth-brand {

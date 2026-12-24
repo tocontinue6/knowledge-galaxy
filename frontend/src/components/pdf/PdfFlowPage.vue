@@ -1333,11 +1333,11 @@ defineExpose({ rootElement: rootRef })
   position: relative;
   margin: 0 auto;
   overflow: hidden;
-  background-color: #fff;
-  border-radius: 2px;
+  background-color: var(--color-bg-surface);
+  border-radius: 4px;
   box-shadow:
-    0 1px 2px rgba(28, 32, 38, 0.06),
-    0 12px 32px -18px rgba(28, 32, 38, 0.35);
+    0 1px 2px rgba(41, 53, 72, 0.06),
+    0 12px 32px -18px rgba(41, 53, 72, 0.28);
 }
 
 .pdf-canvas-layer {
@@ -1477,7 +1477,7 @@ defineExpose({ rootElement: rootRef })
 .pdf-text-layer :deep(span::selection),
 .pdf-text-layer :deep(br::selection) {
   color: transparent;
-  background: rgba(74, 144, 226, 0.32);
+  background: rgba(113, 142, 175, 0.3);
   text-shadow: none;
 }
 
@@ -1487,14 +1487,14 @@ defineExpose({ rootElement: rootRef })
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: #fbfaf7;
+  background-color: var(--color-bg-page);
 }
 
 .page-placeholder-num {
   font-family: var(--font-family-mono, monospace);
   font-size: 12px;
   letter-spacing: 0.08em;
-  color: #b9b3a6;
+  color: var(--color-text-tertiary);
 }
 
 .page-error {

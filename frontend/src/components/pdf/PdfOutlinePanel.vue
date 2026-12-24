@@ -124,17 +124,17 @@ function levelOf(item: OutlineItem): number {
   left: -1px;
   width: 1px;
   height: 0;
-  background-color: #2b2a26;
+  background-color: var(--color-primary);
   transition: height var(--duration-fast) var(--ease-standard);
   transform: translateY(-50%);
 }
 
 .outline-item:hover {
-  background-color: rgba(28, 32, 38, 0.045);
+  background-color: var(--color-bg-hover);
 }
 
 .outline-item.is-active {
-  background-color: rgba(28, 32, 38, 0.06);
+  background-color: var(--color-primary-soft);
 }
 
 .outline-item.is-active::before {
@@ -143,7 +143,7 @@ function levelOf(item: OutlineItem): number {
 
 .outline-item-title {
   line-height: 1.45;
-  color: #5f584a;
+  color: var(--color-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -153,7 +153,7 @@ function levelOf(item: OutlineItem): number {
   flex: none;
   font-family: var(--font-family-mono, monospace);
   font-size: 10px;
-  color: #b3ac9d;
+  color: var(--color-text-tertiary);
 }
 
 /* 三级层级：字号、字重与缩进逐级递减，形成明显的目录层次 */
@@ -164,11 +164,11 @@ function levelOf(item: OutlineItem): number {
 .outline-item.level-1 .outline-item-title {
   font-size: 13px;
   font-weight: var(--font-weight-medium);
-  color: #2b2a26;
+  color: var(--color-text-primary);
 }
 
 .outline-item.level-1.is-active .outline-item-title {
-  color: #14130f;
+  color: var(--color-primary);
 }
 
 .outline-item.level-2 {
@@ -177,7 +177,7 @@ function levelOf(item: OutlineItem): number {
 
 .outline-item.level-2 .outline-item-title {
   font-size: 12.5px;
-  color: #6b6455;
+  color: var(--color-text-secondary);
 }
 
 .outline-item.level-3 {
@@ -186,6 +186,6 @@ function levelOf(item: OutlineItem): number {
 
 .outline-item.level-3 .outline-item-title {
   font-size: 12px;
-  color: #857d6c;
+  color: var(--color-text-tertiary);
 }
 </style>

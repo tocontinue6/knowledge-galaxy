@@ -109,7 +109,7 @@ function commitGoto(): void {
   font-family: var(--font-family-mono, monospace);
   font-size: 11px;
   letter-spacing: 0.04em;
-  color: #8a8272;
+  color: var(--color-text-tertiary);
   white-space: nowrap;
 }
 
@@ -119,9 +119,9 @@ function commitGoto(): void {
 
 .page-input :deep(.el-input__wrapper) {
   padding: 0 4px;
-  background-color: rgba(255, 255, 255, 0.7);
-  border-radius: 6px;
-  box-shadow: 0 0 0 1px rgba(28, 32, 38, 0.12) inset;
+  background-color: var(--color-bg-surface);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--color-border) inset;
 }
 
 .page-input :deep(.el-input__inner) {
@@ -129,7 +129,7 @@ function commitGoto(): void {
   font-family: var(--font-family-mono, monospace);
   font-size: 12px;
   text-align: center;
-  color: #2b2a26;
+  color: var(--color-text-primary);
 }
 
 .zoom-group {
@@ -144,26 +144,26 @@ function commitGoto(): void {
   padding: 0;
   font-size: 15px;
   line-height: 1;
-  color: #5f584a;
+  color: var(--color-text-secondary);
   cursor: pointer;
   background: transparent;
-  border: 1px solid rgba(28, 32, 38, 0.12);
-  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
 }
 
 .zoom-button:hover {
-  color: var(--color-text-primary);
-  background-color: rgba(255, 255, 255, 0.8);
+  color: var(--color-primary);
+  background-color: var(--color-bg-hover);
 }
 
 .zoom-value {
   min-width: 42px;
   font-family: var(--font-family-mono, monospace);
   font-size: 11px;
-  color: #5f584a;
+  color: var(--color-text-secondary);
   text-align: center;
 }
 
@@ -172,16 +172,16 @@ function commitGoto(): void {
   margin-left: 4px;
   font-family: inherit;
   font-size: 11px;
-  color: #5f584a;
+  color: var(--color-text-secondary);
   cursor: pointer;
   background: transparent;
-  border: 1px solid rgba(28, 32, 38, 0.12);
-  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
 }
 
 .fit-button:hover {
-  color: var(--color-text-primary);
-  background-color: rgba(255, 255, 255, 0.8);
+  color: var(--color-primary);
+  background-color: var(--color-bg-hover);
 }
 
 .draw-group {
@@ -194,12 +194,12 @@ function commitGoto(): void {
   padding: 3px 8px;
   font-family: inherit;
   font-size: 11px;
-  color: #5f584a;
+  color: var(--color-text-secondary);
   white-space: nowrap;
   cursor: pointer;
   background: transparent;
-  border: 1px solid rgba(28, 32, 38, 0.12);
-  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard),
@@ -207,13 +207,13 @@ function commitGoto(): void {
 }
 
 .tool-button:hover {
-  color: var(--color-text-primary);
-  background-color: rgba(255, 255, 255, 0.8);
+  color: var(--color-primary);
+  background-color: var(--color-bg-hover);
 }
 
 .tool-button.is-active {
-  color: #14130f;
-  background-color: #fff;
-  border-color: rgba(28, 32, 38, 0.4);
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-light-5);
 }
 </style>

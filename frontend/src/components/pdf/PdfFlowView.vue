@@ -492,7 +492,7 @@ defineExpose({ scrollToPage, scrollToAnnotation })
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-gutter: stable;
-  background-color: #f4f1ea;
+  background-color: var(--color-bg-subtle);
 }
 
 .flow-track {
@@ -510,6 +510,6 @@ defineExpose({ scrollToPage, scrollToAnnotation })
   font-size: 11px;
   letter-spacing: 0.12em;
   text-align: center;
-  color: #a39c8d;
+  color: var(--color-text-tertiary);
 }
 </style>

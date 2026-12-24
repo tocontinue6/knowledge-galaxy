@@ -1435,14 +1435,14 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 阅读器整体：暖纸底色 + 细分割线，接近 Zotero 的沉浸阅读观感 */
+/* 阅读器整体：浅灰蓝底 + 细分割线，保持长时间阅读的清爽与舒适 */
 .reader-page {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background-color: #f4f1ea;
+  background-color: var(--color-bg-page);
 }
 
 .reader-state {
@@ -1465,8 +1465,8 @@ onBeforeUnmount(() => {
   flex: none;
   height: 54px;
   padding: 0 var(--space-4);
-  background-color: #fbfaf6;
-  border-bottom: 1px solid rgba(28, 32, 38, 0.08);
+  background-color: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .reader-evidence-banner {
@@ -1478,21 +1478,21 @@ onBeforeUnmount(() => {
   padding: 7px var(--space-4);
   font-size: var(--font-size-xs);
   line-height: 1.5;
-  color: #2d4c6e;
-  background-color: #eef4fb;
-  border-bottom: 1px solid rgba(45, 76, 110, 0.14);
+  color: var(--color-info);
+  background-color: var(--color-info-soft);
+  border-bottom: 1px solid rgba(99, 132, 167, 0.2);
 }
 
 .reader-evidence-banner.is-success {
-  color: #245c31;
-  background-color: #eef7f0;
-  border-bottom-color: rgba(36, 92, 49, 0.14);
+  color: var(--color-success);
+  background-color: var(--color-success-soft);
+  border-bottom-color: rgba(86, 132, 109, 0.2);
 }
 
 .reader-evidence-banner.is-warning {
-  color: #7a4b08;
-  background-color: #fbf4e4;
-  border-bottom-color: rgba(122, 75, 8, 0.16);
+  color: var(--color-warning);
+  background-color: var(--color-warning-soft);
+  border-bottom-color: rgba(168, 137, 93, 0.24);
 }
 
 .evidence-banner-text {
@@ -1532,10 +1532,10 @@ onBeforeUnmount(() => {
   width: 28px;
   height: 28px;
   font-size: 15px;
-  color: #5f584a;
+  color: var(--color-text-secondary);
   cursor: pointer;
   background: transparent;
-  border: 1px solid rgba(28, 32, 38, 0.12);
+  border: 1px solid var(--color-border);
   border-radius: 50%;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
@@ -1543,8 +1543,8 @@ onBeforeUnmount(() => {
 }
 
 .back-button:hover {
-  color: #14130f;
-  background-color: #fff;
+  color: var(--color-primary);
+  background-color: var(--color-bg-hover);
 }
 
 .title-block {
@@ -1558,7 +1558,7 @@ onBeforeUnmount(() => {
   font-family: var(--font-family-display);
   font-size: 14px;
   font-weight: var(--font-weight-bold);
-  color: #2b2a26;
+  color: var(--color-text-primary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1567,7 +1567,7 @@ onBeforeUnmount(() => {
   margin: 1px 0 0;
   overflow: hidden;
   font-size: 11px;
-  color: #99917f;
+  color: var(--color-text-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1582,7 +1582,7 @@ onBeforeUnmount(() => {
 .topbar-divider {
   width: 1px;
   height: 18px;
-  background-color: rgba(28, 32, 38, 0.12);
+  background-color: var(--color-border);
 }
 
 .panel-toggle {
@@ -1592,11 +1592,11 @@ onBeforeUnmount(() => {
   padding: 5px 10px;
   font-family: inherit;
   font-size: 12px;
-  color: #5f584a;
+  color: var(--color-text-secondary);
   cursor: pointer;
   background: transparent;
-  border: 1px solid rgba(28, 32, 38, 0.12);
-  border-radius: 7px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard),
@@ -1604,8 +1604,8 @@ onBeforeUnmount(() => {
 }
 
 .panel-toggle:hover {
-  color: #14130f;
-  background-color: rgba(255, 255, 255, 0.8);
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-hover);
 }
 
 .panel-toggle:disabled {
@@ -1614,9 +1614,9 @@ onBeforeUnmount(() => {
 }
 
 .panel-toggle.is-active {
-  color: #14130f;
-  background-color: #fff;
-  border-color: rgba(28, 32, 38, 0.28);
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-light-5);
 }
 
 .reader-stage {
@@ -1633,23 +1633,23 @@ onBeforeUnmount(() => {
   flex-direction: column;
   width: 236px;
   overflow: hidden;
-  background-color: #fbfaf6;
-  border-right: 1px solid rgba(28, 32, 38, 0.08);
+  background-color: var(--color-bg-sidebar);
+  border-right: 1px solid var(--color-border);
 }
 
 /* 左侧面板标题页签：目录与标注共用同一内容区，通过页签切换 */
 .side-head {
   flex: none;
   padding: var(--space-2) var(--space-3) var(--space-1);
-  border-bottom: 1px solid rgba(28, 32, 38, 0.06);
+  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .side-tabs {
   display: flex;
   gap: 2px;
   padding: 2px;
-  background-color: rgba(28, 32, 38, 0.05);
-  border-radius: 8px;
+  background-color: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
 }
 
 .side-tab {
@@ -1661,26 +1661,26 @@ onBeforeUnmount(() => {
   padding: 5px 10px;
   font-family: inherit;
   font-size: 12px;
-  color: #6b6455;
+  color: var(--color-text-secondary);
   cursor: pointer;
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
 }
 
 .side-tab.is-active {
-  color: #14130f;
-  background-color: #fff;
-  box-shadow: 0 1px 3px rgba(28, 32, 38, 0.1);
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .side-tab-count {
   font-family: var(--font-family-mono, monospace);
   font-size: 9px;
-  color: #99917f;
+  color: var(--color-text-tertiary);
 }
 
 .side-body {
@@ -1695,7 +1695,7 @@ onBeforeUnmount(() => {
 }
 
 .side-tab--reference.is-active {
-  color: #7a5200;
+  color: var(--color-warning);
 }
 
 .side-reference-context {
@@ -1726,19 +1726,19 @@ onBeforeUnmount(() => {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  color: #7a5200;
-  background-color: #ffefb3;
+  color: var(--color-warning);
+  background-color: var(--color-finding-soft);
   border-radius: 999px;
 }
 
 .ref-context-badge.is-abstract {
-  color: #4b5563;
-  background-color: #e8e6df;
+  color: var(--color-text-secondary);
+  background-color: var(--color-bg-subtle);
 }
 
 .ref-context-source {
   font-size: 11px;
-  color: #9a917d;
+  color: var(--color-text-tertiary);
 }
 
 .ref-context-quote {
@@ -1747,12 +1747,11 @@ onBeforeUnmount(() => {
   padding: 10px 12px 10px 14px;
   font-size: 13px;
   line-height: 1.75;
-  color: #3a3020;
+  color: var(--color-text-primary);
   overflow-wrap: anywhere;
-  background: linear-gradient(100deg, #fff1b8 0%, #ffe9a3 55%, #fff4cc 100%);
-  border-left: 3px solid #d3a019;
-  border-radius: 0 8px 8px 0;
-  box-shadow: inset 0 -1px 0 rgba(211, 160, 25, 0.14);
+  background: var(--color-finding-soft);
+  border-left: 3px solid var(--color-finding);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
 }
 
 .ref-abstract-section {
@@ -1763,7 +1762,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 12px;
   line-height: 1.7;
-  color: #6d6555;
+  color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
 
@@ -1785,10 +1784,10 @@ onBeforeUnmount(() => {
   height: min(78vh, 820px);
   max-height: calc(100vh - 24px);
   overflow: hidden;
-  background-color: #fbfaf6;
-  border: 1px solid rgba(28, 32, 38, 0.12);
-  border-radius: 12px;
-  box-shadow: 0 28px 64px -28px rgba(28, 32, 38, 0.5);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-modal);
+  box-shadow: var(--shadow-lg);
 }
 
 .drawer-head {
@@ -1800,7 +1799,7 @@ onBeforeUnmount(() => {
   padding: var(--space-2) var(--space-3);
   cursor: grab;
   user-select: none;
-  border-bottom: 1px solid rgba(28, 32, 38, 0.08);
+  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .drawer-head.is-dragging {
@@ -1811,7 +1810,7 @@ onBeforeUnmount(() => {
 .drawer-grip {
   width: 32px;
   height: 4px;
-  background-color: rgba(28, 32, 38, 0.18);
+  background-color: var(--color-border-strong);
   border-radius: 999px;
 }
 
@@ -1819,14 +1818,14 @@ onBeforeUnmount(() => {
   padding: 0 4px;
   font-size: 18px;
   line-height: 1;
-  color: #99917f;
+  color: var(--color-text-tertiary);
   cursor: pointer;
   background: transparent;
   border: none;
 }
 
 .drawer-close:hover {
-  color: #2b2a26;
+  color: var(--color-text-primary);
 }
 
 .drawer-ai {
@@ -1850,12 +1849,12 @@ onBeforeUnmount(() => {
   min-height: 28px;
   padding: 0 8px;
   font-size: 12px;
-  border-radius: 8px;
-  box-shadow: 0 0 0 1px rgba(28, 32, 38, 0.1) inset;
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 1px var(--color-border) inset;
 }
 
 .annotation-filter-select :deep(.el-select__selected-item) {
-  color: #14130f;
+  color: var(--color-text-primary);
 }
 
 .annotation-list {
@@ -1870,21 +1869,21 @@ onBeforeUnmount(() => {
 .annotation-item {
   padding: var(--space-2) var(--space-3);
   cursor: pointer;
-  background-color: #fffdfa;
-  border: 1px solid rgba(28, 32, 38, 0.08);
-  border-radius: 10px;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
   transition:
     border-color var(--duration-fast) var(--ease-standard),
     background-color var(--duration-fast) var(--ease-standard);
 }
 
 .annotation-item:hover {
-  border-color: rgba(28, 32, 38, 0.2);
+  border-color: var(--color-border-strong);
 }
 
 .annotation-item.is-active {
-  background-color: #fff;
-  border-color: rgba(28, 32, 38, 0.35);
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-light-5);
 }
 
 .annotation-meta {
@@ -1893,7 +1892,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: var(--space-2);
   font-size: 11px;
-  color: #99917f;
+  color: var(--color-text-tertiary);
 }
 
 .annotation-color {
@@ -1936,23 +1935,23 @@ onBeforeUnmount(() => {
 }
 
 .annotation-type-badge {
-  color: #6b6455;
-  background-color: rgba(28, 32, 38, 0.06);
+  color: var(--color-text-secondary);
+  background-color: var(--color-bg-subtle);
 }
 
 .annotation-source-badge {
-  color: #8a4b12;
-  background-color: rgba(217, 119, 6, 0.12);
+  color: var(--color-warning);
+  background-color: var(--color-warning-soft);
 }
 
 .annotation-sync-badge {
-  color: #2f6c9e;
-  background-color: rgba(74, 134, 184, 0.12);
+  color: var(--color-info);
+  background-color: var(--color-info-soft);
 }
 
 .annotation-sync-badge.is-warn {
-  color: #a33a3a;
-  background-color: rgba(220, 53, 69, 0.12);
+  color: var(--color-danger);
+  background-color: var(--color-danger-soft);
 }
 
 .annotation-tags {
@@ -1965,14 +1964,14 @@ onBeforeUnmount(() => {
 .annotation-tag {
   padding: 1px 6px;
   font-size: 10px;
-  color: #6b6455;
-  background-color: rgba(28, 32, 38, 0.05);
-  border-radius: 4px;
+  color: var(--color-text-secondary);
+  background-color: var(--color-bg-subtle);
+  border-radius: var(--radius-sm);
 }
 
 .annotation-readonly {
   font-size: 11px;
-  color: #99917f;
+  color: var(--color-text-tertiary);
 }
 
 .color-dot {
@@ -1991,13 +1990,13 @@ onBeforeUnmount(() => {
 }
 
 .annotation-note-block {
-  background-color: #eef5fb;
-  border-left-color: #4a86b8;
+  background-color: var(--color-primary-light-9);
+  border-left-color: var(--color-primary);
 }
 
 .annotation-translate-block {
-  background-color: #f6f3eb;
-  border-left-color: #c2b69c;
+  background-color: var(--color-bg-subtle);
+  border-left-color: var(--color-data);
 }
 
 .annotation-block-label {
@@ -2006,15 +2005,15 @@ onBeforeUnmount(() => {
   font-size: 10px;
   font-weight: var(--font-weight-medium);
   letter-spacing: 0.08em;
-  color: #a39b8b;
+  color: var(--color-text-tertiary);
 }
 
 .annotation-block-label.is-note {
-  color: #2f6c9e;
+  color: var(--color-primary);
 }
 
 .annotation-block-label.is-translate {
-  color: #8a7d63;
+  color: var(--color-text-secondary);
 }
 
 .annotation-quote,
@@ -2027,7 +2026,7 @@ onBeforeUnmount(() => {
 .annotation-translate {
   font-size: 12px;
   line-height: 1.6;
-  color: #5c5546;
+  color: var(--color-text-secondary);
 }
 
 /* 默认紧凑展示：原文、译文、批注均最多两行，双击卡片展开完整内容 */
@@ -2052,7 +2051,7 @@ onBeforeUnmount(() => {
 .annotation-quote {
   font-size: 12px;
   line-height: 1.55;
-  color: #8f887b;
+  color: var(--color-text-tertiary);
 }
 
 /* 批注是用户自己的内容：字号更大、颜色更深，形成阅读重点 */
@@ -2060,7 +2059,7 @@ onBeforeUnmount(() => {
   font-size: 15px;
   font-weight: var(--font-weight-medium);
   line-height: 1.65;
-  color: #1d567f;
+  color: var(--color-secondary);
 }
 
 .annotation-inline-editor {
@@ -2069,9 +2068,9 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: var(--space-2);
   margin-top: var(--space-2);
-  background-color: #f7f4ec;
-  border: 1px solid rgba(28, 32, 38, 0.12);
-  border-radius: 8px;
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
 }
 
 .inline-label {
@@ -2203,7 +2202,7 @@ onBeforeUnmount(() => {
 }
 
 .palette-swatch.is-selected {
-  box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px rgba(28, 32, 38, 0.6);
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px rgba(113, 142, 175, 0.65);
 }
 
 .palette-dot {

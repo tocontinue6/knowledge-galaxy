@@ -3328,7 +3328,7 @@ onMounted(async () => {
   position: absolute;
   inset: 0;
   z-index: 15;
-  background-color: rgba(18, 28, 24, 0.18);
+  background-color: rgba(41, 53, 72, 0.18);
 }
 
 .is-page .conversation-pane {

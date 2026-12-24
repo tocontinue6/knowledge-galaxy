@@ -113,12 +113,10 @@ const CREATE_TYPES: ReadonlyArray<{ label: string; title: string; type: Annotati
   flex-direction: column;
   width: 360px;
   max-width: calc(100% - 16px);
-  background-color: #fffdfa;
-  border: 1px solid rgba(28, 32, 38, 0.1);
-  border-radius: 12px;
-  box-shadow:
-    0 2px 6px rgba(28, 32, 38, 0.1),
-    0 16px 32px -16px rgba(28, 32, 38, 0.45);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-modal);
+  box-shadow: var(--shadow-md);
   transform: translate(-50%, -100%);
 }
 

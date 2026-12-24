@@ -588,19 +588,19 @@ onBeforeUnmount(() => {
 }
 
 .status-badge.is-active {
-  color: #2b7a4b;
-  background-color: rgba(47, 158, 68, 0.12);
+  color: var(--color-success);
+  background-color: var(--color-success-soft);
 }
 
 .status-badge.is-warn {
-  color: #a33a3a;
-  background-color: rgba(220, 53, 69, 0.12);
+  color: var(--color-danger);
+  background-color: var(--color-danger-soft);
 }
 
 .status-badge.is-muted,
 .status-badge.is-dev {
-  color: #6b6455;
-  background-color: rgba(28, 32, 38, 0.07);
+  color: var(--color-text-secondary);
+  background-color: var(--color-bg-subtle);
 }
 
 .connection-actions {
@@ -651,6 +651,6 @@ onBeforeUnmount(() => {
 .unbind-hint {
   margin: var(--space-2) 0 0;
   font-size: var(--font-size-xs);
-  color: #a35b1a;
+  color: var(--color-warning);
 }
 </style>

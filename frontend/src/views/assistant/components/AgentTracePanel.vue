@@ -193,7 +193,7 @@ function toolMeta(tool: ToolCallView): string {
 }
 
 .tool-status--running {
-  color: var(--color-warning, #b88230);
+  color: var(--color-warning);
 }
 
 .tool-status--failed {
@@ -201,11 +201,11 @@ function toolMeta(tool: ToolCallView): string {
 }
 
 .tool-status--completed {
-  color: var(--color-success, #2f9e44);
+  color: var(--color-success);
 }
 
 .tool-status--waiting_confirmation {
-  color: var(--color-warning, #b88230);
+  color: var(--color-warning);
 }
 
 .plan-block {
@@ -234,7 +234,7 @@ function toolMeta(tool: ToolCallView): string {
 }
 
 .plan-badge.is-degraded {
-  color: var(--color-warning, #b88230);
+  color: var(--color-warning);
   border-color: currentcolor;
 }
 

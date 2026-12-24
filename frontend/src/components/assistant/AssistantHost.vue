@@ -153,9 +153,9 @@ onBeforeUnmount(() => {
   width: min(480px, 100vw);
   overflow: hidden;
   pointer-events: auto;
-  background-color: var(--color-bg-surface);
-  border-left: 1px solid var(--color-border);
-  box-shadow: -18px 0 48px rgba(20, 32, 28, 0.16);
+  background-color: var(--color-ai-soft);
+  border-left: 1px solid var(--color-ai-border);
+  box-shadow: -18px 0 48px rgba(41, 53, 72, 0.14);
 }
 
 .assistant-window-layer {
@@ -164,8 +164,8 @@ onBeforeUnmount(() => {
   z-index: 2100;
   display: flex;
   padding: 24px;
-  background-color: rgba(18, 28, 24, 0.42);
-  backdrop-filter: blur(2px);
+  background-color: rgba(41, 53, 72, 0.32);
+  backdrop-filter: blur(4px);
 }
 
 .assistant-window {
@@ -176,7 +176,7 @@ onBeforeUnmount(() => {
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 24px 72px rgba(12, 24, 20, 0.28);
+  box-shadow: var(--shadow-lg);
 }
 
 @media (max-width: 768px) {

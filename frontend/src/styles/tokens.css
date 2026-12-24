@@ -1,68 +1,107 @@
 /**
- * 设计令牌（晨雾纸感主题）
- * 约束：组件样式只允许引用本文件变量，禁止在组件里散写色值、字号、圆角、阴影。
- * 视觉基调：冷白晨雾底 + 墨绿黑文本 + 低饱和雾青强调色 + 发丝分割线，
- * 层次优先靠留白与柔光阴影，而不是黑块与粗边。
+ * Research Space 设计令牌（雾蓝 + 灰紫 · Soft Modern）
+ * 约束：组件样式优先引用本文件变量，保持全局科研工作空间的统一视觉语言。
+ * 视觉基调：明亮浅灰蓝底、白色卡片、低饱和雾蓝品牌色与灰紫 AI 功能色。
  */
 :root,
 :root[data-theme='light'] {
-  /* 品牌色：低饱和雾青，仅用于主操作、选中态与关键数字 */
-  --color-primary: #3f6f66;
-  --color-primary-hover: #35605a;
-  --color-primary-active: #2b5049;
-  --color-primary-soft: #e6f0ec;
-  --color-primary-light-3: #6a948b;
-  --color-primary-light-5: #a8c4bd;
-  --color-primary-light-7: #d3e3de;
-  --color-primary-light-9: #eef5f2;
+  /* 品牌色：低饱和雾蓝，用于主操作、选中态与关键强调 */
+  --color-primary: #718eaf;
+  --color-primary-hover: #5f7e9f;
+  --color-primary-active: #526f8e;
+  --color-primary-soft: #e8eef5;
+  --color-primary-light-3: #8fa7c1;
+  --color-primary-light-5: #b6c7da;
+  --color-primary-light-7: #d6e0ec;
+  --color-primary-light-9: #eef3f8;
 
-  /* 语义色：低饱和，避免状态色比主色更抢眼 */
-  --color-success: #5c9a7d;
-  --color-warning: #b5895c;
-  --color-danger: #b77b76;
-  --color-info: #72827c;
+  /* 次级操作与 AI 功能色：灰紫仅用于 AI、推荐与智能分析 */
+  --color-secondary: #58789a;
+  --color-secondary-soft: #e8eef5;
+  --color-ai: #9486b6;
+  --color-ai-hover: #8072a6;
+  --color-ai-active: #6f6292;
+  --color-ai-soft: #f0edf6;
+  --color-ai-border: #d9d0e8;
+  --color-ai-text: #7d6fa0;
 
-  /* 数据可视化辅助色：处理中/未开始/知识数量，保持低饱和 */
-  --color-chart-info: #5b7fa6;
-  --color-chart-neutral: #c9d3cf;
-  --color-chart-knowledge: #7f9db8;
+  /* 科研内容辅助色：浅青蓝用于数据与实验，淡杏与柔和珊瑚用于发现/异常 */
+  --color-data: #a1bbc0;
+  --color-data-soft: #e8f1f0;
+  --color-finding: #d6b79a;
+  --color-finding-soft: #f7efe6;
+  --color-coral: #c98f87;
+  --color-coral-soft: #f8ecea;
+
+  /* 语义色：与状态标签一致，低饱和但可明确区分 */
+  --color-success: #56846d;
+  --color-success-soft: #e9f3ee;
+  --color-warning: #a8895d;
+  --color-warning-soft: #f6f0e6;
+  --color-warning-light-5: #d9c3a8;
+  --color-warning-border: #eadbc7;
+  --color-danger: #b77870;
+  --color-danger-soft: #f8ecea;
+  --color-danger-light-5: #dfb5af;
+  --color-info: #6384a7;
+  --color-info-soft: #eaf0f7;
+
+  /* 状态标签：背景 / 文字成对使用 */
+  --status-success-bg: #e9f3ee;
+  --status-success-text: #56846d;
+  --status-progress-bg: #eaf0f7;
+  --status-progress-text: #6384a7;
+  --status-pending-bg: #f6f0e6;
+  --status-pending-text: #a8895d;
+  --status-error-bg: #f8ecea;
+  --status-error-text: #b77870;
+  --status-ai-bg: #f0edf6;
+  --status-ai-text: #897bac;
+
+  /* 数据可视化辅助色：雾蓝 / 灰紫 / 浅青 / 淡杏，保持低饱和 */
+  --color-chart-info: #718eaf;
+  --color-chart-neutral: #cbd5e1;
+  --color-chart-knowledge: #9486b6;
 
   /* 文本色 */
-  --color-text-primary: #24302c;
-  --color-text-secondary: #5c6b66;
-  --color-text-tertiary: #8b9994;
+  --color-text-primary: #293548;
+  --color-text-secondary: #778397;
+  --color-text-tertiary: #a0aaba;
   --color-text-inverse: #ffffff;
 
   /* 背景色 */
-  --color-bg-page: #f7f9f8;
+  --color-bg-page: #f4f6f9;
   --color-bg-surface: #ffffff;
-  --color-bg-subtle: #f0f4f2;
-  --color-bg-hover: #eaf0ed;
-  --color-bg-ink: #24302c;
+  --color-bg-card: #ffffff;
+  --color-bg-sidebar: #f8f9fc;
+  --color-bg-subtle: #edf1f6;
+  --color-bg-hover: #e8eef5;
+  --color-bg-ink: #293548;
 
   /* 边框与分割线 */
-  --color-border: #e3e9e6;
-  --color-border-strong: #c8d3ce;
-  --color-border-ink: #24302c;
+  --color-border: #e5e9f0;
+  --color-border-subtle: #edf1f6;
+  --color-border-strong: #c7d4e3;
+  --color-border-ink: #293548;
 
-  /* 单篇论文知识图谱：四大一级板块低饱和辅助色，仅用于辅助识别类别 */
-  --graph-board-background: #4a6f96;
-  --graph-board-background-soft: #eef3f9;
-  --graph-board-background-border: #c9d8e8;
-  --graph-board-method: #4f7d68;
-  --graph-board-method-soft: #edf5f0;
-  --graph-board-method-border: #c5dccf;
-  --graph-board-experiment: #a8703f;
-  --graph-board-experiment-soft: #fbf2e8;
-  --graph-board-experiment-border: #ead4bd;
-  --graph-board-limitation: #7a6599;
-  --graph-board-limitation-soft: #f3eff9;
-  --graph-board-limitation-border: #d9cfe8;
+  /* 单篇论文知识图谱：四大一级板块低饱和辅助色 */
+  --graph-board-background: #6f8bab;
+  --graph-board-background-soft: #e9eff6;
+  --graph-board-background-border: #c5d4e4;
+  --graph-board-method: #7e9f8e;
+  --graph-board-method-soft: #e7f0eb;
+  --graph-board-method-border: #c8dcd2;
+  --graph-board-experiment: #c69a70;
+  --graph-board-experiment-soft: #f7efe5;
+  --graph-board-experiment-border: #e8d4bf;
+  --graph-board-limitation: #9486b6;
+  --graph-board-limitation-soft: #f0edf6;
+  --graph-board-limitation-border: #d8cfe8;
 
-  /* 字体：中文优先，英文与数字回落到柔和的无衬线 */
-  --font-family-base: 'Manrope', 'Inter', 'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
-  --font-family-display: 'Noto Serif SC', 'Source Han Serif SC', 'Iowan Old Style', 'Palatino Linotype', 'Songti SC', Georgia, serif;
-  --font-family-mono: 'IBM Plex Mono', 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+  /* 字体：英文 Inter，中文优先 HarmonyOS Sans / 思源黑体 / 微软雅黑 */
+  --font-family-base: 'Inter', 'HarmonyOS Sans SC', 'Source Han Sans SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  --font-family-display: 'Inter', 'HarmonyOS Sans SC', 'Source Han Sans SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-family-mono: 'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, monospace;
   --font-size-2xs: 11px;
   --font-size-xs: 12px;
   --font-size-sm: 13px;
@@ -70,9 +109,9 @@
   --font-size-md: 15px;
   --font-size-lg: 16px;
   --font-size-3xl: 17px;
-  --font-size-xl: 22px;
-  --font-size-2xl: 28px;
-  --font-size-display: 40px;
+  --font-size-xl: 18px;
+  --font-size-2xl: 24px;
+  --font-size-display: 34px;
   --font-weight-regular: 400;
   --font-weight-medium: 500;
   --font-weight-bold: 600;
@@ -80,7 +119,7 @@
   --line-height-snug: 1.35;
   --line-height-base: 1.7;
 
-  /* 间距 */
+  /* 间距：统一 8px 体系，保留原有刻度名避免破坏组件引用 */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -92,31 +131,33 @@
   --space-9: 48px;
   --space-10: 64px;
 
-  /* 圆角：柔和但不圆润过头 */
-  --radius-sm: 4px;
+  /* 圆角：小标签 6 / 按钮 8 / 卡片 12 / 容器 16 / 弹窗 14 */
+  --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
   --radius-xl: 16px;
+  --radius-card: 12px;
+  --radius-modal: 14px;
   --radius-pill: 999px;
 
-  /* 阴影：带青灰调的柔光，层级靠光影而不是粗边 */
-  --shadow-xs: 0 1px 2px rgba(36, 48, 44, 0.04);
-  --shadow-sm: 0 2px 6px rgba(36, 48, 44, 0.05);
-  --shadow-md: 0 8px 24px rgba(36, 48, 44, 0.07);
-  --shadow-lg: 0 20px 48px rgba(36, 48, 44, 0.1);
+  /* 阴影：带蓝灰调的轻柔光感，保持克制 */
+  --shadow-xs: 0 1px 2px rgba(41, 53, 72, 0.04);
+  --shadow-sm: 0 2px 8px rgba(41, 53, 72, 0.05);
+  --shadow-md: 0 10px 28px rgba(41, 53, 72, 0.08);
+  --shadow-lg: 0 24px 56px rgba(41, 53, 72, 0.12);
 
   /* 缓动与时长 */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --duration-fast: 120ms;
-  --duration-base: 200ms;
+  --duration-base: 180ms;
   --duration-slow: 320ms;
 
   /* 布局尺寸 */
-  --layout-header-height: 60px;
-  --layout-sidebar-width: 236px;
+  --layout-header-height: 64px;
+  --layout-sidebar-width: 232px;
   --layout-content-max-width: 1600px;
-  --layout-content-padding: var(--space-7);
+  --layout-content-padding: 28px;
 
   /* Element Plus 变量映射：第三方组件与设计令牌同源 */
   --el-color-primary: var(--color-primary);
@@ -126,13 +167,14 @@
   --el-color-primary-light-9: var(--color-primary-light-9);
   --el-color-primary-dark-2: var(--color-primary-active);
   --el-color-success: var(--color-success);
-  --el-color-success-light-9: #eef6f1;
+  --el-color-success-light-9: var(--color-success-soft);
   --el-color-warning: var(--color-warning);
-  --el-color-warning-light-9: #f8f2e9;
+  --el-color-warning-light-9: var(--color-warning-soft);
   --el-color-danger: var(--color-danger);
-  --el-color-danger-light-9: #f8efee;
+  --el-color-danger-light-9: var(--color-danger-soft);
   --el-color-error: var(--color-danger);
   --el-color-info: var(--color-info);
+  --el-color-info-light-9: var(--color-info-soft);
   --el-text-color-primary: var(--color-text-primary);
   --el-text-color-regular: var(--color-text-secondary);
   --el-text-color-secondary: var(--color-text-tertiary);
@@ -175,7 +217,9 @@ body {
   line-height: var(--line-height-base);
   color: var(--color-text-primary);
   background-color: var(--color-bg-page);
-  background-image: radial-gradient(1200px 420px at 50% -120px, rgba(95, 141, 134, 0.08), transparent 70%);
+  background-image:
+    radial-gradient(1100px 460px at 16% -12%, rgba(113, 142, 175, 0.13), transparent 66%),
+    radial-gradient(900px 420px at 100% -8%, rgba(148, 134, 182, 0.09), transparent 70%);
   background-repeat: no-repeat;
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
@@ -192,11 +236,11 @@ a:hover {
 }
 
 ::selection {
-  color: var(--color-text-inverse);
-  background-color: var(--color-primary);
+  color: var(--color-text-primary);
+  background-color: rgba(113, 142, 175, 0.24);
 }
 
-/* 键盘焦点：统一雾青外环，不依赖浏览器默认 */
+/* 键盘焦点：统一雾蓝外环，不依赖浏览器默认 */
 a:focus-visible,
 button:focus-visible,
 [role='button']:focus-visible {
@@ -264,8 +308,8 @@ button:focus-visible,
   --el-button-border-color: var(--color-border-strong);
   --el-button-text-color: var(--color-text-primary);
   --el-button-hover-bg-color: var(--color-primary-soft);
-  --el-button-hover-border-color: var(--color-primary);
-  --el-button-hover-text-color: var(--color-primary);
+  --el-button-hover-border-color: var(--color-primary-light-5);
+  --el-button-hover-text-color: var(--color-secondary);
 }
 
 .el-card {
@@ -304,11 +348,11 @@ button:focus-visible,
 }
 
 .el-tabs__item.is-active {
-  color: var(--color-text-primary);
+  color: var(--color-primary);
 }
 
 .el-tabs__active-bar {
-  background-color: var(--color-text-primary);
+  background-color: var(--color-primary);
 }
 
 .el-tabs__nav-wrap::after {
@@ -327,12 +371,12 @@ button:focus-visible,
 .el-textarea__inner:focus {
   box-shadow:
     0 0 0 1px var(--color-primary) inset,
-    0 0 0 3px rgba(63, 111, 102, 0.12);
+    0 0 0 3px rgba(113, 142, 175, 0.16);
 }
 
 .el-dialog,
 .el-drawer {
-  --el-dialog-border-radius: var(--radius-xl);
+  --el-dialog-border-radius: var(--radius-modal);
   border: 1px solid var(--color-border);
   box-shadow: var(--shadow-lg);
 }
@@ -377,7 +421,7 @@ button:focus-visible,
   background-color: var(--color-bg-hover);
 }
 
-/* 页面标题统一为衬线展示字体，组件内无需逐个声明 */
+/* 页面标题使用现代无衬线展示字体，组件内无需逐个声明 */
 #app h2.page-title {
   font-family: var(--font-family-display);
   font-size: var(--font-size-2xl);

@@ -2074,8 +2074,8 @@ function evidenceLocation(evidence: PaperGraphEvidenceItem): string {
   line-height: 1.6;
   color: var(--color-primary);
   cursor: pointer;
-  background-color: var(--color-primary-soft, #eef6f1);
-  border: 1px solid var(--color-primary-light-5, #b9d8c6);
+  background-color: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-light-5);
   border-radius: var(--radius-pill);
   transition:
     color var(--duration-fast) var(--ease-standard),

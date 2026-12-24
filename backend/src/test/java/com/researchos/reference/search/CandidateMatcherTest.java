@@ -70,6 +70,31 @@ class CandidateMatcherTest {
     }
 
     @Test
+    void resolveBestReturnsAmbiguousWhenMultipleAcceptedCandidatesTie() {
+        AcademicWork first = work("Deep Industrial Image Anomaly Detection", "10.1000/a",
+                List.of("Jiaqi Liu"), 2023, "Machine Intelligence Research");
+        first.setExternalId("W1");
+        AcademicWork second = work("Deep Industrial Image Anomaly Detection", "10.1000/b",
+                List.of("Jiaqi Liu"), 2023, "Machine Intelligence Research");
+        second.setExternalId("W2");
+
+        CandidateMatcher.Resolution ambiguous = matcher.resolveBest("Deep Industrial Image Anomaly Detection",
+                List.of("Jiaqi Liu"), 2023, "Machine Intelligence Research", List.of(first, second));
+        assertThat(ambiguous.outcome()).isEqualTo(CandidateMatcher.ResolutionOutcome.AMBIGUOUS);
+        assertThat(ambiguous.accepted()).hasSize(2);
+
+        CandidateMatcher.Resolution single = matcher.resolveBest("Deep Industrial Image Anomaly Detection",
+                List.of("Jiaqi Liu"), 2023, "Machine Intelligence Research", List.of(first));
+        assertThat(single.outcome()).isEqualTo(CandidateMatcher.ResolutionOutcome.MATCHED);
+
+        AcademicWork unrelated = work("Completely Different Paper", null,
+                List.of("Someone Else"), 2019, null);
+        CandidateMatcher.Resolution none = matcher.resolveBest("Deep Industrial Image Anomaly Detection",
+                List.of("Jiaqi Liu"), 2023, "Machine Intelligence Research", List.of(unrelated));
+        assertThat(none.outcome()).isEqualTo(CandidateMatcher.ResolutionOutcome.NOT_FOUND);
+    }
+
+    @Test
     void normalizesDoiPrefixes() {
         assertThat(CandidateMatcher.normalizeDoi("https://doi.org/10.1000/ABC")).isEqualTo("10.1000/ABC");
         assertThat(CandidateMatcher.normalizeDoi("doi: 10.1000/abc")).isEqualTo("10.1000/abc");

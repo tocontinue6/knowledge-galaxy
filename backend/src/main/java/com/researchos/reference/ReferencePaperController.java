@@ -3,15 +3,23 @@ package com.researchos.reference;
 import com.researchos.auth.AuthPrincipal;
 import com.researchos.common.aspect.WebLog;
 import com.researchos.common.result.Result;
-import com.researchos.reference.analysis.ReferenceAnalysisService;
+import com.researchos.reference.candidate.CandidateScreeningService;
+import com.researchos.reference.candidate.CitingPaperService;
+import com.researchos.reference.candidate.KnowledgeAssociationSearchService;
+import com.researchos.reference.candidate.ReferenceIncludeService;
 import com.researchos.reference.download.ReferenceDownloadService;
 import com.researchos.reference.download.batch.ReferenceDownloadBatchService;
 import com.researchos.reference.download.consistency.ReferenceDownloadConsistencyService;
 import com.researchos.reference.dto.ReferenceAnalyzeRequest;
+import com.researchos.reference.dto.ReferenceCitingSearchResponse;
 import com.researchos.reference.dto.ReferenceConsistencyReportResponse;
 import com.researchos.reference.dto.ReferenceDownloadBatchRequest;
 import com.researchos.reference.dto.ReferenceDownloadTaskResponse;
 import com.researchos.reference.dto.ReferenceExtractionResponse;
+import com.researchos.reference.dto.ReferenceIncludeBatchResponse;
+import com.researchos.reference.dto.ReferenceIncludeRequest;
+import com.researchos.reference.dto.KnowledgeAssociationSearchResponse;
+import com.researchos.reference.dto.KnowledgeSearchRequest;
 import com.researchos.reference.dto.ReferencePaperResponse;
 import com.researchos.reference.dto.ReferenceSearchBatchResponse;
 import com.researchos.reference.dto.ReferenceSearchItemResponse;
@@ -33,8 +41,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 引用论文接口：基于 GROBID 提取直接参考文献（阶段 2）、多源学术检索（阶段 3）、
- * 匹配定级与 AI 重要程度分析任务（阶段 4）。
+ * 引用论文接口：基于 GROBID 提取直接参考文献、多源学术检索、候选 AI 精筛与确认纳入。
  * 路径与旧文献增强接口 /api/v1/papers/{id}/references 隔离，避免语义冲突。
  */
 @Tag(name = "引用论文")
@@ -44,25 +51,34 @@ public class ReferencePaperController {
 
     private final ReferencePaperService referencePaperService;
     private final ReferenceSearchService referenceSearchService;
-    private final ReferenceAnalysisService referenceAnalysisService;
     private final ReferenceDownloadService referenceDownloadService;
     private final ReferenceDownloadBatchService referenceDownloadBatchService;
     private final ReferenceDownloadConsistencyService referenceDownloadConsistencyService;
+    private final CitingPaperService citingPaperService;
+    private final CandidateScreeningService candidateScreeningService;
+    private final KnowledgeAssociationSearchService knowledgeAssociationSearchService;
+    private final ReferenceIncludeService referenceIncludeService;
     private final TaskService taskService;
 
     public ReferencePaperController(ReferencePaperService referencePaperService,
                                     ReferenceSearchService referenceSearchService,
-                                    ReferenceAnalysisService referenceAnalysisService,
                                     ReferenceDownloadService referenceDownloadService,
                                     ReferenceDownloadBatchService referenceDownloadBatchService,
                                     ReferenceDownloadConsistencyService referenceDownloadConsistencyService,
+                                    CitingPaperService citingPaperService,
+                                    CandidateScreeningService candidateScreeningService,
+                                    KnowledgeAssociationSearchService knowledgeAssociationSearchService,
+                                    ReferenceIncludeService referenceIncludeService,
                                     TaskService taskService) {
         this.referencePaperService = referencePaperService;
         this.referenceSearchService = referenceSearchService;
-        this.referenceAnalysisService = referenceAnalysisService;
         this.referenceDownloadService = referenceDownloadService;
         this.referenceDownloadBatchService = referenceDownloadBatchService;
         this.referenceDownloadConsistencyService = referenceDownloadConsistencyService;
+        this.citingPaperService = citingPaperService;
+        this.candidateScreeningService = candidateScreeningService;
+        this.knowledgeAssociationSearchService = knowledgeAssociationSearchService;
+        this.referenceIncludeService = referenceIncludeService;
         this.taskService = taskService;
     }
 
@@ -109,17 +125,52 @@ public class ReferencePaperController {
                 principal.userId(), principal.roleCode()));
     }
 
-    @Operation(summary = "发起引用文献匹配定级与 AI 重要程度分析（异步任务）")
+    @Operation(summary = "向后追踪：检索引用核心论文的后续文献（OpenAlex cited_by 分页拉取与初筛）")
     @WebLog
-    @PostMapping("/analyze")
-    public Result<TaskResponse> analyze(@AuthenticationPrincipal AuthPrincipal principal,
-                                        @PathVariable Long projectId,
-                                        @PathVariable Long paperId,
-                                        @RequestBody(required = false) ReferenceAnalyzeRequest request) {
-        List<Long> referenceIds = request == null ? null : request.referenceIds();
-        TaskRecord task = referenceAnalysisService.requestAnalysis(projectId, paperId, referenceIds,
+    @PostMapping("/citing/search")
+    public Result<ReferenceCitingSearchResponse> searchCiting(@AuthenticationPrincipal AuthPrincipal principal,
+                                                              @PathVariable Long projectId,
+                                                              @PathVariable Long paperId) {
+        return Result.success(citingPaperService.searchCiting(projectId, paperId,
+                principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "基于核心论文正式知识节点多路检索候选论文（A/B/C/D 检索范围）")
+    @WebLog
+    @PostMapping("/knowledge-search")
+    public Result<KnowledgeAssociationSearchResponse> searchByKnowledgeNodes(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long projectId,
+            @PathVariable Long paperId,
+            @RequestBody(required = false) KnowledgeSearchRequest request) {
+        List<Long> nodeIds = request == null ? null : request.nodeIds();
+        return Result.success(knowledgeAssociationSearchService.search(projectId, paperId, nodeIds,
+                principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "AI 精筛候选论文：区分研究内容相关与研究方法相关（异步任务）")
+    @WebLog
+    @PostMapping("/screen")
+    public Result<TaskResponse> screenCandidates(@AuthenticationPrincipal AuthPrincipal principal,
+                                                 @PathVariable Long projectId,
+                                                 @PathVariable Long paperId,
+                                                 @RequestBody(required = false) ReferenceAnalyzeRequest request) {
+        List<Long> candidateIds = request == null ? null : request.referenceIds();
+        TaskRecord task = candidateScreeningService.requestScreening(projectId, paperId, candidateIds,
                 principal.userId(), principal.roleCode());
         return Result.success(taskService.toResponse(task));
+    }
+
+    @Operation(summary = "确认纳入项目文献：勾选候选论文后下载/解析、去重并自动触发基础信息提取")
+    @WebLog
+    @PostMapping("/include")
+    public Result<ReferenceIncludeBatchResponse> includeCandidates(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable Long projectId,
+            @PathVariable Long paperId,
+            @RequestBody(required = false) ReferenceIncludeRequest request) {
+        return Result.success(referenceIncludeService.includeBatch(projectId, paperId, request,
+                principal.userId(), principal.roleCode()));
     }
 
     @Operation(summary = "下载单篇引用论文 PDF（查找来源、校验、保存并更新状态）")

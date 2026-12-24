@@ -46,6 +46,10 @@ public class ReferenceDownloadService {
     private static final Logger log = LoggerFactory.getLogger(ReferenceDownloadService.class);
 
     public static final String SOURCE_REFERENCE_DOWNLOAD = "REFERENCE_DOWNLOAD";
+    /** 向后追踪（被引文献）下载来源，与向前追溯参考文献区分记录 */
+    public static final String SOURCE_CITING_DOWNLOAD = "CITING_DOWNLOAD";
+    /** 用户手动导入来源（由既有上传/DOI 导入链路写入，本模块保留统一定义） */
+    public static final String SOURCE_MANUAL_IMPORT = "MANUAL_IMPORT";
     public static final String STATUS_PENDING = "PENDING";
     public static final String STATUS_DOWNLOADING = "DOWNLOADING";
     public static final String STATUS_SUCCESS = "SUCCESS";
@@ -341,9 +345,10 @@ public class ReferenceDownloadService {
         String checksum = sha256(bytes);
         Long relatedFolderId = corePaperFolderService.ensureRelatedFolder(projectId, corePaper, userId);
         long targetFolderId = relatedFolderId == null ? 0L : relatedFolderId;
-        StoredFile duplicated = findDuplicateReferenceFile(projectId, checksum, targetFolderId);
+        String fileSource = isCitingReference(reference) ? SOURCE_CITING_DOWNLOAD : SOURCE_REFERENCE_DOWNLOAD;
+        StoredFile duplicated = findDuplicateReferenceFile(projectId, checksum);
         if (duplicated != null) {
-            log.info("引用论文 PDF 命中哈希去重 referenceId={} existingFileId={} checksum={}",
+            log.info("引用论文 PDF 命中项目内哈希去重 referenceId={} existingFileId={} checksum={}",
                     reference.getId(), duplicated.getId(), checksum);
             return new SavedFile(duplicated.getId(), duplicated.getStorageKey(),
                     resolved.versionType(), checksum);
@@ -372,7 +377,7 @@ public class ReferenceDownloadService {
         record.setStorageKey(storageKey);
         record.setChecksum(checksum);
         record.setProcessStatus("UPLOADED");
-        record.setSource(SOURCE_REFERENCE_DOWNLOAD);
+        record.setSource(fileSource);
         record.setVersionType(resolved.versionType());
         record.setReferencePaperId(reference.getId());
         record.setCreatedBy(userId);
@@ -417,21 +422,25 @@ public class ReferenceDownloadService {
         }
     }
 
-    private StoredFile findDuplicateReferenceFile(Long projectId, String checksum, long folderId) {
+    /** 同一项目内同一篇论文只保存一份：按内容哈希在项目范围内复用已有文件（含用户上传与其他来源下载）。 */
+    private StoredFile findDuplicateReferenceFile(Long projectId, String checksum) {
         List<StoredFile> duplicates = fileMapper.selectList(new LambdaQueryWrapper<StoredFile>()
                 .eq(StoredFile::getProjectId, projectId)
                 .eq(StoredFile::getChecksum, checksum)
-                .eq(StoredFile::getSource, SOURCE_REFERENCE_DOWNLOAD)
-                .eq(StoredFile::getFolderId, folderId)
+                .in(StoredFile::getSource, List.of("UPLOAD", SOURCE_REFERENCE_DOWNLOAD, SOURCE_CITING_DOWNLOAD))
                 .eq(StoredFile::getDeleted, 0L)
                 .orderByAsc(StoredFile::getId)
-                .last("LIMIT 3"));
+                .last("LIMIT 5"));
         for (StoredFile candidate : duplicates) {
             if (candidate.getStorageKey() != null && storageService.exists(candidate.getStorageKey())) {
                 return candidate;
             }
         }
         return null;
+    }
+
+    private boolean isCitingReference(ReferencePaper reference) {
+        return reference != null && "CITING".equals(reference.getSourceType());
     }
 
     private void applySuccess(ReferencePaper reference, SavedFile saved,

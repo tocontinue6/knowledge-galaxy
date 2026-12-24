@@ -3,6 +3,7 @@ package com.researchos.literature;
 import com.researchos.knowledge.KnowledgeExtractionService;
 import com.researchos.literature.dto.PaperDirectoryItem;
 import com.researchos.literature.mapper.PaperMapper;
+import com.researchos.literature.mapper.ProjectCorePaperMapper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
 import com.researchos.project.ProjectAccessGuard;
 import com.researchos.reference.ReferencePaper;
@@ -30,6 +31,8 @@ class ProjectPaperServiceDirectoryTest {
     @Mock
     private ReferencePaperMapper referencePaperMapper;
     @Mock
+    private ProjectCorePaperMapper projectCorePaperMapper;
+    @Mock
     private ProjectAccessGuard accessGuard;
     @Mock
     private KnowledgeExtractionService knowledgeExtractionService;
@@ -39,7 +42,7 @@ class ProjectPaperServiceDirectoryTest {
     @BeforeEach
     void setUp() {
         service = new ProjectPaperService(projectPaperMapper, paperMapper, referencePaperMapper,
-                accessGuard, knowledgeExtractionService);
+                projectCorePaperMapper, accessGuard, knowledgeExtractionService);
     }
 
     @Test
@@ -55,6 +58,7 @@ class ProjectPaperServiceDirectoryTest {
         when(referencePaperMapper.selectList(any())).thenReturn(List.of(
                 reference(1L, 200L, 7, "Reference A"),
                 reference(1L, 999L, 8, "Unparsed Reference")));
+        when(projectCorePaperMapper.selectList(any())).thenReturn(List.of());
 
         List<PaperDirectoryItem> result = service.listPaperDirectory(6L, 2L, "USER");
 
@@ -66,6 +70,30 @@ class ProjectPaperServiceDirectoryTest {
                 .containsExactly(2L);
         assertThat(result.get(0).references().get(0).title()).isEqualTo("Reference A");
         assertThat(result.get(1).references()).isEmpty();
+    }
+
+    @Test
+    void referencePaperWithCoreRoleStaysAtTopLevelWhileOldCoreReferencesRemain() {
+        ProjectPaper coreLink = link(101L, 1L);
+        ProjectPaper derivedLink = link(102L, 2L);
+        when(projectPaperMapper.selectList(any())).thenReturn(List.of(coreLink, derivedLink));
+        when(paperMapper.selectList(any())).thenReturn(List.of(
+                paper(1L, "Old Core", 100L, "COMPLETED"),
+                paper(2L, "Promoted Core", 200L, "COMPLETED")));
+        when(referencePaperMapper.selectList(any())).thenReturn(List.of(
+                reference(1L, 200L, 7, "Promoted Core")));
+        ProjectCorePaper role = new ProjectCorePaper();
+        role.setProjectId(6L);
+        role.setPaperId(2L);
+        role.setIsCurrent(1);
+        role.setDeleted(0L);
+        when(projectCorePaperMapper.selectList(any())).thenReturn(List.of(role));
+
+        List<PaperDirectoryItem> result = service.listPaperDirectory(6L, 2L, "USER");
+
+        assertThat(result).extracting(PaperDirectoryItem::paperId).containsExactly(1L, 2L);
+        assertThat(result.get(0).references()).extracting(item -> item.paperId()).containsExactly(2L);
+        assertThat(result.get(1).title()).isEqualTo("Promoted Core");
     }
 
     private ProjectPaper link(Long id, Long paperId) {

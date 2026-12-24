@@ -73,6 +73,7 @@ const FIELD_LABELS: Record<string, string> = {
   participatingPapers: '参与比较论文',
   publicationYear: '发表年份',
   commonMethods: '共同研究方法对比',
+  researchRelations: '跨论文研究关系与方法演进',
   knowledgeName: '共同知识',
   papers: '涉及论文',
   nodeTitle: '图谱节点',

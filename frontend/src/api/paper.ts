@@ -9,6 +9,7 @@ import type {
   PaperPage,
   PaperParagraphItem,
   PaperUpdatePayload,
+  ProjectCorePaper,
   ProjectPaperItem,
   ProjectPaperQuery,
   ProjectPaperUpdatePayload,
@@ -79,6 +80,16 @@ export function fetchMetadataOnlyPapers(
 /** 知识图谱论文目录树：核心论文及其关联文献引用论文 */
 export function fetchPaperDirectory(projectId: number): Promise<PaperDirectoryItem[]> {
   return http.get<PaperDirectoryItem[]>(`/v1/projects/${projectId}/papers/directory`)
+}
+
+/** 获取当前研究任务核心论文角色 */
+export function fetchCurrentCorePaper(projectId: number): Promise<ProjectCorePaper> {
+  return http.get<ProjectCorePaper>(`/v1/projects/${projectId}/core-paper`)
+}
+
+/** 将项目内任意论文设为当前研究任务核心论文（复用已有 PDF、解析、图谱与研究主线） */
+export function setCurrentCorePaper(projectId: number, paperId: number): Promise<ProjectCorePaper> {
+  return http.post<ProjectCorePaper>(`/v1/projects/${projectId}/core-paper`, { paperId })
 }
 
 /** 关联已有文献到项目，重复关联返回 40900 */

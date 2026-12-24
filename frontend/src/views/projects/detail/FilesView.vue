@@ -389,6 +389,12 @@ watch(referenceDialogVisible, (visible) => {
   }
 })
 
+/** 后台批量获取全文完成后刷新当前目录，使新下载的引用论文及时出现在“关联文献”目录 */
+function handleReferenceDownloadFinished(): void {
+  void handleFolderChanged()
+  void loadFiles(true)
+}
+
 /** 操作列「⋯」菜单 */
 function handleRowCommand(command: string, file: FileItem): void {
   if (command === 'retry') {
@@ -692,6 +698,7 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
       :project-id="projectId"
       :paper-id="referencePaperId"
       :paper-title="referencePaperTitle"
+      @download-finished="handleReferenceDownloadFinished"
     />
   </section>
 </template>

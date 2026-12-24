@@ -87,27 +87,31 @@ app:
     ads-token: ${ADS_API_TOKEN:}
     connect-timeout-ms: ${ACADEMIC_CONNECT_TIMEOUT_MS:5000}
     request-timeout-ms: ${ACADEMIC_REQUEST_TIMEOUT_MS:15000}
-    max-attempts: ${ACADEMIC_MAX_ATTEMPTS:2}
+    max-attempts: ${ACADEMIC_MAX_ATTEMPTS:4}
+    retry-base-wait-ms: ${ACADEMIC_RETRY_BASE_WAIT_MS:1000}
+    retry-max-wait-ms: ${ACADEMIC_RETRY_MAX_WAIT_MS:30000}
+    retry-max-total-wait-ms: ${ACADEMIC_RETRY_MAX_TOTAL_WAIT_MS:60000}
+    retry-jitter-ms: ${ACADEMIC_RETRY_JITTER_MS:250}
     cache-ttl-minutes: ${ACADEMIC_CACHE_TTL_MINUTES:1440}
     cache-max-size: ${ACADEMIC_CACHE_MAX_SIZE:2000}
     concurrency: ${ACADEMIC_SEARCH_CONCURRENCY:4}
     crossref-min-interval-ms: ${CROSSREF_MIN_INTERVAL_MS:200}
-    openalex-min-interval-ms: ${OPENALEX_MIN_INTERVAL_MS:100}
+    openalex-min-interval-ms: ${OPENALEX_MIN_INTERVAL_MS:250}
     semantic-scholar-min-interval-ms: ${SEMANTIC_SCHOLAR_MIN_INTERVAL_MS:1100}
     unpaywall-min-interval-ms: ${UNPAYWALL_MIN_INTERVAL_MS:200}
-  # 引用文献 AI 重要程度分析（阶段 4：评分权重可按环境变量调整，后端按权重归一化计算）
-  reference-analysis:
-    batch-size: ${REFERENCE_ANALYSIS_BATCH_SIZE:8}
-    core-abstract-chars: ${REFERENCE_ANALYSIS_CORE_ABSTRACT_CHARS:1500}
-    ref-abstract-chars: ${REFERENCE_ANALYSIS_REF_ABSTRACT_CHARS:900}
-    citation-context-chars: ${REFERENCE_ANALYSIS_CITATION_CONTEXT_CHARS:600}
-    weights:
-      method-model: ${REFERENCE_WEIGHT_METHOD_MODEL:0.30}
-      research-question: ${REFERENCE_WEIGHT_RESEARCH_QUESTION:0.20}
-      citation-role: ${REFERENCE_WEIGHT_CITATION_ROLE:0.20}
-      experiment: ${REFERENCE_WEIGHT_EXPERIMENT:0.15}
-      content: ${REFERENCE_WEIGHT_CONTENT:0.15}
-  # 引用论文单篇 PDF 下载（阶段 6：网络超时、大小限制、重试与可选代理；默认沿用学术检索代理）
+    # 知识节点关联检索与评分配置（权重为百分比，服务层按总权重归一化）
+    knowledge-weight-same-entity: ${KNOWLEDGE_WEIGHT_SAME_ENTITY:35}
+    knowledge-weight-family: ${KNOWLEDGE_WEIGHT_FAMILY:20}
+    knowledge-weight-variant: ${KNOWLEDGE_WEIGHT_VARIANT:25}
+    knowledge-weight-problem: ${KNOWLEDGE_WEIGHT_PROBLEM:10}
+    knowledge-weight-route-value: ${KNOWLEDGE_WEIGHT_ROUTE_VALUE:10}
+    knowledge-recommend-high: ${KNOWLEDGE_RECOMMEND_HIGH:80}
+    knowledge-recommend-medium: ${KNOWLEDGE_RECOMMEND_MEDIUM:60}
+    knowledge-recommend-supplement: ${KNOWLEDGE_RECOMMEND_SUPPLEMENT:40}
+    knowledge-max-anchors: ${KNOWLEDGE_MAX_ANCHORS:6}
+    knowledge-max-queries: ${KNOWLEDGE_MAX_QUERIES:10}
+    knowledge-per-query: ${KNOWLEDGE_PER_QUERY:10}
+  # 引用论文单篇 PDF 下载（网络超时、大小限制、重试与可选代理；默认沿用学术检索代理）
   reference-download:
     connect-timeout-ms: ${REFERENCE_DOWNLOAD_CONNECT_TIMEOUT_MS:5000}
     request-timeout-ms: ${REFERENCE_DOWNLOAD_REQUEST_TIMEOUT_MS:45000}

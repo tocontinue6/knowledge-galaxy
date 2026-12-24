@@ -5,8 +5,12 @@ import com.researchos.crosspaper.CrossPaperMatchService;
 import com.researchos.file.StoredFile;
 import com.researchos.file.mapper.FileMapper;
 import com.researchos.papergraph.PaperGraphDraftService;
+import com.researchos.papergraph.mainline.PaperMainlineService;
 import com.researchos.projectgraph.service.ProjectGraphBuildService;
-import com.researchos.reference.analysis.ReferenceAnalysisService;
+import com.researchos.literature.extraction.BasicExtractionService;
+import com.researchos.researchrelation.ResearchRelationService;
+import com.researchos.reference.candidate.CandidateScreeningService;
+import com.researchos.reference.candidate.ReferenceIncludeService;
 import com.researchos.reference.download.CorePaperFolderService;
 import com.researchos.graph.projection.GraphBackfillService;
 import com.researchos.integration.zotero.service.ZoteroImportService;
@@ -44,6 +48,7 @@ public class TaskWorker {
     private final LiteratureAnalysisService analysisService;
     private final KnowledgeExtractionService knowledgeExtractionService;
     private final PaperGraphDraftService paperGraphDraftService;
+    private final PaperMainlineService paperMainlineService;
     private final ProjectGraphBuildService projectGraphBuildService;
     private final EmbeddingService embeddingService;
     private final DocumentArtifactService documentArtifactService;
@@ -55,7 +60,10 @@ public class TaskWorker {
     private final CrossPaperMatchService crossPaperMatchService;
     private final ZoteroImportService zoteroImportService;
     private final ZoteroSyncService zoteroSyncService;
-    private final ReferenceAnalysisService referenceAnalysisService;
+    private final CandidateScreeningService candidateScreeningService;
+    private final ReferenceIncludeService referenceIncludeService;
+    private final BasicExtractionService basicExtractionService;
+    private final ResearchRelationService researchRelationService;
     private final CorePaperFolderService corePaperFolderService;
 
     public TaskWorker(TaskService taskService, FileMapper fileMapper, PaperMapper paperMapper,
@@ -63,6 +71,7 @@ public class TaskWorker {
                       LiteratureAnalysisService analysisService,
                       KnowledgeExtractionService knowledgeExtractionService,
                       PaperGraphDraftService paperGraphDraftService,
+                      PaperMainlineService paperMainlineService,
                       ProjectGraphBuildService projectGraphBuildService,
                       EmbeddingService embeddingService,
                       DocumentArtifactService documentArtifactService,
@@ -73,7 +82,10 @@ public class TaskWorker {
                       CrossPaperMatchService crossPaperMatchService,
                       ZoteroImportService zoteroImportService,
                       ZoteroSyncService zoteroSyncService,
-                      ReferenceAnalysisService referenceAnalysisService,
+                      CandidateScreeningService candidateScreeningService,
+                      ReferenceIncludeService referenceIncludeService,
+                      BasicExtractionService basicExtractionService,
+                      ResearchRelationService researchRelationService,
                       CorePaperFolderService corePaperFolderService) {
         this.taskService = taskService;
         this.fileMapper = fileMapper;
@@ -82,6 +94,7 @@ public class TaskWorker {
         this.analysisService = analysisService;
         this.knowledgeExtractionService = knowledgeExtractionService;
         this.paperGraphDraftService = paperGraphDraftService;
+        this.paperMainlineService = paperMainlineService;
         this.projectGraphBuildService = projectGraphBuildService;
         this.embeddingService = embeddingService;
         this.documentArtifactService = documentArtifactService;
@@ -93,7 +106,10 @@ public class TaskWorker {
         this.crossPaperMatchService = crossPaperMatchService;
         this.zoteroImportService = zoteroImportService;
         this.zoteroSyncService = zoteroSyncService;
-        this.referenceAnalysisService = referenceAnalysisService;
+        this.candidateScreeningService = candidateScreeningService;
+        this.referenceIncludeService = referenceIncludeService;
+        this.basicExtractionService = basicExtractionService;
+        this.researchRelationService = researchRelationService;
         this.corePaperFolderService = corePaperFolderService;
     }
 
@@ -124,15 +140,39 @@ public class TaskWorker {
                 extractKnowledge(task);
             } else if ("PAPER_GRAPH".equals(task.getTaskType())) {
                 buildPaperGraph(task);
+            } else if ("PAPER_MAINLINE".equals(task.getTaskType())) {
+                paperMainlineService.execute(task);
+                taskService.markCompleted(task.getId(), 100);
+                try {
+                    researchRelationService.markStaleForCorePaper(task.getProjectId(), task.getBusinessId(),
+                            task.getUserId(), "核心论文研究主线已更新，可能需要重新分析研究关系");
+                } catch (RuntimeException ex) {
+                    log.warn("标记研究关系可能过期失败 paperId={} cause={}",
+                            task.getBusinessId(), ex.getMessage());
+                }
+                log.info("研究主线生成任务完成 taskId={} projectId={} paperId={}",
+                        task.getId(), task.getProjectId(), task.getBusinessId());
             } else if ("CROSS_PAPER_MATCH".equals(task.getTaskType())) {
                 crossPaperMatchService.execute(task);
                 taskService.markCompleted(task.getId(), 100);
                 log.info("跨论文知识关联任务完成 taskId={} projectId={} crossTaskId={}",
                         task.getId(), task.getProjectId(), task.getBusinessId());
             } else if ("REFERENCE_ANALYSIS".equals(task.getTaskType())) {
-                referenceAnalysisService.execute(task);
+                taskService.markFailed(task.getId(), "旧引用文献重要程度分析任务已停用，请使用候选 AI 精筛");
+            } else if ("CANDIDATE_SCREENING".equals(task.getTaskType())) {
+                candidateScreeningService.execute(task);
                 taskService.markCompleted(task.getId(), 100);
-                log.info("引用文献重要程度分析任务完成 taskId={} projectId={} paperId={}",
+                log.info("候选论文 AI 精筛任务完成 taskId={} projectId={} paperId={}",
+                        task.getId(), task.getProjectId(), task.getBusinessId());
+            } else if ("BASIC_EXTRACTION".equals(task.getTaskType())) {
+                basicExtractionService.execute(task);
+                taskService.markCompleted(task.getId(), 100);
+                log.info("基础研究信息提取任务完成 taskId={} projectId={} paperId={}",
+                        task.getId(), task.getProjectId(), task.getBusinessId());
+            } else if ("RESEARCH_RELATION".equals(task.getTaskType())) {
+                researchRelationService.execute(task);
+                taskService.markCompleted(task.getId(), 100);
+                log.info("研究关系分析任务完成 taskId={} projectId={} relatedPaperId={}",
                         task.getId(), task.getProjectId(), task.getBusinessId());
             } else if ("PROJECT_GRAPH_BUILD".equals(task.getTaskType())) {
                 projectGraphBuildService.execute(task);
@@ -159,6 +199,13 @@ public class TaskWorker {
             // 只有解析任务的 businessId 是文件 ID，其他任务（摘要/知识抽取/图谱）都是文献 ID
             if ("PARSE".equals(task.getTaskType())) {
                 markFileFailed(task.getBusinessId(), ex.getMessage());
+                try {
+                    basicExtractionService.markParseFailed(task.getProjectId(), task.getBusinessId(),
+                            ex.getMessage(), task.getUserId());
+                } catch (RuntimeException hookEx) {
+                    log.warn("记录候选论文解析失败状态异常 fileId={} cause={}",
+                            task.getBusinessId(), hookEx.getMessage());
+                }
             } else if ("KNOWLEDGE".equals(task.getTaskType())) {
                 updatePaperKnowledgeStatus(task.getBusinessId(), "FAILED", task.getUserId());
             }
@@ -286,6 +333,11 @@ public class TaskWorker {
                 corePaperFolderService.syncPaperFolder(task.getProjectId(), paper, task.getUserId());
             } catch (RuntimeException ex) {
                 log.warn("解析完成后同步核心论文目录失败 paperId={} cause={}", paper.getId(), ex.getMessage());
+            }
+            try {
+                referenceIncludeService.onParsedFile(task.getProjectId(), paper, file.getId(), task.getUserId());
+            } catch (RuntimeException ex) {
+                log.warn("解析完成后处理确认纳入候选失败 paperId={} cause={}", paper.getId(), ex.getMessage());
             }
             knowledgeExtractionService.triggerAutoExtraction(task.getProjectId(), paper.getId(),
                     task.getUserId());

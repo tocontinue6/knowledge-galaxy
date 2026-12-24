@@ -397,6 +397,7 @@ public class ReferenceSearchService {
         reference.setMatchStatus(assessment.matchStatus());
         reference.setMatchConfidence(assessment.matchConfidence());
         reference.setMatchSource(primarySource);
+        reference.setYearPriority(com.researchos.reference.candidate.CandidateRules.yearPriority(reference.getYear()));
 
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("provider", primarySource);

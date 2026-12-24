@@ -3,19 +3,34 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchProjects } from '@/api/project'
-import { fetchPaper, fetchPaperDirectory, fetchProjectPapers } from '@/api/paper'
+import {
+  fetchCurrentCorePaper,
+  fetchPaper,
+  fetchPaperDirectory,
+  fetchProjectPapers,
+  setCurrentCorePaper,
+} from '@/api/paper'
+import { fetchMainlineRelatedNodes } from '@/api/referencePaper'
 import {
   approvePaperGraphDraft,
   deletePaperGraphDraftEvidence,
   deletePaperGraphDraftNode,
-  deletePaperGraphDraftRelation,
   fetchLatestPaperGraphDraft,
   fetchPaperGraphFormal,
   requestPaperGraphDraft,
   updatePaperGraphDraftEvidence,
   updatePaperGraphDraftNode,
-  updatePaperGraphDraftRelation,
 } from '@/api/paperGraph'
+import {
+  createPaperMainlineEdge,
+  createPaperMainlineNode,
+  deletePaperMainlineEdge,
+  deletePaperMainlineNode,
+  fetchPaperMainline,
+  requestPaperMainlineGeneration,
+  restorePaperMainlineVersion,
+  updatePaperMainlineNode,
+} from '@/api/paperMainline'
 import { isApiError } from '@/request/error'
 import { usePreferredProject } from '@/composables/usePreferredProject'
 import type { Paper, PaperDirectoryItem, PaperParseStatus, ProjectPaperItem } from '@/types/paper'
@@ -26,10 +41,19 @@ import type {
   PaperGraphEvidencePayload,
   PaperGraphNodeItem,
   PaperGraphNodeUpdatePayload,
-  PaperGraphRelationItem,
-  PaperGraphRelationUpdatePayload,
   PaperGraphSemanticRelationItem,
 } from '@/types/paperGraph'
+import type {
+  PaperMainlineDetail,
+  PaperMainlineEdgeItem,
+  PaperMainlineEdgePayload,
+  PaperMainlineEvidenceItem,
+  PaperMainlineNodeItem,
+  PaperMainlineNodePayload,
+  PaperMainlineStage,
+  PaperMainlineVersionItem,
+} from '@/types/paperMainline'
+import type { MainlineRelatedNode } from '@/types/referencePaper'
 import {
   PAPER_GRAPH_BOARDS,
   PAPER_GRAPH_SEMANTIC_RELATIONS,
@@ -49,11 +73,22 @@ import {
 import { buildChildGroups } from '@/utils/paperGraphDetail'
 import { buildPaperGraphEvidenceReaderTarget } from '@/utils/paperGraphEvidence'
 import {
-  buildPaperGraphRelationLayout,
-  type PaperGraphRelationEdgeLayout,
-} from '@/utils/paperGraphRelationLayout'
+  PAPER_MAINLINE_EDGE_TYPES,
+  PAPER_MAINLINE_METHOD_MARKS,
+  PAPER_MAINLINE_STAGES,
+  paperMainlineEdgeLabel,
+  paperMainlineMarkLabel,
+  paperMainlineMarkTone,
+  paperMainlineStageLabel,
+  toPaperGraphEvidence,
+} from '@/utils/paperMainline'
+import {
+  buildPaperMainlineLayout,
+  type PaperMainlineLayoutEdge,
+  type PaperMainlineLayoutNode,
+} from '@/utils/paperMainlineLayout'
 import PaperGraphNodePanel from '@/components/papergraph/PaperGraphNodePanel.vue'
-import PaperGraphRelationPanel from '@/components/papergraph/PaperGraphRelationPanel.vue'
+import PaperMainlinePanel from '@/components/papergraph/PaperMainlinePanel.vue'
 import CrossPaperViewDialog from '@/components/papergraph/CrossPaperViewDialog.vue'
 import ReferencePaperDialog from '@/components/reference/ReferencePaperDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -100,6 +135,8 @@ const papers = ref<ProjectPaperItem[]>([])
 const paperDirectory = ref<PaperDirectoryItem[]>([])
 const selectedCorePaperId = ref<number | null>(null)
 const selectedPaperId = ref<number | null>(null)
+const currentCorePaperId = ref<number | null>(null)
+const settingCorePaper = ref(false)
 const paperDetail = ref<Paper | null>(null)
 const referencePaperDialogVisible = ref(false)
 
@@ -116,14 +153,45 @@ const displaySource = ref<'formal' | 'draft'>('formal')
 const graphLoading = ref(false)
 const graphError = ref('')
 const reviewingNodeId = ref<number | null>(null)
-const reviewingRelationId = ref<number | null>(null)
 const savingNodeId = ref<number | null>(null)
 const deletingNodeId = ref<number | null>(null)
-const savingRelationId = ref<number | null>(null)
-const deletingRelationId = ref<number | null>(null)
 const approvingDraft = ref(false)
 const regenerating = ref(false)
 const crossPaperDialogVisible = ref(false)
+
+// 研究主线（独立于层级图谱保存，按需生成）
+const mainline = ref<PaperMainlineDetail | null>(null)
+const mainlineLoading = ref(false)
+const mainlineError = ref('')
+const mainlineGenerating = ref(false)
+const mainlineStaleDismissed = ref(false)
+const mainlineRelatedNodes = ref<MainlineRelatedNode[]>([])
+const mainlineRelatedLoading = ref(false)
+const mainlineRelatedError = ref('')
+const selectedMainlineNodeId = ref<number | null>(null)
+const selectedMainlineEdgeId = ref<number | null>(null)
+const mainlineSavingNode = ref(false)
+const mainlineDeletingNode = ref(false)
+const mainlineDeletingEdge = ref(false)
+const mainlineNodeDialogVisible = ref(false)
+const mainlineNodeDialogMode = ref<'create' | 'edit'>('create')
+const mainlineNodeForm = ref({
+  id: 0,
+  stage: 'PROBLEM' as PaperMainlineStage,
+  title: '',
+  summary: '',
+  content: '',
+  methodMark: '',
+  methodMarkReason: '',
+})
+const mainlineEdgeDialogVisible = ref(false)
+const mainlineEdgeForm = ref({
+  sourceNodeId: undefined as number | undefined,
+  targetNodeId: undefined as number | undefined,
+  edgeType: 'FLOW',
+  label: '',
+  description: '',
+})
 
 /** 跨论文关联匹配支持的知识类型：研究方法（模型/算法/技术）与理论/核心概念 */
 const CROSS_PAPER_KNOWLEDGE_TYPES = new Set([
@@ -138,11 +206,9 @@ const CROSS_PAPER_KNOWLEDGE_TYPES = new Set([
 ])
 
 // 画布交互状态
-const viewMode = ref<'hierarchy' | 'relations'>('hierarchy')
+const viewMode = ref<'hierarchy' | 'mainline'>('hierarchy')
 const graphFullscreen = ref(false)
 const selectedNodeId = ref<number | null>(null)
-const selectedRelationId = ref<number | null>(null)
-const relationFallbackNotice = ref('')
 const expandedIds = ref<Set<number>>(new Set())
 const childLimits = ref<Map<number, number>>(new Map())
 const stageRef = ref<HTMLDivElement | null>(null)
@@ -153,7 +219,12 @@ const cameraAnimated = ref(false)
 const isPanning = ref(false)
 
 let graphRequestSeq = 0
+let mainlineRequestSeq = 0
+let mainlineRelatedRequestSeq = 0
 let pollTimer: number | null = null
+let mainlinePollTimer: number | null = null
+let mainlinePollAttempts = 0
+const MAX_MAINLINE_POLL_ATTEMPTS = 200
 let cameraTimer: number | null = null
 let panState: PanState | null = null
 let suppressStageClick = false
@@ -215,7 +286,7 @@ function findDirectoryPaper(paperId: number | null): { paperId: number; title: s
   return null
 }
 
-/** 找到某篇论文归属的核心论文（自身是核心论文时返回自身，引用论文返回其核心论文） */
+/** 找到某篇论文归属的核心论文（自身是核心论文时优先返回自身，其次才是其归属的旧核心论文） */
 function findCoreIdForPaper(paperId: number | null): number | null {
   if (!paperId) {
     return null
@@ -224,6 +295,8 @@ function findCoreIdForPaper(paperId: number | null): number | null {
     if (core.paperId === paperId) {
       return core.paperId
     }
+  }
+  for (const core of paperDirectory.value) {
     if (core.references.some((item) => item.paperId === paperId)) {
       return core.paperId
     }
@@ -274,6 +347,40 @@ function handleCorePaperChange(value: number | string | null | undefined): void 
   selectedCorePaperId.value = nextPaperId
   if (selectedPaperId.value !== nextPaperId) {
     selectedPaperId.value = nextPaperId
+  }
+}
+
+/** 将当前查看的任意论文设为当前研究任务的核心论文；旧核心及其关联关系、分析结果全部保留 */
+async function handleSetCurrentCore(): Promise<void> {
+  const targetProjectId = projectId.value
+  const paperId = selectedPaperId.value
+  if (!targetProjectId || !paperId || paperId === currentCorePaperId.value || settingCorePaper.value) {
+    return
+  }
+  settingCorePaper.value = true
+  try {
+    const result = await setCurrentCorePaper(targetProjectId, paperId)
+    if (projectId.value !== targetProjectId) {
+      return
+    }
+    currentCorePaperId.value = result.paperId
+    referencePaperDialogVisible.value = false
+    const directory = await fetchPaperDirectory(targetProjectId).catch(() => paperDirectory.value)
+    if (projectId.value !== targetProjectId) {
+      return
+    }
+    paperDirectory.value = directory
+    selectedCorePaperId.value = paperId
+    if (selectedPaperId.value !== paperId) {
+      selectedPaperId.value = paperId
+    }
+    ElMessage.success(
+      '已设为当前核心论文；原有核心论文及其关联分析已保留，可点击「引用论文」重新开展向前追溯和向后追踪',
+    )
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '设为当前核心论文失败，请稍后重试'))
+  } finally {
+    settingCorePaper.value = false
   }
 }
 
@@ -469,18 +576,102 @@ const layout = computed(() => {
   return buildPaperGraphLayout(graphNodes.value, expandedIds.value, childLimits.value)
 })
 
-const relationLayout = computed(() =>
-  buildPaperGraphRelationLayout(currentGraph.value, selectedNodeId.value),
-)
-
-const activeLayout = computed(() =>
-  viewMode.value === 'relations' ? relationLayout.value : layout.value,
-)
-
 const graphHasNodes = computed(() => layout.value.nodes.length > 0)
 
 const selectedNode = computed<PaperGraphNodeItem | null>(() =>
   selectedNodeId.value === null ? null : (nodeById.value.get(selectedNodeId.value) ?? null),
+)
+
+// ------------------------------------------------------------------ 研究主线派生数据
+
+const mainlineLayout = computed(() => buildPaperMainlineLayout(mainline.value))
+
+const mainlineNodeById = computed(() => {
+  const map = new Map<number, PaperMainlineNodeItem>()
+  for (const node of mainline.value?.nodes ?? []) {
+    map.set(node.id, node)
+  }
+  return map
+})
+
+const selectedMainlineNode = computed<PaperMainlineNodeItem | null>(() =>
+  selectedMainlineNodeId.value === null
+    ? null
+    : (mainlineNodeById.value.get(selectedMainlineNodeId.value) ?? null),
+)
+
+const selectedMainlineEdge = computed<PaperMainlineEdgeItem | null>(() => {
+  if (selectedMainlineEdgeId.value === null) {
+    return null
+  }
+  return (mainline.value?.edges ?? []).find((edge) => edge.id === selectedMainlineEdgeId.value) ?? null
+})
+
+const mainlineRelatedMap = computed<Record<number, MainlineRelatedNode>>(() => {
+  const map: Record<number, MainlineRelatedNode> = {}
+  for (const group of mainlineRelatedNodes.value) {
+    map[group.nodeId] = group
+  }
+  return map
+})
+
+const selectedMainlineRelatedGroup = computed<MainlineRelatedNode | null>(() => {
+  if (selectedMainlineNodeId.value === null) {
+    return null
+  }
+  return mainlineRelatedMap.value[selectedMainlineNodeId.value] ?? null
+})
+
+function mainlineNodeRelatedCount(nodeId: number): number {
+  return mainlineRelatedMap.value[nodeId]?.papers.length ?? 0
+}
+
+function mainlineNodeRelatedPending(nodeId: number): boolean {
+  return mainlineRelatedMap.value[nodeId]?.papers.some((paper) => paper.hasPendingConfirm) ?? false
+}
+
+const mainlineNodeEvidences = computed<PaperMainlineEvidenceItem[]>(() => {
+  const node = selectedMainlineNode.value
+  if (!node) {
+    return []
+  }
+  return (mainline.value?.evidence ?? []).filter((item) => item.nodeId === node.id)
+})
+
+const mainlineEdgeEvidences = computed<PaperMainlineEvidenceItem[]>(() => {
+  const edge = selectedMainlineEdge.value
+  if (!edge) {
+    return []
+  }
+  return (mainline.value?.evidence ?? []).filter((item) => item.edgeId === edge.id)
+})
+
+const mainlineReady = computed(() => mainline.value?.status === 'READY')
+const mainlineEditable = computed(() => mainlineReady.value && !mainlineGenerating.value)
+const mainlineBusy = computed(
+  () => mainlineGenerating.value || mainline.value?.status === 'GENERATING',
+)
+const mainlineFailed = computed(
+  () => !mainlineBusy.value && mainline.value?.status === 'FAILED',
+)
+const mainlineStaleVisible = computed(
+  () =>
+    viewMode.value === 'mainline' &&
+    mainlineReady.value &&
+    Boolean(mainline.value?.stale) &&
+    !mainlineStaleDismissed.value,
+)
+
+const canvasWidth = computed(() =>
+  viewMode.value === 'mainline' ? mainlineLayout.value.width : layout.value.width,
+)
+const canvasHeight = computed(() =>
+  viewMode.value === 'mainline' ? mainlineLayout.value.height : layout.value.height,
+)
+const canvasHasContent = computed(() =>
+  viewMode.value === 'mainline'
+    ? mainlineLayout.value.nodes.length > 0
+    : layout.value.nodes.length > 0,
 )
 
 const selectedAncestorIds = computed<Set<number>>(() => {
@@ -576,69 +767,6 @@ const selectedNodeEvidences = computed<PaperGraphEvidenceItem[]>(() => {
   return (currentGraph.value?.evidence ?? []).filter((item) => item.nodeId === selected.id)
 })
 
-const selectedRelation = computed<PaperGraphRelationItem | null>(() => {
-  if (selectedRelationId.value === null) {
-    return null
-  }
-  return (
-    currentGraph.value?.relations.find(
-      (relation) =>
-        relation.id === selectedRelationId.value && relation.relationKind === 'SEMANTIC',
-    ) ?? null
-  )
-})
-
-const selectedRelationSourceNode = computed<PaperGraphNodeItem | null>(() => {
-  const relation = selectedRelation.value
-  if (!relation) {
-    return null
-  }
-  return nodeById.value.get(relation.sourceNodeId) ?? null
-})
-
-const selectedRelationTargetNode = computed<PaperGraphNodeItem | null>(() => {
-  const relation = selectedRelation.value
-  if (!relation) {
-    return null
-  }
-  return nodeById.value.get(relation.targetNodeId) ?? null
-})
-
-const selectedRelationEvidences = computed<PaperGraphEvidenceItem[]>(() => {
-  const relation = selectedRelation.value
-  if (!relation) {
-    return []
-  }
-  return (currentGraph.value?.evidence ?? []).filter((item) => item.relationId === relation.id)
-})
-
-const relationConnectedNodes = computed<
-  Array<{ nodeId: number; title: string; count: number }>
->(() => {
-  const counts = new Map<number, number>()
-  for (const relation of currentGraph.value?.relations ?? []) {
-    if (relation.relationKind !== 'SEMANTIC') {
-      continue
-    }
-    counts.set(relation.sourceNodeId, (counts.get(relation.sourceNodeId) ?? 0) + 1)
-    counts.set(relation.targetNodeId, (counts.get(relation.targetNodeId) ?? 0) + 1)
-  }
-  return [...counts.entries()]
-    .map(([nodeId, count]) => ({
-      nodeId,
-      title: nodeById.value.get(nodeId)?.title ?? `节点 #${nodeId}`,
-      count,
-    }))
-    .filter((item) => nodeById.value.has(item.nodeId))
-    .sort((left, right) => {
-      if (left.count !== right.count) {
-        return right.count - left.count
-      }
-      return left.nodeId - right.nodeId
-    })
-    .slice(0, 8)
-})
-
 const panelEyebrow = computed(() => {
   const selected = selectedNode.value
   if (!selected) {
@@ -680,14 +808,13 @@ const canCollapseSelected = computed(() => {
 const zoomPercent = computed(() => Math.round(zoom.value * 100))
 
 const worldStyle = computed(() => ({
-  width: `${activeLayout.value.width}px`,
-  height: `${activeLayout.value.height}px`,
+  width: `${canvasWidth.value}px`,
+  height: `${canvasHeight.value}px`,
   transform: `translate3d(${panX.value}px, ${panY.value}px, 0) scale(${zoom.value})`,
 }))
 
 const worldViewBox = computed(
-  () =>
-    `0 0 ${Math.max(activeLayout.value.width, 1)} ${Math.max(activeLayout.value.height, 1)}`,
+  () => `0 0 ${Math.max(canvasWidth.value, 1)} ${Math.max(canvasHeight.value, 1)}`,
 )
 
 // ------------------------------------------------------------------ 展示辅助
@@ -737,10 +864,6 @@ function nodeClasses(item: PaperGraphLayoutNode): Record<string, boolean> {
     'is-selected': selectedNodeId.value === node.id,
     'is-related': relatedNodeIds.value.has(node.id) && selectedNodeId.value !== node.id,
     'is-dimmed': selectedNodeId.value !== null && !relatedNodeIds.value.has(node.id),
-    'is-relation-endpoint':
-      selectedRelation.value !== null &&
-      (selectedRelation.value.sourceNodeId === node.id ||
-        selectedRelation.value.targetNodeId === node.id),
     'is-expanded': item.expanded,
     'is-pending': node.needsConfirmation && graphEditable.value,
     'is-ai': node.claimNature === 'AI_ANALYSIS',
@@ -763,30 +886,74 @@ function moreStyle(item: PaperGraphLayoutMore): Record<string, string> {
   }
 }
 
-function relationEdgeLabelStyle(edge: PaperGraphRelationEdgeLayout): Record<string, string> {
+function mainlineNodeStyle(item: PaperMainlineLayoutNode): Record<string, string> {
+  return {
+    width: `${item.width}px`,
+    height: `${item.height}px`,
+    transform: `translate3d(${item.x - item.width / 2}px, ${item.y - item.height / 2}px, 0)`,
+  }
+}
+
+function mainlineNodeClasses(item: PaperMainlineLayoutNode): Record<string, boolean> {
+  const node = item.node
+  return {
+    'is-selected': selectedMainlineNodeId.value === node.id,
+    'is-verify-target':
+      selectedMainlineEdge.value?.edgeType === 'VERIFY' &&
+      selectedMainlineEdge.value.targetNodeId === node.id,
+    'is-verify-source':
+      selectedMainlineEdge.value?.edgeType === 'VERIFY' &&
+      selectedMainlineEdge.value.sourceNodeId === node.id,
+    'is-pending': node.needsConfirmation,
+    [`tone-${node.stage.toLowerCase()}`]: true,
+  }
+}
+
+function mainlineEdgeLabelStyle(edge: PaperMainlineLayoutEdge): Record<string, string> {
   return {
     left: `${edge.labelX}px`,
     top: `${edge.labelY}px`,
   }
 }
 
-function relationEdgeMarker(edge: PaperGraphRelationEdgeLayout): string | undefined {
-  if (!edge.directed) {
-    return undefined
+function mainlineEdgeLabelText(edge: PaperMainlineLayoutEdge): string {
+  if (edge.edge.label) {
+    return edge.edge.label
   }
-  return selectedRelationId.value === edge.relationId
-    ? 'url(#relation-arrow-active)'
-    : 'url(#relation-arrow)'
+  if (edge.edge.edgeType === 'VERIFY') {
+    return '验证关联'
+  }
+  return ''
 }
 
-function relationNodeSub(item: PaperGraphLayoutNode): string {
-  if (item.node.methodNature) {
-    return paperGraphMethodNatureLabel(item.node.methodNature)
+function mainlineEdgeMarker(edge: PaperMainlineLayoutEdge): string {
+  if (edge.edge.edgeType === 'VERIFY') {
+    return 'url(#mainline-arrow-verify)'
   }
-  if (item.node.id === relationLayout.value.centerId) {
-    return '关联中心'
+  return selectedMainlineEdgeId.value === edge.edge.id
+    ? 'url(#mainline-arrow-active)'
+    : 'url(#mainline-arrow)'
+}
+
+function formatVersionTime(value: string | null): string {
+  if (!value) {
+    return ''
   }
-  return '一度关联'
+  return value.replace('T', ' ').slice(0, 16)
+}
+
+function mainlineVersionOptionLabel(version: PaperMainlineVersionItem): string {
+  const statusLabel =
+    version.status === 'READY'
+      ? '当前生效'
+      : version.status === 'ARCHIVED'
+        ? '历史版本'
+        : version.status === 'GENERATING'
+          ? '生成中'
+          : '生成失败'
+  const edited = version.editedByUser ? ' · 人工编辑' : ''
+  const time = formatVersionTime(version.updatedAt ?? version.createdAt)
+  return `v${version.versionNo} · ${statusLabel}${edited}${time ? ` · ${time}` : ''}`
 }
 
 // ------------------------------------------------------------------ 图谱加载
@@ -827,8 +994,6 @@ function graphKey(graph: PaperGraphDetail | null): string {
 
 function resetGraphViewState(graph: PaperGraphDetail | null): void {
   viewMode.value = 'hierarchy'
-  selectedRelationId.value = null
-  relationFallbackNotice.value = ''
   hierarchyCamera = null
   if (!graph || graph.nodes.length === 0) {
     expandedIds.value = new Set()
@@ -857,6 +1022,7 @@ function resetGraphViewState(graph: PaperGraphDetail | null): void {
 function clearGraphData(): void {
   graphRequestSeq += 1
   clearPollTimer()
+  clearMainlineData()
   emptyPollAttempts = 0
   regeneratePollAttempts = 0
   formalGraph.value = null
@@ -973,6 +1139,479 @@ function reloadCurrentGraph(): void {
   }
 }
 
+// ------------------------------------------------------------------ 研究主线：加载、按需生成、编辑与版本
+
+function clearMainlinePoll(): void {
+  if (mainlinePollTimer !== null) {
+    window.clearTimeout(mainlinePollTimer)
+    mainlinePollTimer = null
+  }
+}
+
+function clearMainlineData(): void {
+  mainlineRequestSeq += 1
+  clearMainlinePoll()
+  mainlinePollAttempts = 0
+  mainline.value = null
+  mainlineLoading.value = false
+  mainlineError.value = ''
+  mainlineGenerating.value = false
+  mainlineStaleDismissed.value = false
+  selectedMainlineNodeId.value = null
+  selectedMainlineEdgeId.value = null
+  mainlineNodeDialogVisible.value = false
+  mainlineEdgeDialogVisible.value = false
+  mainlineRelatedRequestSeq += 1
+  mainlineRelatedNodes.value = []
+  mainlineRelatedLoading.value = false
+  mainlineRelatedError.value = ''
+}
+
+async function loadMainlineRelatedNodes(targetProjectId: number, targetPaperId: number): Promise<void> {
+  if (targetProjectId <= 0 || targetPaperId <= 0) {
+    mainlineRelatedNodes.value = []
+    return
+  }
+  const seq = ++mainlineRelatedRequestSeq
+  mainlineRelatedLoading.value = true
+  mainlineRelatedError.value = ''
+  try {
+    const groups = await fetchMainlineRelatedNodes(targetProjectId, targetPaperId)
+    if (
+      seq !== mainlineRelatedRequestSeq ||
+      projectId.value !== targetProjectId ||
+      selectedPaperId.value !== targetPaperId
+    ) {
+      return
+    }
+    mainlineRelatedNodes.value = Array.isArray(groups) ? groups : []
+  } catch (error) {
+    if (seq !== mainlineRelatedRequestSeq) {
+      return
+    }
+    mainlineRelatedNodes.value = []
+    mainlineRelatedError.value = resolveErrorMessage(error, '研究主线关联论文加载失败，请稍后重试')
+  } finally {
+    if (seq === mainlineRelatedRequestSeq) {
+      mainlineRelatedLoading.value = false
+    }
+  }
+}
+
+function openMainlineRelatedEvidence(payload: {
+  paperId: number
+  page: number | null
+  evidenceText: string | null
+  relationId: number
+}): void {
+  if (!payload.paperId || !payload.page || payload.page <= 0) {
+    return
+  }
+  const query: Record<string, string> = {
+    page: String(payload.page),
+    evidence: String(payload.relationId),
+    nature: 'DIRECT',
+    sourceKind: 'PARAGRAPH',
+    from: 'paper-graph',
+  }
+  if (projectId.value > 0) {
+    query.projectId = String(projectId.value)
+  }
+  if (route.name === 'knowledge-graph') {
+    query.fromGlobal = '1'
+  }
+  const quote = (payload.evidenceText ?? '').trim().slice(0, 160)
+  if (quote) {
+    query.quote = quote
+  }
+  void router.push({
+    name: 'literature-read',
+    params: { paperId: String(payload.paperId) },
+    query,
+  })
+}
+
+function scheduleMainlinePoll(targetProjectId: number, targetPaperId: number): void {
+  clearMainlinePoll()
+  if (mainlinePollAttempts >= MAX_MAINLINE_POLL_ATTEMPTS) {
+    mainlineError.value = '研究主线生成时间较长，请稍后手动刷新查看结果'
+    return
+  }
+  mainlinePollAttempts += 1
+  mainlinePollTimer = window.setTimeout(() => {
+    if (projectId.value === targetProjectId && selectedPaperId.value === targetPaperId) {
+      void loadPaperMainline(targetProjectId, targetPaperId, true)
+    }
+  }, 3000)
+}
+
+async function loadPaperMainline(
+  targetProjectId: number,
+  targetPaperId: number,
+  silent = false,
+): Promise<void> {
+  clearMainlinePoll()
+  if (targetProjectId <= 0 || targetPaperId <= 0) {
+    clearMainlineData()
+    return
+  }
+  const seq = ++mainlineRequestSeq
+  if (!silent) {
+    mainlineLoading.value = true
+  }
+  mainlineError.value = ''
+  try {
+    const detail = await fetchPaperMainline(targetProjectId, targetPaperId)
+    if (
+      seq !== mainlineRequestSeq ||
+      projectId.value !== targetProjectId ||
+      selectedPaperId.value !== targetPaperId
+    ) {
+      return
+    }
+    const previousMainlineId = mainline.value?.mainlineId ?? null
+    const previousStatus = mainline.value?.status ?? null
+    mainline.value = detail
+    if (detail?.status === 'GENERATING') {
+      scheduleMainlinePoll(targetProjectId, targetPaperId)
+    } else if (mainlineGenerating.value) {
+      const finished =
+        detail !== null &&
+        (detail.status === 'READY' || detail.status === 'FAILED') &&
+        (previousMainlineId === null ||
+          detail.mainlineId !== previousMainlineId ||
+          previousStatus === 'GENERATING')
+      if (finished) {
+        mainlineGenerating.value = false
+        mainlinePollAttempts = 0
+      } else {
+        // 任务已提交但新版本尚未写入，继续轮询等待生成结果
+        scheduleMainlinePoll(targetProjectId, targetPaperId)
+      }
+    } else {
+      mainlinePollAttempts = 0
+    }
+    if (previousMainlineId !== (detail?.mainlineId ?? null)) {
+      mainlineStaleDismissed.value = false
+      selectedMainlineNodeId.value = null
+      selectedMainlineEdgeId.value = null
+    }
+    if (
+      selectedMainlineNodeId.value !== null &&
+      !(detail?.nodes ?? []).some((node) => node.id === selectedMainlineNodeId.value)
+    ) {
+      selectedMainlineNodeId.value = null
+    }
+    if (
+      selectedMainlineEdgeId.value !== null &&
+      !(detail?.edges ?? []).some((edge) => edge.id === selectedMainlineEdgeId.value)
+    ) {
+      selectedMainlineEdgeId.value = null
+    }
+    if (detail?.status === 'READY') {
+      void loadMainlineRelatedNodes(targetProjectId, targetPaperId)
+    } else {
+      mainlineRelatedRequestSeq += 1
+      mainlineRelatedNodes.value = []
+      mainlineRelatedLoading.value = false
+      mainlineRelatedError.value = ''
+    }
+    if (viewMode.value === 'mainline' && canvasHasContent.value) {
+      await nextTick()
+      fitGraph()
+    }
+  } catch (error) {
+    if (seq !== mainlineRequestSeq) {
+      return
+    }
+    mainlineGenerating.value = false
+    if (!silent) {
+      mainlineError.value = resolveErrorMessage(error, '研究主线加载失败，请稍后重试')
+    }
+  } finally {
+    if (seq === mainlineRequestSeq) {
+      mainlineLoading.value = false
+    }
+  }
+}
+
+async function handleGenerateMainline(): Promise<void> {
+  const targetProjectId = projectId.value
+  const targetPaperId = selectedPaperId.value
+  if (targetProjectId <= 0 || !targetPaperId || mainlineBusy.value) {
+    return
+  }
+  if (!formalGraph.value) {
+    ElMessage.warning('请先审核通过层级图谱生成正式图谱，再生成研究主线')
+    return
+  }
+  mainlineGenerating.value = true
+  mainlineStaleDismissed.value = false
+  mainlineError.value = ''
+  try {
+    await requestPaperMainlineGeneration(targetProjectId, targetPaperId)
+    ElMessage.success('已提交研究主线生成任务，完成后会自动刷新')
+    mainlinePollAttempts = 0
+    await loadPaperMainline(targetProjectId, targetPaperId, true)
+    if (mainlineGenerating.value) {
+      scheduleMainlinePoll(targetProjectId, targetPaperId)
+    }
+  } catch (error) {
+    mainlineGenerating.value = false
+    ElMessage.error(resolveErrorMessage(error, '发起研究主线生成失败，请稍后重试'))
+  }
+}
+
+async function handleRestoreMainlineVersion(versionId: number): Promise<void> {
+  const detail = mainline.value
+  const targetPaperId = selectedPaperId.value
+  if (!detail || !targetPaperId || versionId === detail.mainlineId) {
+    return
+  }
+  const target = detail.versions.find((item) => item.id === versionId)
+  if (!target) {
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `恢复版本 v${target.versionNo} 为当前生效版本？当前版本会保留在历史版本中，不会被删除或覆盖。`,
+      '恢复研究主线版本',
+      { confirmButtonText: '确认恢复', cancelButtonText: '取消', type: 'info' },
+    )
+  } catch {
+    return
+  }
+  try {
+    const next = await restorePaperMainlineVersion(projectId.value, targetPaperId, versionId)
+    mainline.value = next
+    mainlineStaleDismissed.value = false
+    selectedMainlineNodeId.value = null
+    selectedMainlineEdgeId.value = null
+    void loadMainlineRelatedNodes(projectId.value, targetPaperId)
+    ElMessage.success(`已恢复研究主线版本 v${target.versionNo}`)
+    if (viewMode.value === 'mainline' && canvasHasContent.value) {
+      await nextTick()
+      fitGraph()
+    }
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '恢复研究主线版本失败，请稍后重试'))
+  }
+}
+
+function selectMainlineNode(nodeId: number): void {
+  selectedMainlineEdgeId.value = null
+  selectedMainlineNodeId.value = nodeId
+}
+
+function selectMainlineEdge(edgeId: number): void {
+  selectedMainlineEdgeId.value = edgeId
+}
+
+function clearMainlineSelection(): void {
+  selectedMainlineNodeId.value = null
+  selectedMainlineEdgeId.value = null
+}
+
+function openCreateMainlineNode(): void {
+  mainlineNodeDialogMode.value = 'create'
+  mainlineNodeForm.value = {
+    id: 0,
+    stage: 'PROBLEM',
+    title: '',
+    summary: '',
+    content: '',
+    methodMark: '',
+    methodMarkReason: '',
+  }
+  mainlineNodeDialogVisible.value = true
+}
+
+function openEditMainlineNode(node: PaperMainlineNodeItem): void {
+  mainlineNodeDialogMode.value = 'edit'
+  mainlineNodeForm.value = {
+    id: node.id,
+    stage: node.stage,
+    title: node.title,
+    summary: node.summary ?? '',
+    content: node.content ?? '',
+    methodMark: node.methodMark ?? '',
+    methodMarkReason: node.methodMarkReason ?? '',
+  }
+  mainlineNodeDialogVisible.value = true
+}
+
+async function submitMainlineNode(): Promise<void> {
+  const detail = mainline.value
+  const form = mainlineNodeForm.value
+  if (!detail || mainlineSavingNode.value) {
+    return
+  }
+  const title = form.title.trim()
+  if (!title) {
+    ElMessage.warning('请输入节点标题')
+    return
+  }
+  const payload: PaperMainlineNodePayload = {
+    stage: form.stage,
+    title,
+    summary: form.summary.trim() || null,
+    content: form.content.trim() || null,
+    methodMark: form.stage === 'METHOD' ? form.methodMark || null : null,
+    methodMarkReason:
+      form.stage === 'METHOD' ? form.methodMarkReason.trim() || null : null,
+  }
+  mainlineSavingNode.value = true
+  const beforeIds = new Set(detail.nodes.map((node) => node.id))
+  try {
+    let next: PaperMainlineDetail
+    if (mainlineNodeDialogMode.value === 'create') {
+      next = await createPaperMainlineNode(projectId.value, detail.mainlineId, payload)
+    } else {
+      next = await updatePaperMainlineNode(projectId.value, detail.mainlineId, form.id, payload)
+    }
+    mainline.value = next
+    mainlineNodeDialogVisible.value = false
+    if (mainlineNodeDialogMode.value === 'create') {
+      const created = next.nodes.find((node) => !beforeIds.has(node.id))
+      if (created) {
+        selectedMainlineEdgeId.value = null
+        selectedMainlineNodeId.value = created.id
+      }
+      ElMessage.success('已新增研究主线节点')
+    } else {
+      ElMessage.success('研究主线节点已保存')
+    }
+  } catch (error) {
+    ElMessage.error(
+      resolveErrorMessage(error, '研究主线节点保存失败，请检查连接关系或稍后重试'),
+    )
+  } finally {
+    mainlineSavingNode.value = false
+  }
+}
+
+async function handleDeleteMainlineNode(nodeId: number): Promise<void> {
+  const detail = mainline.value
+  if (!detail || mainlineDeletingNode.value) {
+    return
+  }
+  const node = detail.nodes.find((item) => item.id === nodeId)
+  if (!node) {
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `删除节点「${node.title}」将同时删除与其关联的流程连接与证据引用。`,
+      '删除研究主线节点',
+      { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  mainlineDeletingNode.value = true
+  try {
+    const next = await deletePaperMainlineNode(projectId.value, detail.mainlineId, nodeId)
+    mainline.value = next
+    if (selectedMainlineNodeId.value === nodeId) {
+      selectedMainlineNodeId.value = null
+    }
+    selectedMainlineEdgeId.value = null
+    ElMessage.success('已删除研究主线节点')
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '删除研究主线节点失败，请稍后重试'))
+  } finally {
+    mainlineDeletingNode.value = false
+  }
+}
+
+function openCreateMainlineEdge(): void {
+  mainlineEdgeForm.value = {
+    sourceNodeId: selectedMainlineNodeId.value ?? undefined,
+    targetNodeId: undefined,
+    edgeType: 'FLOW',
+    label: '',
+    description: '',
+  }
+  mainlineEdgeDialogVisible.value = true
+}
+
+async function submitMainlineEdge(): Promise<void> {
+  const detail = mainline.value
+  const form = mainlineEdgeForm.value
+  if (!detail) {
+    return
+  }
+  if (!form.sourceNodeId || !form.targetNodeId) {
+    ElMessage.warning('请选择连接的起点节点与终点节点')
+    return
+  }
+  if (form.sourceNodeId === form.targetNodeId) {
+    ElMessage.warning('连接起点与终点不能是同一节点')
+    return
+  }
+  const payload: PaperMainlineEdgePayload = {
+    sourceNodeId: form.sourceNodeId,
+    targetNodeId: form.targetNodeId,
+    edgeType: form.edgeType as PaperMainlineEdgePayload['edgeType'],
+    label: form.label.trim() || null,
+    description: form.description.trim() || null,
+  }
+  try {
+    const next = await createPaperMainlineEdge(projectId.value, detail.mainlineId, payload)
+    mainline.value = next
+    mainlineEdgeDialogVisible.value = false
+    ElMessage.success('已新增流程连接')
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '新增流程连接失败，请检查连接关系后重试'))
+  }
+}
+
+async function handleDeleteMainlineEdge(edgeId: number): Promise<void> {
+  const detail = mainline.value
+  if (!detail || mainlineDeletingEdge.value) {
+    return
+  }
+  try {
+    await ElMessageBox.confirm('删除该流程连接不会删除节点，仅移除两者之间的连接关系。', '删除流程连接', {
+      confirmButtonText: '确认删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  mainlineDeletingEdge.value = true
+  try {
+    const next = await deletePaperMainlineEdge(projectId.value, detail.mainlineId, edgeId)
+    mainline.value = next
+    if (selectedMainlineEdgeId.value === edgeId) {
+      selectedMainlineEdgeId.value = null
+    }
+    ElMessage.success('已删除流程连接')
+  } catch (error) {
+    ElMessage.error(resolveErrorMessage(error, '删除流程连接失败，请稍后重试'))
+  } finally {
+    mainlineDeletingEdge.value = false
+  }
+}
+
+function openMainlineEvidenceLocation(evidence: PaperMainlineEvidenceItem): void {
+  const paperId = selectedPaperId.value
+  if (!paperId) {
+    return
+  }
+  const target = buildPaperGraphEvidenceReaderTarget(
+    toPaperGraphEvidence(evidence),
+    paperId,
+    projectId.value,
+    { fromGlobal: route.name === 'knowledge-graph' },
+  )
+  if (!target) {
+    return
+  }
+  void router.push(target)
+}
+
 /** 图谱未生成或生成失败时手动重新发起解析任务 */
 async function handleRegenerateGraph(): Promise<void> {
   const targetProjectId = projectId.value
@@ -1028,42 +1667,10 @@ async function confirmNode(nodeId: number): Promise<void> {
   }
 }
 
-async function confirmRelation(relationId: number): Promise<void> {
-  const graph = currentGraph.value
-  if (!graph || graph.scope !== 'DRAFT' || graph.draftId === null || reviewingRelationId.value !== null) {
-    return
-  }
-  const relation = graph.relations.find(
-    (item) => item.id === relationId && item.relationKind === 'SEMANTIC',
-  )
-  if (!relation || !relation.needsConfirmation) {
-    return
-  }
-  reviewingRelationId.value = relationId
-  try {
-    await updatePaperGraphDraftRelation(projectId.value, graph.draftId, relationId, {
-      needsConfirmation: false,
-    })
-    relation.needsConfirmation = false
-    ElMessage.success('已确认该语义关联，草稿修改已保存')
-  } catch (error) {
-    ElMessage.error(resolveErrorMessage(error, '语义关联确认失败，请稍后重试'))
-  } finally {
-    reviewingRelationId.value = null
-  }
-}
-
 function replaceNodeInGraph(graph: PaperGraphDetail, updated: PaperGraphNodeItem): void {
   const index = graph.nodes.findIndex((item) => item.id === updated.id)
   if (index >= 0) {
     graph.nodes.splice(index, 1, updated)
-  }
-}
-
-function replaceRelationInGraph(graph: PaperGraphDetail, updated: PaperGraphRelationItem): void {
-  const index = graph.relations.findIndex((item) => item.id === updated.id)
-  if (index >= 0) {
-    graph.relations.splice(index, 1, updated)
   }
 }
 
@@ -1104,18 +1711,6 @@ function removeNodesFromGraph(graph: PaperGraphDetail, deletedIds: number[]): vo
   }
   if (selectedNodeId.value !== null && deletedSet.has(selectedNodeId.value)) {
     selectedNodeId.value = null
-  }
-  if (selectedRelationId.value !== null && removedRelationIds.has(selectedRelationId.value)) {
-    selectedRelationId.value = null
-  }
-  syncGraphCounts(graph)
-}
-
-function removeRelationFromGraph(graph: PaperGraphDetail, relationId: number): void {
-  graph.relations = graph.relations.filter((relation) => relation.id !== relationId)
-  graph.evidence = graph.evidence.filter((evidence) => evidence.relationId !== relationId)
-  if (selectedRelationId.value === relationId) {
-    selectedRelationId.value = null
   }
   syncGraphCounts(graph)
 }
@@ -1171,70 +1766,6 @@ async function handleDeleteNode(nodeId: number): Promise<void> {
     ElMessage.error(resolveErrorMessage(error, '节点删除失败，请稍后重试'))
   } finally {
     deletingNodeId.value = null
-  }
-}
-
-async function handleUpdateRelation(payload: PaperGraphRelationUpdatePayload): Promise<void> {
-  const graph = currentGraph.value
-  if (
-    !graph ||
-    graph.scope !== 'DRAFT' ||
-    graph.draftId === null ||
-    !selectedRelation.value ||
-    savingRelationId.value !== null
-  ) {
-    return
-  }
-  const relationId = selectedRelation.value.id
-  savingRelationId.value = relationId
-  try {
-    const updated = await updatePaperGraphDraftRelation(
-      projectId.value,
-      graph.draftId,
-      relationId,
-      payload,
-    )
-    replaceRelationInGraph(graph, updated)
-    ElMessage.success('语义关联已保存')
-  } catch (error) {
-    ElMessage.error(resolveErrorMessage(error, '语义关联保存失败，请稍后重试'))
-  } finally {
-    savingRelationId.value = null
-  }
-}
-
-async function handleDeleteRelation(relationId: number): Promise<void> {
-  const graph = currentGraph.value
-  if (
-    !graph ||
-    graph.scope !== 'DRAFT' ||
-    graph.draftId === null ||
-    deletingRelationId.value !== null
-  ) {
-    return
-  }
-  const relation = graph.relations.find((item) => item.id === relationId)
-  if (!relation) {
-    return
-  }
-  try {
-    await ElMessageBox.confirm(
-      '删除该语义关联将同时删除其绑定证据，且不可恢复。',
-      '删除语义关联',
-      { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
-    )
-  } catch {
-    return
-  }
-  deletingRelationId.value = relationId
-  try {
-    await deletePaperGraphDraftRelation(projectId.value, graph.draftId, relationId)
-    removeRelationFromGraph(graph, relationId)
-    ElMessage.success('已删除语义关联')
-  } catch (error) {
-    ElMessage.error(resolveErrorMessage(error, '语义关联删除失败，请稍后重试'))
-  } finally {
-    deletingRelationId.value = null
   }
 }
 
@@ -1348,8 +1879,12 @@ function applyZoom(nextZoom: number, anchorX: number, anchorY: number): void {
 
 function fitGraph(): void {
   const stage = stageRef.value
-  const currentLayout = activeLayout.value
-  if (!stage || currentLayout.nodes.length === 0 || currentLayout.width <= 0) {
+  if (
+    !stage ||
+    !canvasHasContent.value ||
+    canvasWidth.value <= 0 ||
+    canvasHeight.value <= 0
+  ) {
     return
   }
   const rect = stage.getBoundingClientRect()
@@ -1360,13 +1895,13 @@ function fitGraph(): void {
   const availableWidth = Math.max(rect.width - padding * 2, 200)
   const availableHeight = Math.max(rect.height - padding * 2, 200)
   const scale = clampValue(
-    Math.min(availableWidth / currentLayout.width, availableHeight / currentLayout.height),
+    Math.min(availableWidth / canvasWidth.value, availableHeight / canvasHeight.value),
     0.25,
     1.12,
   )
   zoom.value = scale
-  panX.value = (rect.width - currentLayout.width * scale) / 2
-  panY.value = (rect.height - currentLayout.height * scale) / 2
+  panX.value = (rect.width - canvasWidth.value * scale) / 2
+  panY.value = (rect.height - canvasHeight.value * scale) / 2
   animateCamera()
 }
 
@@ -1386,31 +1921,12 @@ function locateRoot(): void {
   if (!rootItem || !stage) {
     return
   }
-  selectedRelationId.value = null
   selectedNodeId.value = rootItem.node.id
   const rect = stage.getBoundingClientRect()
   const nextZoom = clampValue(Math.max(zoom.value, 0.9), 0.25, 2.4)
   zoom.value = nextZoom
   panX.value = rect.width / 2 - rootItem.x * nextZoom
   panY.value = rect.height / 2 - rootItem.y * nextZoom
-  animateCamera()
-}
-
-function locateRelationCenter(): void {
-  const stage = stageRef.value
-  const currentLayout = relationLayout.value
-  if (!stage || currentLayout.centerId === null) {
-    return
-  }
-  const centerItem = currentLayout.nodes.find((item) => item.node.id === currentLayout.centerId)
-  if (!centerItem) {
-    return
-  }
-  const rect = stage.getBoundingClientRect()
-  const nextZoom = clampValue(Math.max(zoom.value, 0.9), 0.25, 2.4)
-  zoom.value = nextZoom
-  panX.value = rect.width / 2 - centerItem.x * nextZoom
-  panY.value = rect.height / 2 - centerItem.y * nextZoom
   animateCamera()
 }
 
@@ -1444,7 +1960,7 @@ function handleFullscreenKeydown(event: KeyboardEvent): void {
 
 function onStageWheel(event: WheelEvent): void {
   const stage = stageRef.value
-  if (!stage || !currentGraph.value) {
+  if (!stage) {
     return
   }
   const rect = stage.getBoundingClientRect()
@@ -1464,7 +1980,7 @@ function onStagePointerDown(event: PointerEvent): void {
   }
   if (
     event.target.closest(
-      '[data-graph-node], [data-graph-more], [data-graph-control], [data-relation-edge], [data-relation-label]',
+      '[data-graph-node], [data-graph-more], [data-graph-control], [data-mainline-node], [data-mainline-edge]',
     )
   ) {
     return
@@ -1527,13 +2043,13 @@ function onStageClick(event: MouseEvent): void {
   }
   if (
     event.target.closest(
-      '[data-graph-node], [data-graph-more], [data-graph-control], [data-relation-edge], [data-relation-label]',
+      '[data-graph-node], [data-graph-more], [data-graph-control], [data-mainline-node], [data-mainline-edge]',
     )
   ) {
     return
   }
-  if (viewMode.value === 'relations') {
-    selectedRelationId.value = null
+  if (viewMode.value === 'mainline') {
+    clearMainlineSelection()
     return
   }
   clearSelection()
@@ -1541,13 +2057,11 @@ function onStageClick(event: MouseEvent): void {
 
 function selectNode(nodeId: number): void {
   if (nodeById.value.has(nodeId)) {
-    selectedRelationId.value = null
     selectedNodeId.value = nodeId
   }
 }
 
 function clearSelection(): void {
-  selectedRelationId.value = null
   selectedNodeId.value = null
 }
 
@@ -1626,47 +2140,30 @@ function revealAndSelect(nodeId: number): void {
   }
   expandedIds.value = nextExpanded
   childLimits.value = nextLimits
-  selectedRelationId.value = null
   selectedNodeId.value = nodeId
 }
 
-function hasIncidentSemanticRelation(nodeId: number | null): boolean {
-  if (nodeId === null) {
-    return false
-  }
-  return (currentGraph.value?.relations ?? []).some(
-    (relation) =>
-      relation.relationKind === 'SEMANTIC' &&
-      (relation.sourceNodeId === nodeId || relation.targetNodeId === nodeId),
-  )
-}
-
-function switchViewMode(mode: 'hierarchy' | 'relations'): void {
+function switchViewMode(mode: 'hierarchy' | 'mainline'): void {
   if (viewMode.value === mode) {
     return
   }
-  if (mode === 'relations') {
+  if (mode === 'mainline') {
     hierarchyCamera = { panX: panX.value, panY: panY.value, zoom: zoom.value }
-    viewMode.value = 'relations'
-    selectedRelationId.value = null
-    relationFallbackNotice.value = ''
-    if (!hasIncidentSemanticRelation(selectedNodeId.value)) {
-      const fallback = relationConnectedNodes.value[0]
-      if (fallback) {
-        relationFallbackNotice.value = `当前选中节点暂无一重要语义关联，已聚焦到关联节点「${fallback.title}」。`
-        revealAndSelect(fallback.nodeId)
-      }
+    viewMode.value = 'mainline'
+    selectedMainlineEdgeId.value = null
+    if (!mainline.value && !mainlineLoading.value && projectId.value > 0 && selectedPaperId.value) {
+      void loadPaperMainline(projectId.value, selectedPaperId.value)
+    } else if (mainline.value?.status === 'READY' && projectId.value > 0 && selectedPaperId.value) {
+      void loadMainlineRelatedNodes(projectId.value, selectedPaperId.value)
     }
     void nextTick(() => {
-      if (viewMode.value === 'relations') {
+      if (viewMode.value === 'mainline' && canvasHasContent.value) {
         fitGraph()
       }
     })
     return
   }
   viewMode.value = 'hierarchy'
-  selectedRelationId.value = null
-  relationFallbackNotice.value = ''
   const restored = hierarchyCamera
   hierarchyCamera = null
   void nextTick(() => {
@@ -1682,33 +2179,6 @@ function switchViewMode(mode: 'hierarchy' | 'relations'): void {
       fitGraph()
     }
   })
-}
-
-function selectRelation(relationId: number): void {
-  const relation = currentGraph.value?.relations.find(
-    (item) => item.id === relationId && item.relationKind === 'SEMANTIC',
-  )
-  if (!relation) {
-    return
-  }
-  selectedRelationId.value = relationId
-}
-
-function focusRelationNode(nodeId: number): void {
-  selectedRelationId.value = null
-  relationFallbackNotice.value = ''
-  revealAndSelect(nodeId)
-  if (viewMode.value === 'relations') {
-    void nextTick(() => fitGraph())
-  }
-}
-
-function selectRelationNode(nodeId: number): void {
-  if (nodeId === selectedNodeId.value) {
-    selectedRelationId.value = null
-    return
-  }
-  focusRelationNode(nodeId)
 }
 
 function openEvidenceLocation(evidence: PaperGraphEvidenceItem): void {
@@ -1772,6 +2242,30 @@ function handleCrossPaperConfirm(paperIds: number[]): void {
   })
 }
 
+/** 从研究主线方法节点的关联论文进入联合阅读：复用已保存研究关系，不调用 AI */
+function openMainlineRelatedJointReading(payload: {
+  relatedPaperId: number
+  nodeId: number | null
+}): void {
+  const targetProjectId = projectId.value
+  const corePaperId = selectedPaperId.value
+  const relatedPaperId = payload.relatedPaperId
+  if (!targetProjectId || !corePaperId || !relatedPaperId) {
+    return
+  }
+  const query: Record<string, string> = {
+    mode: 'relation',
+    projectId: String(targetProjectId),
+    paperId: String(corePaperId),
+    papers: [corePaperId, relatedPaperId].join(','),
+    from: isProjectContext.value ? 'project' : 'global',
+  }
+  if (payload.nodeId) {
+    query.mainlineNodeId = String(payload.nodeId)
+  }
+  void router.push({ name: 'joint-reading', query })
+}
+
 // ------------------------------------------------------------------ 论文与项目加载
 
 async function loadProjects(): Promise<void> {
@@ -1820,18 +2314,20 @@ async function loadPapers(targetProjectId: number): Promise<void> {
   papersLoading.value = true
   paperError.value = ''
   try {
-    const [result, directory] = await Promise.all([
+    const [result, directory, currentCore] = await Promise.all([
       fetchProjectPapers(targetProjectId, {
         pageNum: 1,
         pageSize: PAPER_PAGE_SIZE,
       }),
       fetchPaperDirectory(targetProjectId).catch(() => [] as PaperDirectoryItem[]),
+      fetchCurrentCorePaper(targetProjectId).catch(() => null),
     ])
     if (projectId.value !== targetProjectId) {
       return
     }
     papers.value = result.records
     paperDirectory.value = directory
+    currentCorePaperId.value = currentCore?.paperId ?? null
     if (result.records.length === 0) {
       selectedCorePaperId.value = null
       selectedPaperId.value = null
@@ -1840,13 +2336,21 @@ async function loadPapers(targetProjectId: number): Promise<void> {
     const queryPaperId = readPositiveNumber(route.query.paperId)
     const matched = result.records.find((paper) => paper.paperId === queryPaperId)
     const completed = result.records.find((paper) => paper.parseStatus === 'COMPLETED')
-    const nextPaperId = matched?.paperId ?? completed?.paperId ?? result.records[0].paperId
+    const currentCoreExists =
+      currentCorePaperId.value !== null
+      && (directory.some((core) => core.paperId === currentCorePaperId.value)
+        || result.records.some((paper) => paper.paperId === currentCorePaperId.value))
+    const nextPaperId = matched?.paperId
+      ?? (currentCoreExists ? currentCorePaperId.value : null)
+      ?? completed?.paperId
+      ?? result.records[0].paperId
     selectedCorePaperId.value = findCoreIdForPaper(nextPaperId) ?? nextPaperId
     if (selectedPaperId.value === nextPaperId) {
       void loadPaperDetail(nextPaperId)
       const item = result.records.find((paper) => paper.paperId === nextPaperId)
       if (item?.parseStatus === 'COMPLETED') {
         void loadPaperGraph(targetProjectId, nextPaperId)
+        void loadPaperMainline(targetProjectId, nextPaperId)
       } else {
         clearGraphData()
       }
@@ -1860,6 +2364,7 @@ async function loadPapers(targetProjectId: number): Promise<void> {
     papers.value = []
     paperDirectory.value = []
     paperError.value = resolveErrorMessage(error, '项目文献加载失败，请稍后重试')
+    currentCorePaperId.value = null
     selectedCorePaperId.value = null
     selectedPaperId.value = null
   } finally {
@@ -1882,6 +2387,7 @@ watch(
     if (value <= 0) {
       papers.value = []
       paperDirectory.value = []
+      currentCorePaperId.value = null
       selectedCorePaperId.value = null
       selectedPaperId.value = null
       papersLoading.value = false
@@ -1910,6 +2416,7 @@ watch(selectedPaperId, (value) => {
   void loadPaperDetail(value)
   if (selectedPaperItem.value?.parseStatus === 'COMPLETED') {
     void loadPaperGraph(projectId.value, value)
+    void loadPaperMainline(projectId.value, value)
   } else {
     clearGraphData()
   }
@@ -1962,6 +2469,7 @@ onBeforeUnmount(() => {
     graphFullscreen.value = false
   }
   clearPollTimer()
+  clearMainlinePoll()
   clearCameraTimer()
 })
 </script>
@@ -2047,6 +2555,21 @@ onBeforeUnmount(() => {
         >
           引用论文
         </el-button>
+        <el-button
+          v-if="selectedPaperId && currentCorePaperId !== selectedPaperId"
+          class="picker-action"
+          :loading="settingCorePaper"
+          @click="handleSetCurrentCore"
+        >
+          设为当前核心论文
+        </el-button>
+        <span
+          v-else-if="selectedPaperId && currentCorePaperId === selectedPaperId"
+          class="core-role-tag"
+          title="当前研究任务的核心论文角色单独保存，不改变论文实体身份"
+        >
+          当前核心论文
+        </span>
       </div>
     </header>
 
@@ -2097,25 +2620,76 @@ onBeforeUnmount(() => {
                 type="button"
                 role="tab"
                 class="view-mode-btn"
-                :class="{ 'is-active': viewMode === 'relations' }"
-                :aria-selected="viewMode === 'relations'"
-                @click="switchViewMode('relations')"
+                :class="{ 'is-active': viewMode === 'mainline' }"
+                :aria-selected="viewMode === 'mainline'"
+                @click="switchViewMode('mainline')"
               >
-                关系探索视图
+                研究主线视图
               </button>
             </div>
             <span class="canvas-eyebrow">
-              {{ viewMode === 'hierarchy' ? '论文知识结构' : '选中节点的一度重要关联' }}
+              {{ viewMode === 'hierarchy' ? '论文知识结构' : '研究问题 → 方法 → 实验 → 结果 → 结论' }}
             </span>
             <span
-              v-if="currentGraph"
+              v-if="viewMode === 'hierarchy' && currentGraph"
               class="source-tag"
               :class="currentGraph.scope === 'FORMAL' ? 'is-formal' : 'is-draft'"
             >
               {{ graphSourceLabel }}
             </span>
+            <span v-if="viewMode === 'mainline' && mainline" class="source-tag is-formal">
+              版本 v{{ mainline.versionNo }}
+            </span>
           </div>
           <div class="canvas-head-side">
+            <template v-if="viewMode === 'mainline'">
+              <el-select
+                v-if="mainline && mainline.versions.length > 1"
+                :model-value="mainline.mainlineId"
+                size="small"
+                class="mainline-version-select"
+                aria-label="研究主线版本"
+                @change="handleRestoreMainlineVersion"
+              >
+                <el-option
+                  v-for="version in mainline.versions"
+                  :key="version.id"
+                  :label="mainlineVersionOptionLabel(version)"
+                  :value="version.id"
+                  :disabled="version.status === 'GENERATING'"
+                />
+              </el-select>
+              <span v-if="mainlineReady" class="graph-stat">
+                {{ mainline?.nodeCount ?? 0 }} 节点 · {{ mainline?.edgeCount ?? 0 }} 连接 · {{ mainline?.evidenceCount ?? 0 }} 证据
+              </span>
+              <button
+                v-if="mainlineEditable"
+                type="button"
+                class="approve-graph-btn"
+                @click="openCreateMainlineNode"
+              >
+                新增节点
+              </button>
+              <el-button
+                v-if="mainlineEditable"
+                size="small"
+                type="primary"
+                plain
+                @click="openCreateMainlineEdge"
+              >
+                新增连接
+              </el-button>
+              <el-button
+                v-if="mainlineReady && !mainlineBusy"
+                size="small"
+                type="primary"
+                plain
+                @click="handleGenerateMainline"
+              >
+                重新生成
+              </el-button>
+            </template>
+            <template v-else>
             <div
               v-if="sourceOptions.length > 1"
               class="source-switch"
@@ -2148,10 +2722,336 @@ onBeforeUnmount(() => {
             >
               {{ approvingDraft ? '审核中…' : '审核通过并生成正式图谱' }}
             </button>
+            </template>
           </div>
         </div>
 
         <div class="canvas-body">
+          <template v-if="viewMode === 'mainline'">
+            <div v-if="mainlineStaleVisible" class="mainline-stale-banner" role="status">
+              <span>{{ mainline?.staleReason || '层级图谱已更新，当前研究主线可能不是最新版本。' }}</span>
+              <div class="mainline-stale-actions">
+                <button
+                  type="button"
+                  class="stale-btn is-primary"
+                  :disabled="mainlineBusy"
+                  @click="handleGenerateMainline"
+                >
+                  {{ mainlineBusy ? '生成中…' : '重新生成' }}
+                </button>
+                <button
+                  type="button"
+                  class="stale-btn"
+                  @click="mainlineStaleDismissed = true"
+                >
+                  暂不更新
+                </button>
+              </div>
+            </div>
+            <div v-if="mainlineLoading" class="graph-state">
+              <LoadingSkeleton :rows="5" />
+            </div>
+            <div v-else-if="mainlineError && !mainline" class="graph-state">
+              <ErrorState :message="mainlineError" @retry="loadPaperMainline(projectId, selectedPaperId ?? 0)" />
+            </div>
+            <div v-else-if="mainlineBusy" class="graph-state">
+              <LoadingSkeleton :rows="4" />
+              <p class="graph-state-note">正在生成研究主线，完成后会自动刷新…</p>
+            </div>
+            <div v-else-if="mainlineFailed" class="graph-state">
+              <EmptyState
+                title="研究主线生成失败"
+                :description="mainline?.errorMessage || '本次生成未产生可用的研究主线，请检查论文正式图谱后重试。'"
+              >
+                <el-button size="small" @click="loadPaperMainline(projectId, selectedPaperId ?? 0)">
+                  重新加载
+                </el-button>
+                <el-button size="small" type="primary" @click="handleGenerateMainline">
+                  重新生成研究主线
+                </el-button>
+              </EmptyState>
+            </div>
+            <div v-else-if="!mainline" class="graph-state">
+              <EmptyState
+                title="尚未生成研究主线"
+                :description="formalGraph
+                  ? '研究主线独立于层级图谱，仅在你主动点击后生成；将优先读取现有正式图谱内容，必要时补充论文原文。'
+                  : '请先审核通过层级图谱并生成正式图谱，再生成研究主线。'"
+              >
+                <el-button size="small" @click="loadPaperMainline(projectId, selectedPaperId ?? 0)">
+                  重新加载
+                </el-button>
+                <el-button
+                  size="small"
+                  type="primary"
+                  :disabled="!formalGraph"
+                  :loading="mainlineGenerating"
+                  @click="handleGenerateMainline"
+                >
+                  生成研究主线
+                </el-button>
+              </EmptyState>
+            </div>
+            <div
+              v-else
+              ref="stageRef"
+              class="graph-stage mainline-stage"
+              :class="{ 'is-panning': isPanning }"
+              @pointerdown="onStagePointerDown"
+              @pointermove="onStagePointerMove"
+              @pointerup="onStagePointerUp"
+              @pointercancel="onStagePointerUp"
+              @wheel.prevent="onStageWheel"
+              @click="onStageClick"
+            >
+              <div class="graph-world" :class="{ 'is-animated': cameraAnimated }" :style="worldStyle">
+                <div
+                  v-for="band in mainlineLayout.bands"
+                  :key="`band-${band.stage}`"
+                  class="mainline-band"
+                  :class="[`tone-${band.stage.toLowerCase()}`, { 'is-empty': band.empty }]"
+                  :style="{
+                    left: `${band.x}px`,
+                    top: `${band.y}px`,
+                    width: `${band.width}px`,
+                    height: `${band.height}px`,
+                  }"
+                >
+                  <div class="mainline-band-label">
+                    <span class="mainline-band-title">
+                      <span class="legend-dot" aria-hidden="true"></span>
+                      <strong>{{ band.label }}</strong>
+                    </span>
+                    <small>{{ band.summary }}</small>
+                    <span v-if="band.empty" class="mainline-band-empty">论文暂无该阶段内容</span>
+                  </div>
+                </div>
+
+                <svg
+                  class="mainline-edges"
+                  :width="mainlineLayout.width"
+                  :height="mainlineLayout.height"
+                  :viewBox="worldViewBox"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <marker
+                      id="mainline-arrow"
+                      viewBox="0 0 10 10"
+                      refX="8"
+                      refY="5"
+                      markerWidth="7"
+                      markerHeight="7"
+                      orient="auto-start-reverse"
+                    >
+                      <path d="M 0 1 L 9 5 L 0 9 z" class="mainline-arrow-head" />
+                    </marker>
+                    <marker
+                      id="mainline-arrow-active"
+                      viewBox="0 0 10 10"
+                      refX="8"
+                      refY="5"
+                      markerWidth="7"
+                      markerHeight="7"
+                      orient="auto-start-reverse"
+                    >
+                      <path d="M 0 1 L 9 5 L 0 9 z" class="mainline-arrow-head is-active" />
+                    </marker>
+                    <marker
+                      id="mainline-arrow-verify"
+                      viewBox="0 0 10 10"
+                      refX="8"
+                      refY="5"
+                      markerWidth="7"
+                      markerHeight="7"
+                      orient="auto-start-reverse"
+                    >
+                      <path d="M 0 1 L 9 5 L 0 9 z" class="mainline-arrow-head is-verify" />
+                    </marker>
+                  </defs>
+                  <g v-for="edge in mainlineLayout.edges" :key="`mainline-edge-${edge.edge.id}`">
+                    <path
+                      class="mainline-edge-hit"
+                      :d="edge.path"
+                      data-mainline-edge
+                      @pointerdown.stop
+                      @click.stop="selectMainlineEdge(edge.edge.id)"
+                    />
+                    <path
+                      class="mainline-edge"
+                      :class="[
+                        `is-${edge.kind}`,
+                        {
+                          'is-active': selectedMainlineEdgeId === edge.edge.id,
+                          'is-verify': edge.edge.edgeType === 'VERIFY',
+                          'is-pending': edge.edge.needsConfirmation && mainlineEditable,
+                        },
+                      ]"
+                      :d="edge.path"
+                      :marker-end="mainlineEdgeMarker(edge)"
+                    />
+                  </g>
+                </svg>
+
+                <button
+                  v-for="edge in mainlineLayout.edges"
+                  :key="`mainline-edge-label-${edge.edge.id}`"
+                  type="button"
+                  class="mainline-edge-label"
+                  :class="[
+                    {
+                      'is-active': selectedMainlineEdgeId === edge.edge.id,
+                      'is-verify': edge.edge.edgeType === 'VERIFY',
+                      'is-empty': !mainlineEdgeLabelText(edge),
+                    },
+                  ]"
+                  :style="mainlineEdgeLabelStyle(edge)"
+                  :title="edge.edge.description || mainlineEdgeLabelText(edge) || paperMainlineEdgeLabel(edge.edge.edgeType)"
+                  data-mainline-edge
+                  @pointerdown.stop
+                  @click.stop="selectMainlineEdge(edge.edge.id)"
+                >
+                  {{ mainlineEdgeLabelText(edge) }}
+                </button>
+
+                <div
+                  v-for="item in mainlineLayout.nodes"
+                  :key="`mainline-node-${item.node.id}`"
+                  class="mainline-node"
+                  :class="mainlineNodeClasses(item)"
+                  :style="mainlineNodeStyle(item)"
+                  role="button"
+                  tabindex="0"
+                  :aria-label="`${paperMainlineStageLabel(item.node.stage)}：${item.node.title}`"
+                  :title="item.node.title"
+                  data-mainline-node
+                  @click.stop="selectMainlineNode(item.node.id)"
+                  @keydown.enter.prevent="selectMainlineNode(item.node.id)"
+                  @keydown.space.prevent="selectMainlineNode(item.node.id)"
+                >
+                  <div class="mainline-node-head">
+                    <span class="mainline-node-stage">{{ paperMainlineStageLabel(item.node.stage) }}</span>
+                    <span
+                      v-if="item.node.needsConfirmation && mainlineReady"
+                      class="mini-badge is-pending"
+                    >
+                      待确认
+                    </span>
+                  </div>
+                  <span class="mainline-node-title">{{ item.node.title }}</span>
+                  <div class="mainline-node-foot">
+                    <span
+                      v-if="item.node.methodMark"
+                      class="mark-badge"
+                      :class="paperMainlineMarkTone(item.node.methodMark)"
+                    >
+                      {{ paperMainlineMarkLabel(item.node.methodMark) }}
+                    </span>
+                    <span
+                      v-if="mainlineNodeRelatedCount(item.node.id) > 0"
+                      class="mainline-node-related-badge"
+                      :class="{ 'is-pending': mainlineNodeRelatedPending(item.node.id) }"
+                      :title="
+                        mainlineNodeRelatedPending(item.node.id)
+                          ? '存在待确认的研究关系，点击节点在右侧查看关联论文与双方证据'
+                          : '点击节点在右侧查看关联论文与双方证据'
+                      "
+                    >
+                      关联 {{ mainlineNodeRelatedCount(item.node.id) }}
+                      <template v-if="mainlineNodeRelatedPending(item.node.id)"> · 待确认</template>
+                    </span>
+                    <span v-if="item.node.summary" class="mainline-node-summary">
+                      {{ item.node.summary }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="graph-legend mainline-legend" data-graph-control aria-label="研究主线图例">
+                <span v-for="stage in PAPER_MAINLINE_STAGES" :key="stage.stage" class="legend-entry">
+                  <span class="legend-dot" :class="`tone-${stage.stage.toLowerCase()}`"></span>{{ stage.label }}
+                </span>
+                <span class="legend-divider" aria-hidden="true"></span>
+                <span class="legend-entry">
+                  <span class="legend-line" aria-hidden="true"></span>流程连接
+                </span>
+                <span class="legend-entry">
+                  <span class="legend-line is-verify" aria-hidden="true"></span>验证关联
+                </span>
+                <span class="legend-entry">
+                  <span class="legend-pending" aria-hidden="true"></span>待确认
+                </span>
+              </div>
+
+              <div class="graph-toolbar" data-graph-control role="toolbar" aria-label="研究主流程图控制">
+                <button
+                  type="button"
+                  class="toolbar-btn"
+                  :class="{ 'is-active': graphFullscreen }"
+                  :title="graphFullscreen ? '退出整页展示' : '整页展示图谱'"
+                  :aria-label="graphFullscreen ? '退出整页展示' : '整页展示图谱'"
+                  :aria-pressed="graphFullscreen"
+                  @click="toggleGraphFullscreen"
+                >
+                  <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </button>
+                <span class="toolbar-divider" aria-hidden="true"></span>
+                <button
+                  type="button"
+                  class="toolbar-btn"
+                  title="适应画布"
+                  aria-label="适应画布"
+                  @click="fitGraph"
+                >
+                  <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10"
+                      stroke="currentColor"
+                      stroke-width="1.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </button>
+                <span class="toolbar-divider" aria-hidden="true"></span>
+                <button
+                  type="button"
+                  class="toolbar-btn"
+                  title="放大"
+                  aria-label="放大"
+                  @click="zoomBy(1.2)"
+                >
+                  <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                  </svg>
+                </button>
+                <span class="zoom-readout" title="当前缩放比例">{{ zoomPercent }}%</span>
+                <button
+                  type="button"
+                  class="toolbar-btn"
+                  title="缩小"
+                  aria-label="缩小"
+                  @click="zoomBy(1 / 1.2)"
+                >
+                  <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div v-if="mainlineError && mainline" class="mainline-inline-error" role="alert">
+              {{ mainlineError }}
+            </div>
+          </template>
+          <template v-else>
           <div v-if="graphLoading" class="graph-state">
             <LoadingSkeleton :rows="5" />
           </div>
@@ -2224,7 +3124,6 @@ onBeforeUnmount(() => {
             @click="onStageClick"
           >
             <div class="graph-world" :class="{ 'is-animated': cameraAnimated }" :style="worldStyle">
-              <template v-if="viewMode === 'hierarchy'">
                 <svg
                   class="graph-edges"
                   :width="layout.width"
@@ -2357,149 +3256,6 @@ onBeforeUnmount(() => {
               >
                 显示更多 +{{ item.hiddenCount }}
               </button>
-              </template>
-
-              <template v-else>
-                <svg
-                  class="relation-edges"
-                  :width="relationLayout.width"
-                  :height="relationLayout.height"
-                  :viewBox="worldViewBox"
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <marker
-                      id="relation-arrow"
-                      viewBox="0 0 10 10"
-                      refX="8"
-                      refY="5"
-                      markerWidth="7"
-                      markerHeight="7"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M 0 1 L 9 5 L 0 9 z" class="relation-arrow-head" />
-                    </marker>
-                    <marker
-                      id="relation-arrow-active"
-                      viewBox="0 0 10 10"
-                      refX="8"
-                      refY="5"
-                      markerWidth="7"
-                      markerHeight="7"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M 0 1 L 9 5 L 0 9 z" class="relation-arrow-head is-active" />
-                    </marker>
-                  </defs>
-                  <g v-for="edge in relationLayout.edges" :key="edge.id">
-                    <path
-                      class="relation-edge-hit"
-                      :d="edge.path"
-                      data-relation-edge
-                      @pointerdown.stop
-                      @click.stop="selectRelation(edge.relationId)"
-                    />
-                    <path
-                      class="relation-edge"
-                      :class="{ 'is-active': selectedRelationId === edge.relationId }"
-                      :d="edge.path"
-                      :marker-end="relationEdgeMarker(edge)"
-                    />
-                  </g>
-                </svg>
-
-                <button
-                  v-for="edge in relationLayout.edges"
-                  :key="`relation-label-${edge.id}`"
-                  type="button"
-                  class="relation-edge-label"
-                  :class="{ 'is-active': selectedRelationId === edge.relationId }"
-                  :style="relationEdgeLabelStyle(edge)"
-                  :title="edge.description || edge.label"
-                  data-relation-label
-                  @pointerdown.stop
-                  @click.stop="selectRelation(edge.relationId)"
-                >
-                  {{ edge.label }}
-                </button>
-
-                <div
-                  v-for="item in relationLayout.nodes"
-                  :key="`relation-node-${item.node.id}`"
-                  class="graph-node"
-                  :class="nodeClasses(item)"
-                  :style="nodeStyle(item)"
-                  role="button"
-                  tabindex="0"
-                  :aria-label="`${nodeTypeLabel(item.node)}：${item.node.title}`"
-                  :title="item.node.title"
-                  data-graph-node
-                  @click.stop="selectRelationNode(item.node.id)"
-                  @keydown.enter.prevent="selectRelationNode(item.node.id)"
-                  @keydown.space.prevent="selectRelationNode(item.node.id)"
-                >
-                  <template v-if="item.node.knowledgeType === 'PAPER'">
-                    <span class="node-kicker">当前论文</span>
-                    <span class="node-title">{{ item.node.title }}</span>
-                    <span v-if="paperMeta" class="node-meta">{{ paperMeta }}</span>
-                  </template>
-                  <template v-else-if="item.node.knowledgeType === 'BOARD'">
-                    <div class="node-head">
-                      <span class="node-type">一级板块</span>
-                      <span v-if="item.node.needsConfirmation && graphEditable" class="mini-badge is-pending">待确认</span>
-                    </div>
-                    <span class="node-title">{{ item.node.title }}</span>
-                    <div class="node-foot">
-                      <span class="node-sub">{{ relationNodeSub(item) }}</span>
-                    </div>
-                  </template>
-                  <template v-else>
-                    <div class="node-head">
-                      <span class="node-type">{{ nodeTypeLabel(item.node) }}</span>
-                      <span class="node-badges">
-                        <span v-if="item.node.claimNature === 'AI_ANALYSIS'" class="mini-badge is-ai">AI 分析</span>
-                        <span v-if="item.node.needsConfirmation && graphEditable" class="mini-badge is-pending">待确认</span>
-                      </span>
-                    </div>
-                    <span class="node-title">{{ item.node.title }}</span>
-                    <div class="node-foot">
-                      <span class="node-sub">{{ relationNodeSub(item) }}</span>
-                    </div>
-                  </template>
-                </div>
-              </template>
-            </div>
-
-            <div
-              v-if="viewMode === 'relations' && relationFallbackNotice"
-              class="relation-focus-note"
-              aria-live="polite"
-            >
-              {{ relationFallbackNotice }}
-            </div>
-
-            <div
-              v-if="viewMode === 'relations' && relationLayout.edges.length === 0"
-              class="relation-empty"
-              data-graph-control
-            >
-              <p class="relation-empty-title">当前选中节点没有一度重要语义关联</p>
-              <p v-if="relationConnectedNodes.length" class="relation-empty-desc">
-                可选择图中其他节点，或从下列有关联的节点开始探索：
-              </p>
-              <p v-else class="relation-empty-desc">当前图谱尚未包含可探索的重要语义关联。</p>
-              <div v-if="relationConnectedNodes.length" class="relation-suggestions">
-                <button
-                  v-for="item in relationConnectedNodes"
-                  :key="item.nodeId"
-                  type="button"
-                  class="relation-suggestion"
-                  @click.stop="focusRelationNode(item.nodeId)"
-                >
-                  {{ item.title }}
-                  <span class="relation-suggestion-count">{{ item.count }} 条关联</span>
-                </button>
-              </div>
             </div>
 
             <div class="graph-legend" data-graph-control aria-label="图谱图例">
@@ -2507,19 +3263,9 @@ onBeforeUnmount(() => {
                 <span class="legend-dot" :class="`tone-${board.key}`"></span>{{ board.label }}
               </span>
               <span class="legend-divider" aria-hidden="true"></span>
-              <template v-if="viewMode === 'hierarchy'">
-                <span class="legend-entry">
-                  <span class="legend-line" aria-hidden="true"></span>层级归属
-                </span>
-              </template>
-              <template v-else>
-                <span class="legend-entry">
-                  <span class="legend-line is-semantic" aria-hidden="true"></span>有向语义关联
-                </span>
-                <span class="legend-entry">
-                  <span class="legend-line is-undirected" aria-hidden="true"></span>比较（无向）
-                </span>
-              </template>
+              <span class="legend-entry">
+                <span class="legend-line" aria-hidden="true"></span>层级归属
+              </span>
               <span v-if="graphEditable" class="legend-entry">
                 <span class="legend-pending" aria-hidden="true"></span>待确认（草稿）
               </span>
@@ -2570,7 +3316,6 @@ onBeforeUnmount(() => {
                 </svg>
               </button>
               <span class="toolbar-divider" aria-hidden="true"></span>
-              <template v-if="viewMode === 'hierarchy'">
               <button
                 type="button"
                 class="toolbar-btn"
@@ -2625,26 +3370,6 @@ onBeforeUnmount(() => {
                   />
                 </svg>
               </button>
-              </template>
-              <template v-else>
-                <button
-                  type="button"
-                  class="toolbar-btn"
-                  title="定位当前关联中心"
-                  aria-label="定位当前关联中心"
-                  @click="locateRelationCenter"
-                >
-                  <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4" />
-                    <path
-                      d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3"
-                      stroke="currentColor"
-                      stroke-width="1.4"
-                      stroke-linecap="round"
-                    />
-                  </svg>
-                </button>
-              </template>
               <span class="toolbar-divider" aria-hidden="true"></span>
               <button
                 type="button"
@@ -2698,35 +3423,41 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
+          </template>
         </div>
       </div>
 
       <aside class="detail-panel">
-        <div class="panel-head">
-          <span class="panel-eyebrow">{{ selectedRelation ? '语义关联' : panelEyebrow }}</span>
-        </div>
-
-        <PaperGraphRelationPanel
-          v-if="selectedRelation"
-          :relation="selectedRelation"
-          :source-node="selectedRelationSourceNode"
-          :target-node="selectedRelationTargetNode"
-          :evidences="selectedRelationEvidences"
-          :reviewing="reviewingRelationId === selectedRelation.id"
-          :editable="graphEditable"
-          :saving="savingRelationId === selectedRelation.id"
-          :deleting="deletingRelationId === selectedRelation.id"
-          @select-node="focusRelationNode"
-          @close="selectedRelationId = null"
-          @locate-evidence="openEvidenceLocation"
-          @confirm-relation="confirmRelation"
-          @update-relation="handleUpdateRelation"
-          @delete-relation="handleDeleteRelation"
-          @update-evidence="handleUpdateEvidence"
-          @delete-evidence="handleDeleteEvidence"
+        <PaperMainlinePanel
+          v-if="viewMode === 'mainline'"
+          :mainline="mainline"
+          :selected-node="selectedMainlineNode"
+          :selected-edge="selectedMainlineEdge"
+          :node-evidences="mainlineNodeEvidences"
+          :edge-evidences="mainlineEdgeEvidences"
+          :editable="mainlineEditable"
+          :saving="mainlineSavingNode"
+          :deleting="mainlineDeletingNode || mainlineDeletingEdge"
+          :related-group="selectedMainlineRelatedGroup"
+          :related-loading="mainlineRelatedLoading"
+          :related-error="mainlineRelatedError"
+          @locate-related-evidence="openMainlineRelatedEvidence"
+          @reload-related="loadMainlineRelatedNodes(projectId, selectedPaperId ?? 0)"
+          @open-related-joint-reading="openMainlineRelatedJointReading"
+          @locate-evidence="openMainlineEvidenceLocation"
+          @edit-node="openEditMainlineNode"
+          @delete-node="handleDeleteMainlineNode"
+          @delete-edge="handleDeleteMainlineEdge"
+          @select-node="selectMainlineNode"
+          @clear-edge="selectedMainlineEdgeId = null"
         />
 
-        <template v-else-if="selectedNode && selectedNode.knowledgeType === 'PAPER'">
+        <template v-else>
+        <div class="panel-head">
+          <span class="panel-eyebrow">{{ panelEyebrow }}</span>
+        </div>
+
+        <template v-if="selectedNode && selectedNode.knowledgeType === 'PAPER'">
           <h3 class="panel-title">{{ selectedNode.title }}</h3>
           <p class="panel-desc">当前论文是整张图谱的中心节点，向外连接四个一级板块。</p>
           <p v-if="paperDetailLoading" class="panel-hint">论文详细信息加载中…</p>
@@ -2753,7 +3484,7 @@ onBeforeUnmount(() => {
             <ul class="tips-list">
               <li>点击节点查看简要介绍、重要关联与原文证据。</li>
               <li>节点右下角箭头可展开或折叠该分支，展开更多可分批显示。</li>
-              <li>画布上方可切换层级视图与关系探索视图；关系探索仅展示选中节点的一度重要关联，点击关系可查看说明与证据。</li>
+              <li>画布上方可切换层级视图与研究主线视图；研究主线默认未生成，需主动点击「生成研究主线」，已生成结果会直接读取。</li>
               <li>拖拽画布平移，滚轮缩放，右下角工具栏可展开分支、定位与适应画布。</li>
             </ul>
           </div>
@@ -2865,6 +3596,7 @@ onBeforeUnmount(() => {
             </ul>
           </div>
         </template>
+        </template>
       </aside>
     </div>
 
@@ -2886,6 +3618,157 @@ onBeforeUnmount(() => {
       :paper-id="selectedPaperId ?? 0"
       :paper-title="paperDetail?.title || selectedPaperItem?.title || ''"
     />
+
+    <el-dialog
+      v-model="mainlineNodeDialogVisible"
+      :title="mainlineNodeDialogMode === 'create' ? '新增研究主线节点' : '编辑研究主线节点'"
+      width="640px"
+      append-to-body
+      destroy-on-close
+    >
+      <div class="mainline-dialog-form">
+        <label class="form-field">
+          <span class="form-label">所属阶段</span>
+          <el-select v-model="mainlineNodeForm.stage" size="default" placeholder="请选择阶段">
+            <el-option
+              v-for="stage in PAPER_MAINLINE_STAGES"
+              :key="stage.stage"
+              :label="stage.label"
+              :value="stage.stage"
+            />
+          </el-select>
+        </label>
+        <label class="form-field">
+          <span class="form-label">节点名称</span>
+          <el-input v-model="mainlineNodeForm.title" maxlength="120" placeholder="简洁的节点名称" />
+        </label>
+        <label class="form-field">
+          <span class="form-label">内容说明</span>
+          <el-input
+            v-model="mainlineNodeForm.summary"
+            type="textarea"
+            :rows="2"
+            maxlength="1000"
+            placeholder="AI 整理的一句话内容说明"
+          />
+        </label>
+        <label class="form-field">
+          <span class="form-label">展开说明</span>
+          <el-input
+            v-model="mainlineNodeForm.content"
+            type="textarea"
+            :rows="4"
+            maxlength="4000"
+            placeholder="节点展开说明（可选）"
+          />
+        </label>
+        <template v-if="mainlineNodeForm.stage === 'METHOD'">
+          <label class="form-field">
+            <span class="form-label">方法标记</span>
+            <el-select v-model="mainlineNodeForm.methodMark" size="default" placeholder="未标记">
+              <el-option label="未标记" value="" />
+              <el-option
+                v-for="mark in PAPER_MAINLINE_METHOD_MARKS"
+                :key="mark.code"
+                :label="mark.label"
+                :value="mark.code"
+              />
+            </el-select>
+          </label>
+          <label v-if="mainlineNodeForm.methodMark" class="form-field">
+            <span class="form-label">标记依据</span>
+            <el-input
+              v-model="mainlineNodeForm.methodMarkReason"
+              type="textarea"
+              :rows="2"
+              maxlength="1000"
+              placeholder="创新或改进标记需有论文原文依据，证据不足应标记为待确认"
+            />
+          </label>
+        </template>
+      </div>
+      <template #footer>
+        <el-button @click="mainlineNodeDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="mainlineSavingNode" @click="submitMainlineNode">
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="mainlineEdgeDialogVisible"
+      title="新增研究主线连接"
+      width="620px"
+      append-to-body
+      destroy-on-close
+    >
+      <div class="mainline-dialog-form">
+        <label class="form-field">
+          <span class="form-label">起点节点</span>
+          <el-select
+            v-model="mainlineEdgeForm.sourceNodeId"
+            size="default"
+            filterable
+            placeholder="请选择起点节点"
+          >
+            <el-option
+              v-for="node in mainline?.nodes ?? []"
+              :key="`edge-source-${node.id}`"
+              :label="`${paperMainlineStageLabel(node.stage)} · ${node.title}`"
+              :value="node.id"
+            />
+          </el-select>
+        </label>
+        <label class="form-field">
+          <span class="form-label">终点节点</span>
+          <el-select
+            v-model="mainlineEdgeForm.targetNodeId"
+            size="default"
+            filterable
+            placeholder="请选择终点节点"
+          >
+            <el-option
+              v-for="node in mainline?.nodes ?? []"
+              :key="`edge-target-${node.id}`"
+              :label="`${paperMainlineStageLabel(node.stage)} · ${node.title}`"
+              :value="node.id"
+            />
+          </el-select>
+        </label>
+        <label class="form-field">
+          <span class="form-label">连接类型</span>
+          <el-select v-model="mainlineEdgeForm.edgeType" size="default">
+            <el-option
+              v-for="edgeType in PAPER_MAINLINE_EDGE_TYPES"
+              :key="edgeType.code"
+              :label="edgeType.label"
+              :value="edgeType.code"
+            />
+          </el-select>
+        </label>
+        <p v-if="mainlineEdgeForm.edgeType === 'VERIFY'" class="form-hint">
+          验证关联仅允许由「实验结果」节点指向「核心研究方法」节点，并有原文依据。
+        </p>
+        <label class="form-field">
+          <span class="form-label">连接标签（可选）</span>
+          <el-input v-model="mainlineEdgeForm.label" maxlength="64" placeholder="例如：流程下一步 / 验证关联" />
+        </label>
+        <label class="form-field">
+          <span class="form-label">连接说明（可选）</span>
+          <el-input
+            v-model="mainlineEdgeForm.description"
+            type="textarea"
+            :rows="2"
+            maxlength="1000"
+            placeholder="说明该连接的依据"
+          />
+        </label>
+      </div>
+      <template #footer>
+        <el-button @click="mainlineEdgeDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="submitMainlineEdge">保存</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -2983,6 +3866,20 @@ onBeforeUnmount(() => {
 .picker-action {
   flex: 0 0 auto;
   height: 32px;
+}
+
+.core-role-tag {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 11px;
+  color: #2f6b4a;
+  white-space: nowrap;
+  background-color: #eef6f1;
+  border: 1px solid #b9d8c6;
+  border-radius: var(--radius-md);
 }
 
 .state-card {
@@ -3262,17 +4159,74 @@ onBeforeUnmount(() => {
   stroke-width: 1.8;
 }
 
-.relation-edges {
+/* ------------------------------ 研究主线流程图 ------------------------------ */
+
+.mainline-stale-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 8px 16px;
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--color-warning);
+  background-color: var(--color-bg-subtle);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.mainline-stale-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.stale-btn {
+  padding: 3px 10px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.stale-btn.is-primary {
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-inverse);
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.stale-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.mainline-inline-error {
+  padding: 6px 16px;
+  font-size: var(--font-size-xs);
+  color: var(--color-danger);
+  background-color: var(--color-danger-soft, #fdeeee);
+  border-top: 1px solid var(--color-border);
+}
+
+.mainline-version-select {
+  width: 230px;
+}
+
+.mainline-edges {
   position: absolute;
   inset: 0;
   overflow: visible;
   pointer-events: none;
 }
 
-.relation-edge {
+.mainline-edge {
   fill: none;
   stroke: var(--color-border-strong);
-  stroke-width: 1.4;
+  stroke-width: 1.3;
   pointer-events: none;
   vector-effect: non-scaling-stroke;
   transition:
@@ -3280,12 +4234,26 @@ onBeforeUnmount(() => {
     stroke-width var(--duration-fast) var(--ease-standard);
 }
 
-.relation-edge.is-active {
+.mainline-edge.is-active {
   stroke: var(--color-primary);
+  stroke-width: 1.8;
+}
+
+.mainline-edge.is-verify {
+  stroke: var(--color-warning);
+  stroke-dasharray: 5 4;
+}
+
+.mainline-edge.is-verify.is-active {
+  stroke: var(--color-warning);
   stroke-width: 2;
 }
 
-.relation-edge-hit {
+.mainline-edge.is-pending {
+  stroke-dasharray: 3 3;
+}
+
+.mainline-edge-hit {
   fill: none;
   stroke: transparent;
   stroke-width: 18;
@@ -3293,28 +4261,31 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.relation-arrow-head {
+.mainline-arrow-head {
   fill: var(--color-border-strong);
 }
 
-.relation-arrow-head.is-active {
+.mainline-arrow-head.is-active {
   fill: var(--color-primary);
 }
 
-.relation-edge-label {
+.mainline-arrow-head.is-verify {
+  fill: var(--color-warning);
+}
+
+.mainline-edge-label {
   position: absolute;
   z-index: 3;
-  padding: 2px 8px;
+  padding: 1px 6px;
   font-family: inherit;
   font-size: var(--font-size-2xs);
-  line-height: 18px;
-  color: var(--color-text-secondary);
+  line-height: 16px;
+  color: var(--color-text-tertiary);
   white-space: nowrap;
   cursor: pointer;
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-xs);
   transform: translate(-50%, -50%);
   transition:
     color var(--duration-fast) var(--ease-standard),
@@ -3322,95 +4293,252 @@ onBeforeUnmount(() => {
     background-color var(--duration-fast) var(--ease-standard);
 }
 
-.relation-edge-label:hover {
+.mainline-edge-label.is-empty {
+  display: none;
+}
+
+.mainline-edge-label.is-verify {
+  color: var(--color-warning);
+  background-color: var(--color-bg-subtle);
+  border-color: var(--color-border);
+}
+
+.mainline-edge-label:hover,
+.mainline-edge-label.is-active {
   color: var(--color-primary);
   border-color: var(--color-primary-light-5);
 }
 
-.relation-edge-label.is-active {
-  color: var(--color-primary);
-  background-color: var(--color-primary-soft);
-  border-color: var(--color-primary-light-5);
-}
-
-.relation-focus-note {
+.mainline-band {
   position: absolute;
-  top: var(--space-3);
-  left: 50%;
-  z-index: 4;
-  max-width: calc(100% - 32px);
-  padding: 4px 12px;
-  font-size: var(--font-size-2xs);
-  line-height: 18px;
-  color: var(--color-text-secondary);
-  text-align: center;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
   pointer-events: none;
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-xs);
-  transform: translateX(-50%);
 }
 
-.relation-empty {
-  position: absolute;
-  bottom: 78px;
-  left: 50%;
-  z-index: 4;
+.mainline-band-label {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  width: min(520px, calc(100% - 48px));
-  padding: var(--space-3) var(--space-4);
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  transform: translateX(-50%);
+  gap: 3px;
+  width: 118px;
+  padding: 10px 12px 0 0;
 }
 
-.relation-empty-title {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text-primary);
-}
-
-.relation-empty-desc {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-base);
-  color: var(--color-text-secondary);
-}
-
-.relation-suggestions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-
-.relation-suggestion {
+.mainline-band-title {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 3px var(--space-2);
-  font-family: inherit;
+}
+
+.mainline-band-title .legend-dot {
+  flex: none;
+}
+
+.mainline-band-label strong {
   font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+}
+
+.mainline-band-label small {
+  font-size: var(--font-size-2xs);
+  line-height: 1.5;
+  color: var(--color-text-tertiary);
+}
+
+.mainline-band.is-empty .mainline-band-title strong {
+  color: var(--color-text-tertiary);
+}
+
+.mainline-band-empty {
+  margin-top: 2px;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.mainline-node {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 8px 10px;
+  overflow: hidden;
+  font-family: inherit;
+  text-align: left;
   color: var(--color-text-primary);
   cursor: pointer;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--board-border, var(--color-border));
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  animation: graph-node-in var(--duration-base) var(--ease-out);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.mainline-node:hover {
+  z-index: 2;
+  border-color: var(--color-primary-light-3);
+  box-shadow: var(--shadow-sm);
+}
+
+.mainline-node.is-selected {
+  z-index: 3;
+  border-color: var(--color-primary);
+  box-shadow:
+    0 0 0 3px var(--color-primary-soft),
+    var(--shadow-md);
+}
+
+.mainline-node.is-pending {
+  border-color: var(--color-warning);
+  border-style: dashed;
+}
+
+.mainline-node.is-verify-target,
+.mainline-node.is-verify-source {
+  border-color: var(--color-warning);
+}
+
+.mainline-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  min-height: 14px;
+}
+
+.mainline-node-stage {
+  overflow: hidden;
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.04em;
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mainline-node-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-snug);
+  color: var(--color-text-primary);
+  word-break: break-word;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.mainline-node-related-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  font-size: var(--font-size-2xs);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--color-primary-active);
+  background-color: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-light-7);
+  border-radius: 999px;
+}
+
+.mainline-node-related-badge.is-pending {
+  color: var(--color-warning);
+  background-color: var(--el-color-warning-light-9);
+  border-color: var(--color-warning-light-5, var(--color-border-strong));
+}
+
+.mainline-node-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 18px;
+  margin-top: auto;
+}
+
+.mainline-node-summary {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mark-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 0 5px;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
   background-color: var(--color-bg-subtle);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
 }
 
-.relation-suggestion:hover {
-  color: var(--color-primary);
-  border-color: var(--color-primary-light-5);
+.mark-badge.is-unconfirmed {
+  color: var(--color-warning);
+  background-color: var(--color-bg-surface);
+  border-color: var(--color-warning);
+  border-style: dashed;
 }
 
-.relation-suggestion-count {
-  font-size: var(--font-size-2xs);
-  color: var(--color-text-tertiary);
+.legend-line.is-verify {
+  border-top-style: dashed;
+  border-top-color: var(--color-warning);
+}
+
+.tone-problem {
+  --board-tone: var(--graph-board-background);
+  --board-soft: var(--graph-board-background-soft);
+  --board-border: var(--graph-board-background-border);
+}
+
+.tone-experiment_design,
+.tone-result {
+  --board-tone: var(--graph-board-experiment);
+  --board-soft: var(--graph-board-experiment-soft);
+  --board-border: var(--graph-board-experiment-border);
+}
+
+.tone-conclusion {
+  --board-tone: var(--graph-board-limitation);
+  --board-soft: var(--graph-board-limitation-soft);
+  --board-border: var(--graph-board-limitation-border);
+}
+
+.mainline-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-label {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.form-hint {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: #8a5a12;
 }
 
 .graph-node {
@@ -4095,7 +5223,6 @@ onBeforeUnmount(() => {
 }
 
 .child-list,
-.relation-list,
 .evidence-list {
   display: flex;
   flex-direction: column;
@@ -4155,67 +5282,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.relation-list li {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-3);
-  background-color: var(--color-bg-subtle);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-
-.relation-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.relation-type {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-primary);
-}
-
-.relation-dir,
-.relation-nature {
-  padding: 0 6px;
-  font-size: var(--font-size-2xs);
-  line-height: 16px;
-  color: var(--color-text-tertiary);
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-}
-
-.relation-target {
-  align-self: flex-start;
-  max-width: 100%;
-  padding: 0;
-  overflow: hidden;
-  font-family: inherit;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-primary);
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-  background: none;
-  border: none;
-}
-
-.relation-target:hover {
-  color: var(--color-primary);
-}
-
-.relation-desc {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-base);
-  color: var(--color-text-secondary);
 }
 
 .evidence-item {

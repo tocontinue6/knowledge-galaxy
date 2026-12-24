@@ -19,7 +19,9 @@ public class PaperGraphChangeLog {
     private Long paperId;
     private Long draftId;
     private Long formalId;
-    /** DRAFT / FORMAL */
+    /** 研究主线 ID（研究主线编辑或重新生成时非空） */
+    private Long mainlineId;
+    /** DRAFT / FORMAL / MAINLINE */
     private String targetScope;
     /** GRAPH / NODE / RELATION / EVIDENCE */
     private String targetType;
@@ -73,6 +75,8 @@ public class PaperGraphChangeLog {
         this.formalId = formalId;
     }
 
+    public Long getMainlineId() { return mainlineId; }
+    public void setMainlineId(Long mainlineId) { this.mainlineId = mainlineId; }
     public String getTargetScope() {
         return targetScope;
     }

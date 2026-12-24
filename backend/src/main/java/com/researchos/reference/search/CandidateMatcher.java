@@ -113,6 +113,63 @@ public class CandidateMatcher {
         return Optional.ofNullable(best);
     }
 
+    public enum ResolutionOutcome {
+        MATCHED,
+        NOT_FOUND,
+        AMBIGUOUS
+    }
+
+    public record Resolution(ResolutionOutcome outcome, ScoredWork best, List<ScoredWork> accepted) {
+    }
+
+    /**
+     * 在不放宽原有校验规则的前提下区分「唯一匹配」「无可靠匹配」「匹配歧义」。
+     * 多个已通过校验且得分非常接近的不同作品无法可靠确认时返回 AMBIGUOUS，不强行挑选。
+     */
+    public Resolution resolveBest(String refTitle, List<String> refAuthors, Integer refYear,
+                                  String refJournal, List<AcademicWork> candidates) {
+        if (candidates == null || candidates.isEmpty()) {
+            return new Resolution(ResolutionOutcome.NOT_FOUND, null, List.of());
+        }
+        List<ScoredWork> accepted = new ArrayList<>();
+        for (AcademicWork candidate : candidates) {
+            Evaluation evaluation = evaluate(refTitle, refAuthors, refYear, refJournal, candidate, false);
+            if (!evaluation.accepted()) {
+                continue;
+            }
+            boolean duplicated = accepted.stream().anyMatch(item -> sameWork(item.work(), candidate));
+            if (!duplicated) {
+                accepted.add(new ScoredWork(candidate, evaluation));
+            }
+        }
+        if (accepted.isEmpty()) {
+            return new Resolution(ResolutionOutcome.NOT_FOUND, null, List.of());
+        }
+        accepted.sort((left, right) -> Double.compare(right.evaluation().score(), left.evaluation().score()));
+        ScoredWork best = accepted.get(0);
+        if (accepted.size() > 1) {
+            ScoredWork second = accepted.get(1);
+            if (Math.abs(best.evaluation().score() - second.evaluation().score()) <= 0.01) {
+                return new Resolution(ResolutionOutcome.AMBIGUOUS, best, List.copyOf(accepted));
+            }
+        }
+        return new Resolution(ResolutionOutcome.MATCHED, best, List.copyOf(accepted));
+    }
+
+    private boolean sameWork(AcademicWork left, AcademicWork right) {
+        if (left == null || right == null) {
+            return false;
+        }
+        String leftDoi = normalizeDoi(left.getDoi());
+        String rightDoi = normalizeDoi(right.getDoi());
+        if (leftDoi != null && rightDoi != null && leftDoi.equalsIgnoreCase(rightDoi)) {
+            return true;
+        }
+        String leftId = left.getExternalId() == null ? null : left.getExternalId().trim();
+        String rightId = right.getExternalId() == null ? null : right.getExternalId().trim();
+        return leftId != null && !leftId.isEmpty() && leftId.equals(rightId);
+    }
+
     // ------------------------------------------------------------------ 评分工具
 
     public static String normalizeDoi(String doi) {

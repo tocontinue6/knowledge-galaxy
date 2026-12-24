@@ -32,7 +32,16 @@ public class AcademicSearchProperties {
 
     private int connectTimeoutMs = 5000;
     private int requestTimeoutMs = 15000;
-    private int maxAttempts = 2;
+    /** 单个请求最大尝试次数（含首次请求）；保留 ACADEMIC_MAX_ATTEMPTS 环境变量兼容 */
+    private int maxAttempts = 4;
+    /** 指数退避的基础等待时间（毫秒） */
+    private long retryBaseWaitMs = 1000;
+    /** 单次重试最大等待时间（毫秒）；Retry-After 超过该值时直接返回限流错误 */
+    private long retryMaxWaitMs = 30000;
+    /** 单个请求累计最大等待时间（毫秒），避免长时间阻塞任务 */
+    private long retryMaxTotalWaitMs = 60000;
+    /** 退避随机抖动上限（毫秒），用于打散并发重试 */
+    private long retryJitterMs = 250;
 
     /** 响应缓存有效期（分钟）与最大条数 */
     private int cacheTtlMinutes = 1440;
@@ -41,11 +50,34 @@ public class AcademicSearchProperties {
     /** 批量检索并发线程数 */
     private int concurrency = 4;
 
-    /** 各数据源最小请求间隔（毫秒），用于限流 */
+    /** 各数据源最小请求间隔（毫秒），用于统一频率控制 */
     private long crossrefMinIntervalMs = 200;
-    private long openalexMinIntervalMs = 100;
+    private long openalexMinIntervalMs = 250;
     private long semanticScholarMinIntervalMs = 1100;
     private long unpaywallMinIntervalMs = 200;
+
+    /** 知识节点关联评分权重（百分比，服务层按总权重归一化）：相同具体知识实体 */
+    private int knowledgeWeightSameEntity = 35;
+    /** 同一知识体系成员 */
+    private int knowledgeWeightFamily = 20;
+    /** 方法版本、改进或变体 */
+    private int knowledgeWeightVariant = 25;
+    /** 相同研究问题 */
+    private int knowledgeWeightProblem = 10;
+    /** 技术路线比较价值 */
+    private int knowledgeWeightRouteValue = 10;
+    /** 推荐等级阈值：高度相关 */
+    private int knowledgeRecommendHigh = 80;
+    /** 推荐等级阈值：具有明确知识关联 */
+    private int knowledgeRecommendMedium = 60;
+    /** 推荐等级阈值：存在一定研究关联（低于该值不进入默认推荐列表） */
+    private int knowledgeRecommendSupplement = 40;
+    /** 单次知识节点检索最多使用的锚点数量 */
+    private int knowledgeMaxAnchors = 6;
+    /** 单次知识节点检索最多生成的查询数 */
+    private int knowledgeMaxQueries = 10;
+    /** 每个查询每个数据源返回候选数量 */
+    private int knowledgePerQuery = 10;
 
     public String getContactEmail() {
         return contactEmail;
@@ -151,6 +183,38 @@ public class AcademicSearchProperties {
         this.maxAttempts = maxAttempts;
     }
 
+    public long getRetryBaseWaitMs() {
+        return retryBaseWaitMs;
+    }
+
+    public void setRetryBaseWaitMs(long retryBaseWaitMs) {
+        this.retryBaseWaitMs = retryBaseWaitMs;
+    }
+
+    public long getRetryMaxWaitMs() {
+        return retryMaxWaitMs;
+    }
+
+    public void setRetryMaxWaitMs(long retryMaxWaitMs) {
+        this.retryMaxWaitMs = retryMaxWaitMs;
+    }
+
+    public long getRetryMaxTotalWaitMs() {
+        return retryMaxTotalWaitMs;
+    }
+
+    public void setRetryMaxTotalWaitMs(long retryMaxTotalWaitMs) {
+        this.retryMaxTotalWaitMs = retryMaxTotalWaitMs;
+    }
+
+    public long getRetryJitterMs() {
+        return retryJitterMs;
+    }
+
+    public void setRetryJitterMs(long retryJitterMs) {
+        this.retryJitterMs = retryJitterMs;
+    }
+
     public int getCacheTtlMinutes() {
         return cacheTtlMinutes;
     }
@@ -205,5 +269,93 @@ public class AcademicSearchProperties {
 
     public void setUnpaywallMinIntervalMs(long unpaywallMinIntervalMs) {
         this.unpaywallMinIntervalMs = unpaywallMinIntervalMs;
+    }
+
+    public int getKnowledgeWeightSameEntity() {
+        return knowledgeWeightSameEntity;
+    }
+
+    public void setKnowledgeWeightSameEntity(int knowledgeWeightSameEntity) {
+        this.knowledgeWeightSameEntity = knowledgeWeightSameEntity;
+    }
+
+    public int getKnowledgeWeightFamily() {
+        return knowledgeWeightFamily;
+    }
+
+    public void setKnowledgeWeightFamily(int knowledgeWeightFamily) {
+        this.knowledgeWeightFamily = knowledgeWeightFamily;
+    }
+
+    public int getKnowledgeWeightVariant() {
+        return knowledgeWeightVariant;
+    }
+
+    public void setKnowledgeWeightVariant(int knowledgeWeightVariant) {
+        this.knowledgeWeightVariant = knowledgeWeightVariant;
+    }
+
+    public int getKnowledgeWeightProblem() {
+        return knowledgeWeightProblem;
+    }
+
+    public void setKnowledgeWeightProblem(int knowledgeWeightProblem) {
+        this.knowledgeWeightProblem = knowledgeWeightProblem;
+    }
+
+    public int getKnowledgeWeightRouteValue() {
+        return knowledgeWeightRouteValue;
+    }
+
+    public void setKnowledgeWeightRouteValue(int knowledgeWeightRouteValue) {
+        this.knowledgeWeightRouteValue = knowledgeWeightRouteValue;
+    }
+
+    public int getKnowledgeRecommendHigh() {
+        return knowledgeRecommendHigh;
+    }
+
+    public void setKnowledgeRecommendHigh(int knowledgeRecommendHigh) {
+        this.knowledgeRecommendHigh = knowledgeRecommendHigh;
+    }
+
+    public int getKnowledgeRecommendMedium() {
+        return knowledgeRecommendMedium;
+    }
+
+    public void setKnowledgeRecommendMedium(int knowledgeRecommendMedium) {
+        this.knowledgeRecommendMedium = knowledgeRecommendMedium;
+    }
+
+    public int getKnowledgeRecommendSupplement() {
+        return knowledgeRecommendSupplement;
+    }
+
+    public void setKnowledgeRecommendSupplement(int knowledgeRecommendSupplement) {
+        this.knowledgeRecommendSupplement = knowledgeRecommendSupplement;
+    }
+
+    public int getKnowledgeMaxAnchors() {
+        return knowledgeMaxAnchors;
+    }
+
+    public void setKnowledgeMaxAnchors(int knowledgeMaxAnchors) {
+        this.knowledgeMaxAnchors = knowledgeMaxAnchors;
+    }
+
+    public int getKnowledgeMaxQueries() {
+        return knowledgeMaxQueries;
+    }
+
+    public void setKnowledgeMaxQueries(int knowledgeMaxQueries) {
+        this.knowledgeMaxQueries = knowledgeMaxQueries;
+    }
+
+    public int getKnowledgePerQuery() {
+        return knowledgePerQuery;
+    }
+
+    public void setKnowledgePerQuery(int knowledgePerQuery) {
+        this.knowledgePerQuery = knowledgePerQuery;
     }
 }

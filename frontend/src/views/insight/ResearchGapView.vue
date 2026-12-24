@@ -17,7 +17,7 @@ import {
 } from '@/api/insight'
 import { isApiError } from '@/request/error'
 import type { GapStatus, GapType, ResearchGap } from '@/types/insight'
-import { GAP_STATUS_LABELS, GAP_TYPE_LABELS } from '@/types/insight'
+import { GAP_ORIGIN_LABELS, GAP_STATUS_LABELS, GAP_TYPE_LABELS } from '@/types/insight'
 import type { Project } from '@/types/project'
 import type { CorrectionHistoryItem } from '@/types/correction'
 import CorrectionHistoryDrawer from '@/components/correction/CorrectionHistoryDrawer.vue'
@@ -297,6 +297,12 @@ function confidenceText(value: number | null): string {
   return typeof value === 'number' ? `${Math.round(value * 100)}%` : '—'
 }
 
+function originLabel(origin: string | null): string {
+  return origin === 'AUTHOR_EXPLICIT'
+    ? GAP_ORIGIN_LABELS.AUTHOR_EXPLICIT
+    : GAP_ORIGIN_LABELS.AI_INFERENCE
+}
+
 watch(projectId, () => {
   if (!isProjectContext.value) {
     remember(selectedProjectId.value)
@@ -317,7 +323,7 @@ onMounted(async () => {
         <p class="eyebrow">Frontier Analysis</p>
         <h2 class="page-title">科研空白</h2>
         <p class="page-desc">
-          以正式论文图谱、已审核知识与文献摘要为证据，识别可检验假设与可行研究方向；单篇论文仅分析当前论文的局限与未来方向，AI 结果默认待确认。
+          以项目正式论文图谱（背景问题、方法、实验与结果、不足与局限）、已保存研究关系、已审核知识与文献摘要为证据，识别候选科研空白、潜在切入点与验证思路；区分作者明确提出与 AI 综合推断，单篇论文仅分析当前论文范围，AI 结果默认待确认。
         </p>
       </div>
       <div class="header-actions">
@@ -364,7 +370,7 @@ onMounted(async () => {
         <span class="summary-label">平均置信度</span>
       </div>
       <div class="summary-note">
-        分析使用项目内正式论文图谱、已审核知识与文献摘要；单篇论文仅输出当前论文范围内的局限与未来方向。
+        分析使用项目内正式文献集合的四大板块正式图谱、原文证据页码、已保存有效研究关系与文献摘要；单篇论文仅输出当前论文范围内的局限与未来方向；文献覆盖不足或证据不足会明确提示。
       </div>
     </div>
 
@@ -396,6 +402,16 @@ onMounted(async () => {
       >
         <div class="card-top">
           <span class="type-badge">{{ GAP_TYPE_LABELS[gap.gapType] }}</span>
+          <span
+            v-if="gap.origin"
+            class="origin-badge"
+            :class="gap.origin === 'AUTHOR_EXPLICIT' ? 'is-author' : 'is-ai'"
+            :title="gap.origin === 'AUTHOR_EXPLICIT'
+              ? '候选空白直接来自论文作者明确指出的局限或未来研究方向'
+              : '由 AI 综合多篇文献的方法、实验、结果与研究关系归纳，并非作者原话'"
+          >
+            {{ originLabel(gap.origin) }}
+          </span>
           <span class="status-badge" :class="`is-${gap.status.toLowerCase()}`">
             {{ GAP_STATUS_LABELS[gap.status] }}
           </span>
@@ -411,13 +427,18 @@ onMounted(async () => {
         </div>
         <div class="card-columns">
           <div v-if="gap.feasibility" class="card-block">
-            <p class="block-label">可行性</p>
+            <p class="block-label">潜在切入点 / 验证思路</p>
             <p class="block-text">{{ gap.feasibility }}</p>
           </div>
           <div v-if="gap.potentialValue" class="card-block">
             <p class="block-label">潜在价值</p>
             <p class="block-text">{{ gap.potentialValue }}</p>
           </div>
+        </div>
+
+        <div v-if="gap.evidenceNote" class="card-block evidence-note">
+          <p class="block-label">证据与覆盖提示</p>
+          <p class="block-text">{{ gap.evidenceNote }}</p>
         </div>
 
         <div v-if="gap.evidence.length" class="evidence-list">
@@ -486,7 +507,7 @@ onMounted(async () => {
           <el-input v-model="form.rationale" type="textarea" :rows="2" placeholder="基于哪些已审核知识或文献" />
         </el-form-item>
         <el-form-item label="可行性">
-          <el-input v-model="form.feasibility" type="textarea" :rows="2" placeholder="需要的数据、方法或实验条件" />
+          <el-input v-model="form.feasibility" type="textarea" :rows="2" placeholder="潜在研究切入点、验证思路、需要补充的数据或实验条件" />
         </el-form-item>
         <el-form-item label="潜在价值">
           <el-input v-model="form.potentialValue" type="textarea" :rows="2" placeholder="理论或应用价值" />
@@ -675,6 +696,33 @@ onMounted(async () => {
   border-radius: var(--radius-pill);
   border: 1px solid var(--color-border);
   color: var(--color-text-secondary);
+}
+
+.origin-badge {
+  padding: 1px var(--space-2);
+  font-size: var(--font-size-xs);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-secondary);
+}
+
+.origin-badge.is-author {
+  color: #2f6b4a;
+  background-color: #eef6f1;
+  border-color: #b9d8c6;
+}
+
+.origin-badge.is-ai {
+  color: #6a5a8a;
+  background-color: #f3f0f8;
+  border-color: #d9d0e9;
+}
+
+.evidence-note {
+  padding: var(--space-2) var(--space-3);
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
 }
 
 .status-badge.is-pending {

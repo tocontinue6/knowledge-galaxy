@@ -88,6 +88,7 @@ public final class ReportContentRenderer {
             Map.entry("participatingPapers", "参与比较论文"),
             Map.entry("publicationYear", "发表年份"),
             Map.entry("commonMethods", "共同研究方法对比"),
+            Map.entry("researchRelations", "跨论文研究关系与方法演进"),
             Map.entry("knowledgeName", "共同知识"),
             Map.entry("papers", "涉及论文"),
             Map.entry("nodeTitle", "图谱节点"),

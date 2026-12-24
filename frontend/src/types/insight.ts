@@ -3,6 +3,8 @@ export type GapType = 'RESEARCH_GAP' | 'HYPOTHESIS' | 'DIRECTION'
 
 export type GapStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ARCHIVED'
 
+export type GapOrigin = 'AUTHOR_EXPLICIT' | 'AI_INFERENCE'
+
 /** 空白证据：可跳转阅读器定位 */
 export interface GapEvidence {
   paperId: number
@@ -17,10 +19,12 @@ export interface ResearchGap {
   title: string
   description: string
   gapType: GapType
+  origin: GapOrigin | null
   rationale: string | null
   feasibility: string | null
   potentialValue: string | null
   confidence: number | null
+  evidenceNote: string | null
   status: GapStatus
   evidence: GapEvidence[]
   modelName: string | null
@@ -56,6 +60,11 @@ export const GAP_TYPE_LABELS: Record<GapType, string> = {
   RESEARCH_GAP: '研究空白',
   HYPOTHESIS: '可检验假设',
   DIRECTION: '研究方向',
+}
+
+export const GAP_ORIGIN_LABELS: Record<GapOrigin, string> = {
+  AUTHOR_EXPLICIT: '作者明确提出',
+  AI_INFERENCE: 'AI 综合推断',
 }
 
 export const GAP_STATUS_LABELS: Record<GapStatus, string> = {

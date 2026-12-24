@@ -18,11 +18,14 @@ import com.researchos.model.ModelClient;
 import com.researchos.model.ModelProperties;
 import com.researchos.model.PromptTemplates;
 import com.researchos.papergraph.PaperGraphFormal;
+import com.researchos.papergraph.PaperGraphFormalEvidence;
 import com.researchos.papergraph.PaperGraphFormalNode;
+import com.researchos.papergraph.mapper.PaperGraphFormalEvidenceMapper;
 import com.researchos.papergraph.mapper.PaperGraphFormalMapper;
 import com.researchos.papergraph.mapper.PaperGraphFormalNodeMapper;
 import com.researchos.project.ProjectAccessGuard;
 import com.researchos.quota.QuotaService;
+import com.researchos.researchrelation.ResearchRelationService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -81,6 +84,10 @@ class ResearchGapServiceTest {
     private PaperGraphFormalMapper paperGraphFormalMapper;
     @Mock
     private PaperGraphFormalNodeMapper paperGraphFormalNodeMapper;
+    @Mock
+    private PaperGraphFormalEvidenceMapper paperGraphFormalEvidenceMapper;
+    @Mock
+    private ResearchRelationService researchRelationService;
 
     private ResearchGapService service;
 
@@ -96,6 +103,7 @@ class ResearchGapServiceTest {
         TableInfoHelper.initTableInfo(assistant, ProjectPaper.class);
         TableInfoHelper.initTableInfo(assistant, PaperGraphFormal.class);
         TableInfoHelper.initTableInfo(assistant, PaperGraphFormalNode.class);
+        TableInfoHelper.initTableInfo(assistant, PaperGraphFormalEvidence.class);
     }
 
     @BeforeEach
@@ -103,7 +111,8 @@ class ResearchGapServiceTest {
         service = new ResearchGapService(gapMapper, knowledgeItemMapper, paperMapper,
                 paperSummaryMapper, projectPaperMapper, accessGuard, modelClient, modelProperties,
                 promptTemplates, auditService, quotaService, correctionHistoryService,
-                paperGraphFormalMapper, paperGraphFormalNodeMapper);
+                paperGraphFormalMapper, paperGraphFormalNodeMapper, paperGraphFormalEvidenceMapper,
+                researchRelationService);
     }
 
     @Test
@@ -153,11 +162,14 @@ class ResearchGapServiceTest {
         future.setDeleted(0L);
 
         when(knowledgeItemMapper.selectList(any())).thenReturn(List.of());
+        when(projectPaperMapper.selectCount(any())).thenReturn(1L);
         when(projectPaperMapper.selectList(any())).thenReturn(List.of(link));
         when(paperMapper.selectBatchIds(any())).thenReturn(List.of(paper));
         when(paperSummaryMapper.selectList(any())).thenReturn(List.of());
         when(paperGraphFormalMapper.selectList(any())).thenReturn(List.of(formal));
         when(paperGraphFormalNodeMapper.selectList(any())).thenReturn(List.of(limitation, future));
+        when(paperGraphFormalEvidenceMapper.selectList(any())).thenReturn(List.of());
+        when(researchRelationService.listEffectiveRelationsForReport(any(), any())).thenReturn(List.of());
         when(gapMapper.selectList(any())).thenReturn(List.of());
         when(promptTemplates.researchGap()).thenReturn("researchGaps");
         when(modelProperties.getChatModel()).thenReturn("test-chat-model");
@@ -201,7 +213,8 @@ class ResearchGapServiceTest {
         verify(modelClient).complete(anyString(), promptCaptor.capture());
         String userPrompt = promptCaptor.getValue();
         assertThat(userPrompt)
-                .contains("单篇论文正式图谱证据")
+                .contains("正式论文图谱（四大板块节选")
+                .contains("已保存的重要研究关系")
                 .contains("paperId=11")
                 .contains("缺乏多领域IAD数据集制约统一模型构建")
                 .contains("探索统一IAD模型跨领域泛化")
@@ -214,6 +227,11 @@ class ResearchGapServiceTest {
         assertThat(created).extracting(ResearchGapResponse::confidence)
                 .allSatisfy(confidence -> assertThat(confidence)
                         .isLessThanOrEqualTo(new BigDecimal("0.500")));
+        assertThat(created).extracting(ResearchGapResponse::origin).containsOnly("AI_INFERENCE");
+        assertThat(created.get(0).evidenceNote())
+                .contains("本次分析覆盖项目文献 1/1 篇")
+                .contains("正式图谱");
+        assertThat(created.get(1).evidenceNote()).contains("证据不足");
         assertThat(created.get(0).evidence()).hasSize(1);
         assertThat(created.get(0).evidence().get(0).paperId()).isEqualTo(PAPER_ID);
         assertThat(created.get(0).evidence().get(0).pageNumber()).isNull();
@@ -224,7 +242,10 @@ class ResearchGapServiceTest {
         PromptTemplates templates = new PromptTemplates();
         assertThat(templates.researchGap())
                 .contains("researchGaps")
-                .contains("单篇论文正式图谱证据")
+                .contains("正式论文图谱")
+                .contains("已保存的重要研究关系")
+                .contains("`origin`")
+                .contains("`evidenceNote`")
                 .contains("只允许输出 `HYPOTHESIS` 或 `DIRECTION`")
                 .contains("不得直接返回空数组")
                 .contains("不得表述为整个领域从未研究或领域级空白");

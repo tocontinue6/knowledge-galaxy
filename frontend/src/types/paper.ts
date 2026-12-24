@@ -108,6 +108,14 @@ export interface PaperDirectoryReferenceItem {
   parseStatus: PaperParseStatus
 }
 
+/** 当前研究任务核心论文角色（与论文实体身份分离） */
+export interface ProjectCorePaper {
+  projectId: number
+  paperId: number | null
+  title: string | null
+  parseStatus: PaperParseStatus | null
+}
+
 /** 知识图谱论文目录：核心论文节点及其关联文献 */
 export interface PaperDirectoryItem {
   paperId: number

@@ -20,10 +20,14 @@ public class ResearchGap {
     private String title;
     private String description;
     private String gapType;
+    /** 候选空白来源：AUTHOR_EXPLICIT / AI_INFERENCE */
+    private String origin;
     private String rationale;
     private String feasibility;
     private String potentialValue;
     private BigDecimal confidence;
+    /** 证据与文献覆盖限制提示 */
+    private String evidenceNote;
     private String status;
     private String evidence;
     private String modelName;
@@ -79,6 +83,22 @@ public class ResearchGap {
 
     public void setGapType(String gapType) {
         this.gapType = gapType;
+    }
+
+    public String getOrigin() {
+        return origin;
+    }
+
+    public void setOrigin(String origin) {
+        this.origin = origin;
+    }
+
+    public String getEvidenceNote() {
+        return evidenceNote;
+    }
+
+    public void setEvidenceNote(String evidenceNote) {
+        this.evidenceNote = evidenceNote;
     }
 
     public String getRationale() {

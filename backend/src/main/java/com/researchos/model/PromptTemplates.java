@@ -30,12 +30,15 @@ public class PromptTemplates {
     private final String paperGraphAssembleTemplate;
     private final String paperGraphRelationsTemplate;
     private final String paperGraphValidateTemplate;
+    private final String paperMainlineTemplate;
     private final String projectGraphResolveTemplate;
     private final String projectGraphRelationsTemplate;
     private final String crossPaperMatchTemplate;
     private final String crossPaperCompareTemplate;
     private final String crossPaperReportTemplate;
-    private final String referenceImportanceTemplate;
+    private final String candidateScreeningTemplate;
+    private final String paperBasicExtractionTemplate;
+    private final String paperRelationAnalysisTemplate;
 
     public PromptTemplates() {
         this.summaryTemplate = load("prompts/literature-summary.md");
@@ -56,12 +59,15 @@ public class PromptTemplates {
         this.paperGraphAssembleTemplate = load("prompts/paper-graph-assemble.md");
         this.paperGraphRelationsTemplate = load("prompts/paper-graph-relations.md");
         this.paperGraphValidateTemplate = load("prompts/paper-graph-validate.md");
+        this.paperMainlineTemplate = load("prompts/paper-mainline.md");
         this.projectGraphResolveTemplate = load("prompts/project-graph-resolve.md");
         this.projectGraphRelationsTemplate = load("prompts/project-graph-relations.md");
         this.crossPaperMatchTemplate = load("prompts/cross-paper-match.md");
         this.crossPaperCompareTemplate = load("prompts/cross-paper-compare.md");
         this.crossPaperReportTemplate = load("prompts/cross-paper-report.md");
-        this.referenceImportanceTemplate = load("prompts/reference-importance.md");
+        this.candidateScreeningTemplate = load("prompts/paper-candidate-screening.md");
+        this.paperBasicExtractionTemplate = load("prompts/paper-basic-extraction.md");
+        this.paperRelationAnalysisTemplate = load("prompts/paper-relation-analysis.md");
     }
 
     public String summary() {
@@ -152,6 +158,11 @@ public class PromptTemplates {
         return paperGraphValidateTemplate;
     }
 
+    /** 研究主线流程图：基于现有正式图谱优先、原文补充，组织五阶段流程节点与连接 */
+    public String paperMainline() {
+        return paperMainlineTemplate;
+    }
+
     // ---- 项目级知识图谱 prompt ----
 
     /** 跨论文实体消歧判断 */
@@ -181,9 +192,19 @@ public class PromptTemplates {
         return crossPaperReportTemplate;
     }
 
-    /** 引用文献 AI 重要程度分析（批次 JSON 输出，权重占位符由服务替换） */
-    public String referenceImportance() {
-        return referenceImportanceTemplate;
+    /** 论文关联候选 AI 精筛（分开输出研究内容相关性与研究方法相关性） */
+    public String candidateScreening() {
+        return candidateScreeningTemplate;
+    }
+
+    /** 关联论文基础研究信息提取（9 项固定字段，带原文证据、页码与状态） */
+    public String paperBasicExtraction() {
+        return paperBasicExtractionTemplate;
+    }
+
+    /** 核心论文与关联论文重要研究关系分析（6 类正向关系，双方证据与页码） */
+    public String paperRelationAnalysis() {
+        return paperRelationAnalysisTemplate;
     }
 
     private String load(String path) {

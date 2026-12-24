@@ -21,6 +21,8 @@ import com.researchos.papergraph.mapper.PaperGraphFormalNodeMapper;
 import com.researchos.report.AnalysisReport;
 import com.researchos.report.AnalysisReportService;
 import com.researchos.report.dto.ReportResponse;
+import com.researchos.researchrelation.ResearchRelationService;
+import com.researchos.researchrelation.dto.ReportResearchRelation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -72,6 +74,7 @@ public class CrossPaperReportService {
     private final AnalysisReportService reportService;
     private final EffectiveModelResolver modelResolver;
     private final PromptTemplates promptTemplates;
+    private final ResearchRelationService researchRelationService;
 
     public CrossPaperReportService(PaperService paperService,
                                    PaperGraphFormalMapper formalMapper,
@@ -82,7 +85,8 @@ public class CrossPaperReportService {
                                    CrossPaperMatchService matchService,
                                    AnalysisReportService reportService,
                                    EffectiveModelResolver modelResolver,
-                                   PromptTemplates promptTemplates) {
+                                   PromptTemplates promptTemplates,
+                                   ResearchRelationService researchRelationService) {
         this.paperService = paperService;
         this.formalMapper = formalMapper;
         this.formalNodeMapper = formalNodeMapper;
@@ -93,6 +97,7 @@ public class CrossPaperReportService {
         this.reportService = reportService;
         this.modelResolver = modelResolver;
         this.promptTemplates = promptTemplates;
+        this.researchRelationService = researchRelationService;
     }
 
     public ReportResponse generate(Long projectId, List<Long> paperIds, Long userId, String roleCode) {
@@ -110,9 +115,12 @@ public class CrossPaperReportService {
         // 比较报告直接复用跨论文知识关联索引；若所选论文尚未完成匹配则先触发现有增量任务
         matchService.ensureMappingsForPapers(projectId, userId, roleCode, paperIds);
         List<SharedGroup> groups = buildSharedGroups(projectId, paperIds, snapshots);
+        // 复用已保存的重要研究关系（未过期、双方证据充分、未驳回），用于方法演进分析
+        List<ReportResearchRelation> researchRelations =
+                researchRelationService.listEffectiveRelationsForReport(projectId, paperIds);
 
         String systemPrompt = promptTemplates.crossPaperReport();
-        String userPrompt = buildReportPrompt(snapshots, groups);
+        String userPrompt = buildReportPrompt(snapshots, groups, researchRelations);
         EffectiveModelResolver.ResolvedModel model = null;
         String modelName = "知识图谱结构化对比";
         try {
@@ -155,7 +163,7 @@ public class CrossPaperReportService {
             parsed = Map.of();
         }
 
-        Map<String, Object> content = buildReportContent(parsed, snapshots, groups, modelFallback);
+        Map<String, Object> content = buildReportContent(parsed, snapshots, groups, researchRelations, modelFallback);
         String joined = snapshots.stream()
                 .map(item -> "《" + safe(item.paper().getTitle()) + "》")
                 .reduce((left, right) -> left + "、" + right)
@@ -338,7 +346,8 @@ public class CrossPaperReportService {
 
     // ------------------------------------------------------------------ Prompt 构建
 
-    private String buildReportPrompt(List<Snapshot> snapshots, List<SharedGroup> groups) {
+    private String buildReportPrompt(List<Snapshot> snapshots, List<SharedGroup> groups,
+                                     List<ReportResearchRelation> researchRelations) {
         StringBuilder builder = new StringBuilder();
         builder.append("参与比较的论文：\n");
         for (Snapshot snapshot : snapshots) {
@@ -371,6 +380,35 @@ public class CrossPaperReportService {
                 }
             }
         }
+        builder.append("\n【已保存的重要研究关系（核心论文 ↔ 关联论文；用于方法演进分析，不得超出以下证据推断）】\n");
+        if (researchRelations.isEmpty()) {
+            builder.append("（所选论文之间暂无已保存且有效的跨论文研究关系；不得仅凭名称相同推断继承、改进或因果关系）\n");
+        } else {
+            for (ReportResearchRelation relation : researchRelations) {
+                builder.append("- 核心论文 paperId=").append(relation.corePaperId())
+                        .append("《").append(safe(relation.corePaperTitle())).append("》")
+                        .append(" ↔ 关联论文 paperId=").append(relation.relatedPaperId())
+                        .append("《").append(safe(relation.relatedPaperTitle())).append("》\n");
+                builder.append("  关系类型=").append(safe(relation.relationLabel()))
+                        .append("（").append(safe(relation.relationType())).append("）");
+                if (relation.mainlineNodeTitle() != null && !relation.mainlineNodeTitle().isBlank()) {
+                    builder.append(" | 对应方法节点=").append(relation.mainlineNodeTitle());
+                }
+                builder.append(" | 置信度=").append(confidenceLabel(relation.confidence()))
+                        .append(" | 确认状态=").append(confirmStatusLabel(relation.confirmStatus())).append('\n');
+                if (relation.coreObject() != null && !relation.coreObject().isBlank()) {
+                    builder.append("  核心论文侧对象：").append(trimText(relation.coreObject(), 180)).append('\n');
+                }
+                if (relation.relatedObject() != null && !relation.relatedObject().isBlank()) {
+                    builder.append("  关联论文侧对象：").append(trimText(relation.relatedObject(), 180)).append('\n');
+                }
+                if (relation.explanation() != null && !relation.explanation().isBlank()) {
+                    builder.append("  关系说明：").append(trimText(relation.explanation(), 260)).append('\n');
+                }
+                appendRelationEvidence(builder, "核心论文证据", relation.corePage(), relation.coreEvidence());
+                appendRelationEvidence(builder, "关联论文证据", relation.relatedPage(), relation.relatedEvidence());
+            }
+        }
         builder.append("\n【各论文知识图谱内容（仅可依据以下节点与证据分析）】\n");
         for (Snapshot snapshot : snapshots) {
             builder.append("\n=== 论文 paperId=").append(snapshot.paper().getId())
@@ -384,8 +422,40 @@ public class CrossPaperReportService {
             appendNodeSection(builder, "不足与局限图谱节点（作者明确指出与 AI 分析）", snapshot,
                     snapshot.limitationNodes(), 10, 220, 150);
         }
-        builder.append("\n请严格依据以上图谱节点、原文证据与共同知识关联输出 JSON 比较报告。");
+        builder.append("\n请严格依据以上图谱节点、原文证据、已保存研究关系与共同知识关联输出 JSON 比较报告。");
         return builder.toString();
+    }
+
+    private void appendRelationEvidence(StringBuilder builder, String label, Integer page, String evidence) {
+        if (evidence == null || evidence.isBlank()) {
+            return;
+        }
+        builder.append("  ").append(label).append("[");
+        builder.append(page == null ? "页码未知" : "第" + page + "页");
+        builder.append("]：").append(trimText(evidence, 200)).append('\n');
+    }
+
+    private String confidenceLabel(String confidence) {
+        if (confidence == null) {
+            return "未知";
+        }
+        return switch (confidence.trim().toUpperCase(Locale.ROOT)) {
+            case "HIGH" -> "高置信度";
+            case "MEDIUM" -> "中置信度";
+            case "LOW" -> "低置信度";
+            default -> confidence;
+        };
+    }
+
+    private String confirmStatusLabel(String status) {
+        if (status == null) {
+            return "待确认";
+        }
+        return switch (status.trim().toUpperCase(Locale.ROOT)) {
+            case "CONFIRMED" -> "已确认";
+            case "REJECTED" -> "已驳回";
+            default -> "待确认";
+        };
     }
 
     private void appendNodeSection(StringBuilder builder, String title, Snapshot snapshot,
@@ -453,16 +523,17 @@ public class CrossPaperReportService {
     private Map<String, Object> buildReportContent(Map<String, Object> parsed,
                                                    List<Snapshot> snapshots,
                                                    List<SharedGroup> groups,
+                                                   List<ReportResearchRelation> researchRelations,
                                                    boolean modelFallback) {
         Map<String, Object> content = new LinkedHashMap<>();
-        String basis = "本报告基于所选论文的正式知识图谱与跨论文知识关联索引生成，未重新分析论文全文。共识别 "
-                + groups.size() + " 个跨论文共同研究方法实体/体系。";
+        String basis = "本报告基于所选论文的正式知识图谱、跨论文知识关联索引与已保存的重要研究关系生成，未重新分析论文全文。共识别 "
+                + groups.size() + " 个跨论文共同研究方法实体/体系、" + researchRelations.size() + " 条有效研究关系。";
         if (groups.isEmpty()) {
             basis += "所选论文图谱间暂未识别到关联的共同研究方法实体，以下重点对比各论文的方法、数据处理、实验技术、优缺点与局限。";
         }
         content.put("analysisBasis", basis);
         if (modelFallback) {
-            content.put("graphNotice", "模型对比分析暂不可用，本报告已基于论文知识图谱与跨论文关联生成结构化对比数据。");
+            content.put("graphNotice", "模型对比分析暂不可用，本报告已基于论文知识图谱、跨论文关联与已保存研究关系生成结构化对比数据。");
         }
 
         List<Map<String, Object>> commonMethods = buildCommonMethods(parsed, groups, snapshots);
@@ -471,16 +542,77 @@ public class CrossPaperReportService {
         List<Map<String, Object>> experimentComparison =
                 buildNarrativeComparison(parsed.get("experimentTechniques"), snapshots, false);
         List<Map<String, Object>> prosCons = buildPaperProsCons(parsed, snapshots);
-        List<Map<String, Object>> sources = buildSources(parsed, snapshots, content);
+        List<Map<String, Object>> sources = buildSources(parsed, snapshots, content, researchRelations);
 
         // 面向阅读的正文结构：章节 → 子标题 → 要点列表，与单篇结构化分析报告的展示形式保持一致
         content.put("commonMethods", readableCommonMethods(commonMethods));
+        content.put("researchRelations", readableResearchRelations(researchRelations));
         content.put("dataProcessingComparison", readableNarrative(dataComparison));
         content.put("experimentComparison", readableNarrative(experimentComparison));
         content.put("paperProsCons", readableProsCons(prosCons));
-        content.put("overallSummary", buildOverallSummary(parsed, snapshots, groups, modelFallback));
+        content.put("overallSummary", buildOverallSummary(parsed, snapshots, groups, researchRelations, modelFallback));
         content.put("sources", readableSources(sources, snapshots));
         return content;
+    }
+
+    /**
+     * 将已保存的研究关系整理为可读的“方法演进”章节：关系类型、双方对象、关系说明、确认状态与双方原文证据。
+     */
+    private Map<String, Object> readableResearchRelations(List<ReportResearchRelation> relations) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (relations == null || relations.isEmpty()) {
+            result.put("【说明】", List.of("所选论文之间暂无已保存且有效的跨论文研究关系；本报告不据此推断方法继承、改进或因果关系。"));
+            return result;
+        }
+        int index = 0;
+        Set<String> usedHeadings = new LinkedHashSet<>();
+        for (ReportResearchRelation relation : relations) {
+            index++;
+            String coreTitle = relation.corePaperTitle() == null || relation.corePaperTitle().isBlank()
+                    ? "未命名论文" : relation.corePaperTitle().trim();
+            String relatedTitle = relation.relatedPaperTitle() == null || relation.relatedPaperTitle().isBlank()
+                    ? "未命名论文" : relation.relatedPaperTitle().trim();
+            String label = relation.relationLabel() == null || relation.relationLabel().isBlank()
+                    ? relation.relationType() : relation.relationLabel();
+            String heading = "【" + safe(label) + "｜核心《" + coreTitle + "》 ↔ 关联《" + relatedTitle + "》】";
+            if (usedHeadings.contains(heading)) {
+                heading = heading + "（" + index + "）";
+            }
+            usedHeadings.add(heading);
+            List<String> lines = new ArrayList<>();
+            StringBuilder meta = new StringBuilder();
+            meta.append("核心论文：").append(safe(relation.corePaperTitle()))
+                    .append("；关联论文：").append(safe(relation.relatedPaperTitle()));
+            if (relation.mainlineNodeTitle() != null && !relation.mainlineNodeTitle().isBlank()) {
+                meta.append("；对应核心方法节点：").append(relation.mainlineNodeTitle().trim());
+            }
+            meta.append("；置信度：").append(confidenceLabel(relation.confidence()));
+            meta.append("；确认状态：").append(confirmStatusLabel(relation.confirmStatus()));
+            if (!"CONFIRMED".equalsIgnoreCase(relation.confirmStatus())) {
+                meta.append("（该关系尚待人工确认，不得表述为已确认结论）");
+            }
+            lines.add(meta.toString());
+            if (relation.coreObject() != null && !relation.coreObject().isBlank()) {
+                lines.add("核心论文侧对应内容：" + relation.coreObject().trim());
+            }
+            if (relation.relatedObject() != null && !relation.relatedObject().isBlank()) {
+                lines.add("关联论文侧对应内容：" + relation.relatedObject().trim());
+            }
+            lines.add("关系说明：" + (relation.explanation() == null || relation.explanation().isBlank()
+                    ? "已保存结果未提供关系说明。" : relation.explanation().trim()));
+            appendRelationLine(lines, "核心论文原文证据", relation.corePage(), relation.coreEvidence());
+            appendRelationLine(lines, "关联论文原文证据", relation.relatedPage(), relation.relatedEvidence());
+            result.put(heading, lines);
+        }
+        return result;
+    }
+
+    private void appendRelationLine(List<String> lines, String label, Integer page, String evidence) {
+        if (evidence == null || evidence.isBlank()) {
+            return;
+        }
+        String pageText = page == null ? "未记录页码" : "第" + page + "页";
+        lines.add(label + "（" + pageText + "）：" + evidence.trim());
     }
 
     private Map<String, Object> readableCommonMethods(List<Map<String, Object>> items) {
@@ -910,14 +1042,16 @@ public class CrossPaperReportService {
     }
 
     private String buildOverallSummary(Map<String, Object> parsed, List<Snapshot> snapshots,
-                                       List<SharedGroup> groups, boolean modelFallback) {
+                                       List<SharedGroup> groups,
+                                       List<ReportResearchRelation> researchRelations,
+                                       boolean modelFallback) {
         String summary = text(parsed.get("overallSummary"));
         if (summary != null && !summary.isBlank()) {
             return trimmed(summary, 1500);
         }
         StringBuilder builder = new StringBuilder();
         builder.append("本次比较基于 ").append(snapshots.size())
-                .append(" 篇论文的正式知识图谱与跨论文关联索引（未重新分析全文）。");
+                .append(" 篇论文的正式知识图谱、跨论文关联索引与已保存研究关系（未重新分析全文）。");
         if (groups.isEmpty()) {
             builder.append("所选论文图谱间暂未识别到共同的模型/算法/技术实体；");
         } else {
@@ -928,9 +1062,26 @@ public class CrossPaperReportService {
             }
             builder.append(String.join("、", names)).append("；");
         }
+        if (researchRelations != null && !researchRelations.isEmpty()) {
+            builder.append("存在 ").append(researchRelations.size()).append(" 条已保存且证据充分的研究关系：");
+            List<String> labels = new ArrayList<>();
+            for (ReportResearchRelation relation : researchRelations) {
+                String label = relation.relationLabel() == null || relation.relationLabel().isBlank()
+                        ? relation.relationType() : relation.relationLabel();
+                String item = "《" + safe(relation.corePaperTitle()) + "》↔《"
+                        + safe(relation.relatedPaperTitle()) + "》" + safe(label);
+                if (!"CONFIRMED".equalsIgnoreCase(relation.confirmStatus())) {
+                    item += "（待确认）";
+                }
+                labels.add(item);
+            }
+            builder.append(String.join("；", labels)).append("；");
+        } else {
+            builder.append("所选论文间暂无已保存且有效的跨论文研究关系；");
+        }
         builder.append("各论文在数据处理与实验技术上的差异与改进、各自优缺点及作者/AI 局限详见上文。");
         if (modelFallback) {
-            builder.append("模型对比归纳暂不可用，以上结论仅汇总图谱结构化信息。");
+            builder.append("模型对比归纳暂不可用，以上结论仅汇总图谱结构化信息与已保存研究关系。");
         }
         return builder.toString();
     }
@@ -938,7 +1089,8 @@ public class CrossPaperReportService {
     // ------------------------------------------------------------------ 证据与来源
 
     private List<Map<String, Object>> buildSources(Map<String, Object> parsed, List<Snapshot> snapshots,
-                                                   Map<String, Object> content) {
+                                                   Map<String, Object> content,
+                                                   List<ReportResearchRelation> researchRelations) {
         Map<Long, Snapshot> snapshotByPaper = new LinkedHashMap<>();
         for (Snapshot snapshot : snapshots) {
             snapshotByPaper.put(snapshot.paper().getId(), snapshot);
@@ -1017,7 +1169,35 @@ public class CrossPaperReportService {
                 }
             }
         }
+        if (researchRelations != null) {
+            for (ReportResearchRelation relation : researchRelations) {
+                addRelationSource(sources, seen, relation.corePaperId(), relation.corePage(),
+                        relation.coreEvidence());
+                addRelationSource(sources, seen, relation.relatedPaperId(), relation.relatedPage(),
+                        relation.relatedEvidence());
+            }
+        }
         return sources;
+    }
+
+    private void addRelationSource(List<Map<String, Object>> sources, Set<String> seen,
+                                   Long paperId, Integer page, String evidence) {
+        if (paperId == null || evidence == null || evidence.isBlank() || sources.size() >= 40) {
+            return;
+        }
+        String trimmedText = trimmed(evidence.trim(), 200);
+        String dedupKey = paperId + "|" + (page == null ? "?" : page) + "|" + normalizeForMatch(trimmedText);
+        if (!seen.add(dedupKey)) {
+            return;
+        }
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("paperId", paperId);
+        if (page != null) {
+            source.put("pageNumber", page);
+        }
+        source.put("evidenceNature", "直接证据");
+        source.put("evidenceText", trimmedText);
+        sources.add(source);
     }
 
     private PaperGraphFormalEvidence findGroundedEvidence(Snapshot snapshot, Integer page, String quote) {

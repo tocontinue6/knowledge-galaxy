@@ -400,8 +400,11 @@ class ReferenceDownloadBatchServiceTest {
 
     private ReferencePaperResponse referenceResponse(Long id, String downloadStatus, String failureReason) {
         return new ReferencePaperResponse(
-                id, 10L, 5L, 1, null, "Title " + id, List.of(), null, null, null,
-                null, null, null, null, null, null, null, List.of(), "MATCHED", "CROSSREF", "HIGH",
-                null, null, null, null, null, downloadStatus, null, null, null, null, failureReason);
+                id, 10L, 5L, "REFERENCE", 1, null, "Title " + id, List.of(), null, null,
+                null, null, null, null, null, null, null, null, List.of(), "MATCHED",
+                "CROSSREF", "HIGH", null, null, null, null, null, null, null, null,
+                null, null, null, downloadStatus, null, null, null, null, failureReason, null,
+                null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null);
     }
 }

@@ -1,11 +1,18 @@
 import { http } from '@/request/http'
 import type { TaskItem } from '@/types/task'
 import type {
+  BasicExtractionResponse,
+  KnowledgeAssociationSearchResponse,
+  ReferenceCitingSearchResponse,
   ReferenceDownloadTask,
   ReferenceExtractionResponse,
+  ReferenceIncludeBatchResponse,
   ReferencePaperItem,
   ReferenceReaderContext,
   ReferenceSearchBatchResponse,
+  MainlineRelatedNode,
+  ResearchRelationAnalysis,
+  ResearchRelationJointReading,
 } from '@/types/referencePaper'
 
 const EXTRACT_TIMEOUT_MS = 180000
@@ -55,14 +62,140 @@ export function searchReferencePapers(
   })
 }
 
-/** 发起引用文献匹配定级与 AI 重要程度分析异步任务 */
-export function requestReferenceAnalysis(
+/** 向后追踪：检索引用核心论文的后续文献（OpenAlex cited_by） */
+export function searchCitingPapers(
   projectId: number,
   paperId: number,
-  referenceIds?: number[],
+): Promise<ReferenceCitingSearchResponse> {
+  return http.post<ReferenceCitingSearchResponse>(
+    `${basePath(projectId, paperId)}/citing/search`,
+    undefined,
+    { timeout: SEARCH_TIMEOUT_MS },
+  )
+}
+
+/** 基于核心论文正式知识节点进行 A/B/C/D 多路关联检索（结果写入候选列表，不直接确认关联） */
+export function searchByKnowledgeNodes(
+  projectId: number,
+  paperId: number,
+  nodeIds?: number[],
+): Promise<KnowledgeAssociationSearchResponse> {
+  return http.post<KnowledgeAssociationSearchResponse>(
+    `${basePath(projectId, paperId)}/knowledge-search`,
+    nodeIds && nodeIds.length > 0 ? { nodeIds } : {},
+    { timeout: SEARCH_TIMEOUT_MS },
+  )
+}
+
+/** 发起候选论文 AI 精筛（基于知识节点判断 A/B/C/D 关联、评分与推荐等级） */
+export function requestCandidateScreening(
+  projectId: number,
+  paperId: number,
+  candidateIds?: number[],
 ): Promise<TaskItem> {
-  const body = referenceIds && referenceIds.length > 0 ? { referenceIds } : undefined
-  return http.post<TaskItem>(`${basePath(projectId, paperId)}/analyze`, body)
+  const body = candidateIds && candidateIds.length > 0 ? { referenceIds: candidateIds } : undefined
+  return http.post<TaskItem>(`${basePath(projectId, paperId)}/screen`, body)
+}
+
+/** 确认纳入项目文献：勾选候选后下载/解析、去重并自动触发基础信息提取 */
+export function includeReferencePapers(
+  projectId: number,
+  paperId: number,
+  referenceIds: number[],
+): Promise<ReferenceIncludeBatchResponse> {
+  return http.post<ReferenceIncludeBatchResponse>(
+    `${basePath(projectId, paperId)}/include`,
+    { referenceIds },
+    { timeout: SEARCH_TIMEOUT_MS },
+  )
+}
+
+/** 查询论文最新基础研究信息提取结果（字段、原文证据、页码与状态） */
+export function fetchBasicExtraction(
+  projectId: number,
+  paperId: number,
+): Promise<BasicExtractionResponse> {
+  return http.get<BasicExtractionResponse>(
+    `/api/v1/projects/${projectId}/papers/${paperId}/basic-extraction`,
+  )
+}
+
+/** 手动发起或重新发起论文基础研究信息提取 */
+export function requestBasicExtraction(
+  projectId: number,
+  paperId: number,
+): Promise<TaskItem> {
+  return http.post<TaskItem>(`/api/v1/projects/${projectId}/papers/${paperId}/basic-extraction`)
+}
+
+/** 查询核心论文与指定关联论文的最新重要研究关系分析（读取已保存结果，不调用 AI） */
+export function fetchResearchRelationPair(
+  projectId: number,
+  corePaperId: number,
+  relatedPaperId: number,
+): Promise<ResearchRelationAnalysis> {
+  return http.get<ResearchRelationAnalysis>(
+    `/api/v1/projects/${projectId}/research-relations/pair`,
+    { params: { corePaperId, relatedPaperId } },
+  )
+}
+
+/** 手动发起或重新分析核心论文与关联论文的研究关系（异步任务） */
+export function analyzeResearchRelations(
+  projectId: number,
+  corePaperId: number,
+  relatedPaperIds?: number[],
+): Promise<TaskItem[]> {
+  return http.post<TaskItem[]>(`/api/v1/projects/${projectId}/research-relations/analyze`, {
+    corePaperId,
+    relatedPaperIds,
+    force: true,
+  })
+}
+
+/** 确认或驳回一条研究关系 */
+export function confirmResearchRelation(
+  projectId: number,
+  relationId: number,
+  confirmed: boolean,
+): Promise<ResearchRelationAnalysis> {
+  return http.post<ResearchRelationAnalysis>(
+    `/api/v1/projects/${projectId}/research-relations/relations/${relationId}/confirm`,
+    { confirmed },
+  )
+}
+
+/** 查询研究主线方法节点的有效关联论文（按节点聚合，含关系与双方证据，不调用 AI） */
+export function fetchMainlineRelatedNodes(
+  projectId: number,
+  corePaperId: number,
+): Promise<MainlineRelatedNode[]> {
+  return http.get<MainlineRelatedNode[]>(
+    `/api/v1/projects/${projectId}/research-relations/by-mainline-node`,
+    { params: { corePaperId } },
+  )
+}
+
+/** 基于已保存研究关系获取联合阅读数据（不调用 AI） */
+export function fetchResearchRelationJointReading(
+  projectId: number,
+  corePaperId: number,
+  relatedPaperIds: number[],
+  mainlineNodeId?: number,
+): Promise<ResearchRelationJointReading> {
+  const params: { corePaperId: number; relatedPaperIds?: string; mainlineNodeId?: number } = {
+    corePaperId,
+  }
+  if (relatedPaperIds.length > 0) {
+    params.relatedPaperIds = relatedPaperIds.join(',')
+  }
+  if (mainlineNodeId) {
+    params.mainlineNodeId = mainlineNodeId
+  }
+  return http.get<ResearchRelationJointReading>(
+    `/api/v1/projects/${projectId}/research-relations/joint-reading`,
+    { params },
+  )
 }
 
 /** 发起引用论文后台批量下载任务 */

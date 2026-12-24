@@ -139,6 +139,7 @@ public class ReferencePaperService {
             ReferencePaper entity = new ReferencePaper();
             entity.setProjectId(projectId);
             entity.setCorePaperId(corePaperId);
+            entity.setSourceType("REFERENCE");
             entity.setReferenceIndex(parsed.index());
             entity.setTeiId(parsed.teiId());
             entity.setTitle(parsed.title());
@@ -151,6 +152,8 @@ public class ReferencePaperService {
                     parsed.citationContexts() == null ? List.of() : parsed.citationContexts()));
             entity.setMatchStatus(MATCH_STATUS_UNMATCHED);
             entity.setDownloadStatus(DOWNLOAD_STATUS_PENDING);
+            entity.setYearPriority(com.researchos.reference.candidate.CandidateRules.yearPriority(parsed.year()));
+            entity.setIncludedStatus("NOT_INCLUDED");
             entity.setCreatedBy(userId);
             entity.setUpdatedBy(userId);
             entity.setDeleted(0L);
@@ -210,8 +213,16 @@ public class ReferencePaperService {
 
     /** 将引用文献实体转换为响应（阶段 6 下载服务复用同一映射，避免字段漏项） */
     public ReferencePaperResponse toResponse(ReferencePaper entity) {
+        String yearPriority = entity.getYearPriority();
+        if (yearPriority == null || yearPriority.isBlank()) {
+            yearPriority = com.researchos.reference.candidate.CandidateRules.yearPriority(entity.getYear());
+        }
+        String sourceType = entity.getSourceType() == null || entity.getSourceType().isBlank()
+                ? "REFERENCE" : entity.getSourceType();
+        String includedStatus = entity.getIncludedStatus() == null || entity.getIncludedStatus().isBlank()
+                ? "NOT_INCLUDED" : entity.getIncludedStatus();
         return new ReferencePaperResponse(
-                entity.getId(), entity.getProjectId(), entity.getCorePaperId(),
+                entity.getId(), entity.getProjectId(), entity.getCorePaperId(), sourceType,
                 entity.getReferenceIndex() == null ? 0 : entity.getReferenceIndex(),
                 entity.getTeiId(), entity.getTitle(), toStringList(entity.getAuthors()),
                 entity.getYear(), entity.getDoi(), entity.getJournal(), entity.getOaStatus(),
@@ -219,9 +230,21 @@ public class ReferencePaperService {
                 entity.getSemanticScholarId(), entity.getAbstractText(),
                 entity.getReferenceText(), toStringList(entity.getCitationContext()),
                 entity.getMatchStatus(), entity.getMatchSource(), entity.getMatchConfidence(), entity.getImportanceLevel(),
-                entity.getImportanceScore(), entity.getCitationType(), entity.getRecommendationReason(),
-                entity.getRecommendationConfidence(), entity.getDownloadStatus(), entity.getFileId(),
-                entity.getFilePath(), entity.getFileSource(), entity.getVersionType(), entity.getFailureReason());
+                entity.getImportanceScore(), entity.getContentRelevance(), entity.getMethodRelevance(),
+                entity.getRelevanceType(), yearPriority,
+                entity.getCitationType(), entity.getRecommendationReason(),
+                entity.getRecommendationConfidence(), entity.getScreeningReason(), entity.getScreeningConfidence(),
+                entity.getDownloadStatus(), entity.getFileId(),
+                entity.getFilePath(), entity.getFileSource(), entity.getVersionType(), entity.getFailureReason(),
+                includedStatus, entity.getIncludedPaperId(), entity.getIncludedAt(),
+                entity.getBasicExtractionStatus(), entity.getBasicExtractionError(),
+                entity.getBasicExtractionId(),
+                entity.getConnectionType(), entity.getAssociationScore(), entity.getRecommendationLevel(),
+                entity.getMatchedKnowledgeNodeId(), entity.getMatchedKnowledgeNodeTitle(),
+                entity.getMatchedKnowledgeNodeType(), entity.getAssociationReason(),
+                entity.getCoreEvidence(), entity.getCandidateEvidence(),
+                entity.getEvidenceCompleteness(), entity.getVerificationStatus(),
+                entity.getAssociationUpdatedAt());
     }
 
     private List<String> toStringList(String json) {

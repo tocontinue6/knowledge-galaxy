@@ -17,6 +17,7 @@ import com.researchos.literature.dto.ProjectPaperItem;
 import com.researchos.literature.dto.ProjectPaperRow;
 import com.researchos.literature.dto.ProjectPaperUpdateRequest;
 import com.researchos.literature.mapper.PaperMapper;
+import com.researchos.literature.mapper.ProjectCorePaperMapper;
 import com.researchos.literature.mapper.ProjectPaperMapper;
 import com.researchos.project.ProjectAccessGuard;
 import com.researchos.reference.ReferencePaper;
@@ -45,16 +46,19 @@ public class ProjectPaperService {
     private final ProjectPaperMapper projectPaperMapper;
     private final PaperMapper paperMapper;
     private final ReferencePaperMapper referencePaperMapper;
+    private final ProjectCorePaperMapper projectCorePaperMapper;
     private final ProjectAccessGuard accessGuard;
     private final KnowledgeExtractionService knowledgeExtractionService;
 
     public ProjectPaperService(ProjectPaperMapper projectPaperMapper, PaperMapper paperMapper,
                                ReferencePaperMapper referencePaperMapper,
+                               ProjectCorePaperMapper projectCorePaperMapper,
                                ProjectAccessGuard accessGuard,
                                KnowledgeExtractionService knowledgeExtractionService) {
         this.projectPaperMapper = projectPaperMapper;
         this.paperMapper = paperMapper;
         this.referencePaperMapper = referencePaperMapper;
+        this.projectCorePaperMapper = projectCorePaperMapper;
         this.accessGuard = accessGuard;
         this.knowledgeExtractionService = knowledgeExtractionService;
     }
@@ -153,10 +157,29 @@ public class ProjectPaperService {
             }
         }
 
+        // 已设为项目核心论文角色的论文（含原关联文献切换而来的新核心）也作为一级核心论文展示；
+        // 旧核心论文及其引用论文关联不因角色切换而删除。
+        Set<Long> coreRolePaperIds = new HashSet<>();
+        List<ProjectCorePaper> coreRoles = projectCorePaperMapper.selectList(
+                new LambdaQueryWrapper<ProjectCorePaper>()
+                        .eq(ProjectCorePaper::getProjectId, projectId)
+                        .eq(ProjectCorePaper::getDeleted, 0L));
+        if (coreRoles != null) {
+            for (ProjectCorePaper role : coreRoles) {
+                if (role.getPaperId() != null) {
+                    coreRolePaperIds.add(role.getPaperId());
+                }
+            }
+        }
+
         List<PaperDirectoryItem> result = new ArrayList<>();
         for (ProjectPaper link : links) {
             Paper paper = paperById.get(link.getPaperId());
-            if (paper == null || referenceDerivedPaperIds.contains(paper.getId())) {
+            if (paper == null) {
+                continue;
+            }
+            if (referenceDerivedPaperIds.contains(paper.getId())
+                    && !coreRolePaperIds.contains(paper.getId())) {
                 continue;
             }
             List<PaperDirectoryReferenceItem> children = referencesByCore.getOrDefault(paper.getId(), List.of());

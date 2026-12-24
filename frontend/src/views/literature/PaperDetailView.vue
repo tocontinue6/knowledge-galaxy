@@ -224,7 +224,7 @@ function backToLiterature(): void {
           <div class="reference-entry-text">
             <p class="reference-entry-title">引用论文自动获取</p>
             <p class="reference-entry-desc">
-              提取本文参考文献，检索真实元数据与摘要，生成 AI 重要程度推荐并选择需要获取全文的引用文献。
+              提取本文参考文献，检索真实元数据与摘要，通过 AI 精筛区分研究内容与方法相关性后勾选纳入项目文献。
             </p>
           </div>
           <el-button type="primary" plain @click="referenceDialogVisible = true">

@@ -244,13 +244,12 @@ public class TaskService {
     }
 
     /**
-     * 引用文献匹配定级与 AI 重要程度分析任务（阶段 4）。
-     * 去重维度：项目 + 核心论文 + 模型快照；referenceIds 非空时写入 outputData 作为本次处理范围。
+     * 单篇论文研究主线生成任务：仅由用户主动点击触发，不随层级图谱自动生成。
+     * 去重维度：项目 + 论文 + 模型快照。
      */
-    public TaskRecord createReferenceAnalysisTask(Long projectId, Long userId, Long paperId,
-                                                  Long modelProfileId, List<Long> referenceIds) {
+    public TaskRecord createMainlineTask(Long projectId, Long userId, Long paperId, Long modelProfileId) {
         LambdaQueryWrapper<TaskRecord> wrapper = new LambdaQueryWrapper<TaskRecord>()
-                .eq(TaskRecord::getTaskType, "REFERENCE_ANALYSIS")
+                .eq(TaskRecord::getTaskType, "PAPER_MAINLINE")
                 .eq(TaskRecord::getProjectId, projectId)
                 .eq(TaskRecord::getBusinessId, paperId)
                 .eq(TaskRecord::getDeleted, 0L)
@@ -263,21 +262,131 @@ public class TaskService {
         TaskRecord task = new TaskRecord();
         task.setUserId(userId);
         task.setProjectId(projectId);
-        task.setTaskType("REFERENCE_ANALYSIS");
+        task.setTaskType("PAPER_MAINLINE");
         task.setBusinessId(paperId);
         task.setModelProfileId(modelProfileId);
         task.setStatus("PENDING");
         task.setProgress(0);
         task.setRetryCount(0);
         task.setMaxRetry(2);
-        if (referenceIds != null && !referenceIds.isEmpty()) {
-            task.setOutputData(JsonUtils.toJson(Map.of("referenceIds", referenceIds)));
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("研究主线生成任务已创建 taskId={} projectId={} paperId={}",
+                task.getId(), projectId, paperId);
+        return task;
+    }
+
+    /**
+     * 论文关联候选 AI 精筛任务（第 1 步）：覆盖向前追溯参考文献与向后追踪被引文献。
+     * 去重维度：项目 + 核心论文 + 模型快照；candidateIds 非空时写入 outputData 作为本次处理范围。
+     */
+    public TaskRecord createCandidateScreeningTask(Long projectId, Long userId, Long paperId,
+                                                   Long modelProfileId, List<Long> candidateIds) {
+        LambdaQueryWrapper<TaskRecord> wrapper = new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "CANDIDATE_SCREENING")
+                .eq(TaskRecord::getProjectId, projectId)
+                .eq(TaskRecord::getBusinessId, paperId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS);
+        applyModelFilter(wrapper, modelProfileId);
+        List<TaskRecord> existing = taskMapper.selectList(wrapper.last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setTaskType("CANDIDATE_SCREENING");
+        task.setBusinessId(paperId);
+        task.setModelProfileId(modelProfileId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(2);
+        if (candidateIds != null && !candidateIds.isEmpty()) {
+            task.setOutputData(JsonUtils.toJson(Map.of("candidateIds", candidateIds)));
         }
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
         taskMapper.insert(task);
-        log.info("引用文献分析任务已创建 taskId={} projectId={} paperId={} referenceCount={}",
-                task.getId(), projectId, paperId, referenceIds == null ? "ALL" : referenceIds.size());
+        log.info("候选论文 AI 精筛任务已创建 taskId={} projectId={} paperId={} candidateCount={}",
+                task.getId(), projectId, paperId, candidateIds == null ? "ALL" : candidateIds.size());
+        return task;
+    }
+
+    /**
+     * 关联论文基础研究信息提取任务（第 2 步）：businessId = biz_paper.id。
+     * 去重维度：项目 + 文献 + 模型快照；纳入后自动触发与手动重新提取共用。
+     */
+    public TaskRecord createBasicExtractionTask(Long projectId, Long userId, Long paperId, Long modelProfileId) {
+        LambdaQueryWrapper<TaskRecord> wrapper = new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "BASIC_EXTRACTION")
+                .eq(TaskRecord::getProjectId, projectId)
+                .eq(TaskRecord::getBusinessId, paperId)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS);
+        applyModelFilter(wrapper, modelProfileId);
+        List<TaskRecord> existing = taskMapper.selectList(wrapper.last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setTaskType("BASIC_EXTRACTION");
+        task.setBusinessId(paperId);
+        task.setModelProfileId(modelProfileId);
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(2);
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("基础研究信息提取任务已创建 taskId={} projectId={} paperId={}",
+                task.getId(), projectId, paperId);
+        return task;
+    }
+
+    /**
+     * 核心论文与关联论文重要研究关系分析任务（第 3 步）：
+     * businessId = 关联论文 ID，dedupKey 绑定核心论文 + 关联论文，outputData 保存两者与来源候选。
+     */
+    public TaskRecord createResearchRelationTask(Long projectId, Long userId, Long corePaperId,
+                                                 Long relatedPaperId, Long referenceId, Long modelProfileId) {
+        String dedupKey = "relation:" + corePaperId + ":" + relatedPaperId;
+        List<TaskRecord> existing = taskMapper.selectList(new LambdaQueryWrapper<TaskRecord>()
+                .eq(TaskRecord::getTaskType, "RESEARCH_RELATION")
+                .eq(TaskRecord::getProjectId, projectId)
+                .eq(TaskRecord::getDedupKey, dedupKey)
+                .eq(TaskRecord::getDeleted, 0L)
+                .in(TaskRecord::getStatus, ACTIVE_STATUS)
+                .last("LIMIT 1"));
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("corePaperId", corePaperId);
+        payload.put("relatedPaperId", relatedPaperId);
+        payload.put("referenceId", referenceId);
+        TaskRecord task = new TaskRecord();
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setTaskType("RESEARCH_RELATION");
+        task.setBusinessId(relatedPaperId);
+        task.setModelProfileId(modelProfileId);
+        task.setDedupKey(dedupKey);
+        task.setOutputData(JsonUtils.toJson(payload));
+        task.setStatus("PENDING");
+        task.setProgress(0);
+        task.setRetryCount(0);
+        task.setMaxRetry(2);
+        task.setCreatedBy(userId);
+        task.setUpdatedBy(userId);
+        taskMapper.insert(task);
+        log.info("研究关系分析任务已创建 taskId={} projectId={} corePaperId={} relatedPaperId={}",
+                task.getId(), projectId, corePaperId, relatedPaperId);
         return task;
     }
 

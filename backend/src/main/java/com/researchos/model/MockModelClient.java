@@ -30,6 +30,9 @@ public class MockModelClient implements ModelClient {
         if (systemPrompt != null && systemPrompt.contains("paperSelection")) {
             return selectionText(userPrompt);
         }
+        if (systemPrompt != null && systemPrompt.contains("研究主线流程图")) {
+            return paperMainlineJson(userPrompt);
+        }
         if (systemPrompt != null && systemPrompt.contains("paperGraphUnderstand")) {
             return paperGraphUnderstandJson(userPrompt);
         }
@@ -75,6 +78,9 @@ public class MockModelClient implements ModelClient {
         if (systemPrompt != null && systemPrompt.contains("researchGaps")) {
             return researchGapsJson(userPrompt);
         }
+        if (systemPrompt != null && systemPrompt.contains("paper-candidate-screening")) {
+            return candidateScreeningJson(userPrompt);
+        }
         if (systemPrompt != null && systemPrompt.contains("citationIntent")) {
             return citationIntentJson(userPrompt);
         }
@@ -94,6 +100,40 @@ public class MockModelClient implements ModelClient {
      * 全文翻译：返回纯文本占位译文，保持与真实实现相同的输出形态，
      * 便于离线模式下验证分段、断点续译与缓存链路。
      */
+    /** 离线演示：候选知识关联精筛。只返回保守的 NONE + 待验证结果，不伪造关联。 */
+    private String candidateScreeningJson(String userPrompt) {
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        if (userPrompt != null) {
+            Matcher matcher = Pattern.compile("candidateId=(\\d+)").matcher(userPrompt);
+            while (matcher.find()) {
+                long candidateId = Long.parseLong(matcher.group(1));
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("candidateId", candidateId);
+                item.put("connectionType", "NONE");
+                item.put("matchedKnowledgeNodeId", null);
+                item.put("matchedKnowledgeNodeTitle", null);
+                item.put("sameEntityStrength", 0);
+                item.put("familyMemberStrength", 0);
+                item.put("variantStrength", 0);
+                item.put("problemSimilarity", 0);
+                item.put("routeComparisonValue", 0);
+                item.put("candidateMethod", "离线演示模式未解析候选方法");
+                item.put("coreMethod", "离线演示模式未解析核心方法");
+                item.put("technicalComparison", "离线演示模式未进行技术异同比较，请接入真实模型后重试。");
+                item.put("associationReason", "离线演示模式未发现与核心论文正式知识节点的可靠关联，需接入真实模型进一步判断。");
+                item.put("coreEvidence", "离线演示模式未读取核心知识节点原文证据");
+                item.put("candidateEvidence", "离线演示模式未读取候选论文原文证据");
+                item.put("confidence", "LOW");
+                item.put("verificationStatus", "PENDING_VERIFY");
+                item.put("yearValue", "NORMAL");
+                candidates.add(item);
+            }
+        }
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("candidates", candidates);
+        return JsonUtils.toJson(root);
+    }
+
     private String translateText() {
         return "离线模拟译文：本段为占位翻译，接入真实模型后会输出符合学术表达的目标语言译文。";
     }
@@ -127,6 +167,145 @@ public class MockModelClient implements ModelClient {
                     1) 第一句交代了研究背景与问题定位。
                     2) 第二句说明了所采用的方法及其适用条件。
                     接入真实模型后会给出更细致的术语解释与上下文定位。""";
+        };
+    }
+
+    // ------------------------------------------------------------------ 单篇论文研究主线流程图（离线演示）
+
+    /**
+     * 离线演示：从提示中的正式图谱内容映射为五阶段研究主线节点、流程连接与 VERIFY 关联，
+     * 节点引用真实 formalNodeId 与 formalEvidenceId，保持与真实模型相同的输出结构，便于验证链路。
+     */
+    private String paperMainlineJson(String userPrompt) {
+        Map<String, Object> payload = extractPayload(userPrompt);
+        List<Map<String, Object>> formalNodes = new ArrayList<>();
+        if (payload != null && payload.get("formalGraph") instanceof Map<?, ?> graph
+                && graph.get("nodes") instanceof List<?> list) {
+            for (Object element : list) {
+                if (element instanceof Map<?, ?> raw) {
+                    Map<String, Object> mapped = new LinkedHashMap<>();
+                    raw.forEach((key, value) -> mapped.put(String.valueOf(key), value));
+                    formalNodes.add(mapped);
+                }
+            }
+        }
+        Map<String, List<Map<String, Object>>> nodesByStage = new LinkedHashMap<>();
+        int index = 1;
+        for (Map<String, Object> formalNode : formalNodes) {
+            String stage = mainlineStageFor(
+                    formalNode.get("board") == null ? null : String.valueOf(formalNode.get("board")),
+                    formalNode.get("knowledgeType") == null ? null : String.valueOf(formalNode.get("knowledgeType")));
+            if (stage == null) {
+                continue;
+            }
+            List<Map<String, Object>> stageNodes = nodesByStage.computeIfAbsent(stage, key -> new ArrayList<>());
+            if (stageNodes.size() >= 3) {
+                continue;
+            }
+            Map<String, Object> node = new LinkedHashMap<>();
+            node.put("key", "n" + index++);
+            node.put("stage", stage);
+            node.put("title", "离线演示：" + formalNode.get("title"));
+            node.put("summary", formalNode.get("summary") == null ? "离线模式生成的研究主线节点"
+                    : String.valueOf(formalNode.get("summary")));
+            node.put("content", formalNode.get("content") == null ? "" : String.valueOf(formalNode.get("content")));
+            if ("METHOD".equals(stage)) {
+                node.put("methodMark", mainlineMarkFor(
+                        formalNode.get("methodNature") == null ? null : String.valueOf(formalNode.get("methodNature"))));
+                node.put("methodMarkReason", "离线演示依据现有正式图谱方法性质");
+            } else {
+                node.put("methodMark", null);
+                node.put("methodMarkReason", "");
+            }
+            node.put("originFormalNodeId", formalNode.get("formalNodeId"));
+            node.put("needsConfirmation", false);
+            List<Map<String, Object>> refs = new ArrayList<>();
+            if (formalNode.get("evidence") instanceof List<?> evidenceList) {
+                for (Object evidence : evidenceList) {
+                    if (evidence instanceof Map<?, ?> evidenceMap && evidenceMap.get("formalEvidenceId") != null) {
+                        refs.add(Map.of("formalEvidenceId", evidenceMap.get("formalEvidenceId")));
+                    }
+                }
+            }
+            node.put("evidenceRefs", refs);
+            stageNodes.add(node);
+        }
+        List<Map<String, Object>> nodes = new ArrayList<>();
+        nodesByStage.values().forEach(nodes::addAll);
+        List<Map<String, Object>> edges = new ArrayList<>();
+        List<String> stageOrder = List.of("PROBLEM", "METHOD", "EXPERIMENT_DESIGN", "RESULT", "CONCLUSION");
+        for (int i = 0; i < stageOrder.size() - 1; i++) {
+            List<Map<String, Object>> fromStage = nodesByStage.get(stageOrder.get(i));
+            List<Map<String, Object>> toStage = nodesByStage.get(stageOrder.get(i + 1));
+            if (fromStage == null || toStage == null || fromStage.isEmpty() || toStage.isEmpty()) {
+                continue;
+            }
+            Map<String, Object> edge = new LinkedHashMap<>();
+            edge.put("sourceKey", fromStage.get(0).get("key"));
+            edge.put("targetKey", toStage.get(0).get("key"));
+            edge.put("edgeType", "FLOW");
+            edge.put("label", "流程顺序");
+            edge.put("description", "离线演示：按研究阶段顺序连接");
+            edge.put("originFormalRelationId", null);
+            edge.put("needsConfirmation", false);
+            edge.put("evidenceRefs", new ArrayList<>());
+            edges.add(edge);
+        }
+        List<Map<String, Object>> resultNodes = nodesByStage.get("RESULT");
+        List<Map<String, Object>> methodNodes = nodesByStage.get("METHOD");
+        if (resultNodes != null && !resultNodes.isEmpty() && methodNodes != null && !methodNodes.isEmpty()) {
+            Map<String, Object> verifyEdge = new LinkedHashMap<>();
+            verifyEdge.put("sourceKey", resultNodes.get(0).get("key"));
+            verifyEdge.put("targetKey", methodNodes.get(0).get("key"));
+            verifyEdge.put("edgeType", "VERIFY");
+            verifyEdge.put("label", "验证关联");
+            verifyEdge.put("description", "离线演示：实验结果关联到对应方法或模块");
+            verifyEdge.put("originFormalRelationId", null);
+            verifyEdge.put("needsConfirmation", false);
+            List<Map<String, Object>> refs = new ArrayList<>();
+            Object evidence = ((List<?>) resultNodes.get(0).get("evidenceRefs")).isEmpty()
+                    ? methodNodes.get(0).get("evidenceRefs") : resultNodes.get(0).get("evidenceRefs");
+            if (evidence instanceof List<?> list) {
+                for (Object item : list) {
+                    refs.add(Map.of("formalEvidenceId", ((Map<?, ?>) item).get("formalEvidenceId")));
+                }
+            }
+            verifyEdge.put("evidenceRefs", refs);
+            edges.add(verifyEdge);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("nodes", nodes);
+        result.put("edges", edges);
+        return JsonUtils.toJson(result);
+    }
+
+    private String mainlineStageFor(String board, String knowledgeType) {
+        String type = knowledgeType == null ? "" : knowledgeType.trim().toUpperCase();
+        String boardKey = board == null ? "" : board.trim().toUpperCase();
+        if ("BACKGROUND".equals(boardKey) || "PROBLEM".equals(type) || "MOTIVATION".equals(type)) {
+            return "PROBLEM";
+        }
+        if ("METHOD".equals(boardKey) && !"BOARD".equals(type)) {
+            return "METHOD";
+        }
+        if ("EXPERIMENT".equals(type) || "DATASET".equals(type) || "METRIC".equals(type)) {
+            return "EXPERIMENT_DESIGN";
+        }
+        if ("FINDING".equals(type)) {
+            return "RESULT";
+        }
+        if ("CONCLUSION".equals(type)) {
+            return "CONCLUSION";
+        }
+        return null;
+    }
+
+    private String mainlineMarkFor(String methodNature) {
+        String nature = methodNature == null ? "" : methodNature.trim().toUpperCase();
+        return switch (nature) {
+            case "ORIGINAL" -> "INNOVATIVE";
+            case "IMPROVED" -> "IMPROVED";
+            default -> "EXISTING";
         };
     }
 

@@ -16,20 +16,20 @@ import java.util.Objects;
  * 单篇论文图谱草稿的确定性校验与去重：
  * 证据原文匹配、单篇论文内部去重、关系受控类型与证据约束、层级成环处理。
  */
-final class PaperGraphValidation {
+public final class PaperGraphValidation {
 
     static final int MIN_EVIDENCE_LENGTH = 8;
 
     private PaperGraphValidation() {
     }
 
-    record ChunkRef(Long id, Integer pageNumber, String section, String text) {
+    public record ChunkRef(Long id, Integer pageNumber, String section, String text) {
     }
 
-    record PageRef(Integer pageNumber, String text) {
+    public record PageRef(Integer pageNumber, String text) {
     }
 
-    record EvidenceMatch(Long chunkId, Integer pageNumber, String section) {
+    public record EvidenceMatch(Long chunkId, Integer pageNumber, String section) {
     }
 
     record NodeDedupResult(List<NodeDraft> nodes, Map<String, String> keyMapping) {
@@ -53,7 +53,7 @@ final class PaperGraphValidation {
     /**
      * 证据必须能在来源论文的真实分块或页面中命中；页码以命中位置为准，不采用模型自报页码。
      */
-    static EvidenceMatch matchEvidence(String evidenceText, List<ChunkRef> chunks, List<PageRef> pages) {
+    public static EvidenceMatch matchEvidence(String evidenceText, List<ChunkRef> chunks, List<PageRef> pages) {
         String normalized = normalizeEvidenceText(evidenceText);
         if (normalized.length() < MIN_EVIDENCE_LENGTH) {
             return null;

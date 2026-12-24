@@ -19,7 +19,9 @@ public class ReferencePaper {
     private Long id;
     private Long projectId;
     private Long corePaperId;
-    /** GROBID 提取顺序，从 1 开始 */
+    /** 候选来源方向：REFERENCE（向前追溯参考文献）/ CITING（向后追踪被引文献）/ MANUAL */
+    private String sourceType;
+    /** GROBID 提取顺序，从 1 开始；向后追踪候选为空 */
     private Integer referenceIndex;
     /** TEI biblStruct 的 xml:id（如 b0），用于关联正文引用上下文 */
     private String teiId;
@@ -49,6 +51,54 @@ public class ReferencePaper {
     private String externalId;
     private String importanceLevel;
     private BigDecimal importanceScore;
+    /** AI 精筛：研究内容相关性（0-100） */
+    private BigDecimal contentRelevance;
+    /** AI 精筛：研究方法相关性（0-100） */
+    private BigDecimal methodRelevance;
+    /** 相关性类型：CONTENT / METHOD / BOTH / GENERAL */
+    private String relevanceType;
+    /** 程序初筛年份优先级：RECENT_3Y / RECENT_5Y / OLDER / UNKNOWN */
+    private String yearPriority;
+    /** AI 精筛推荐理由 */
+    private String screeningReason;
+    /** AI 精筛置信度：HIGH / MEDIUM / LOW */
+    private String screeningConfidence;
+    /** AI 精筛快照（模型、任务、两类相关性、内容/方法理由、年份价值） */
+    private String screeningSnapshot;
+    /** 跨论文关联类型：A 相同具体知识实体 / B 同一知识体系成员 / C 版本变体 / D 相同研究问题其他技术路线 */
+    private String connectionType;
+    /** 知识节点关联综合评分（0-100） */
+    private BigDecimal associationScore;
+    /** 推荐等级：HIGH / MEDIUM / SUPPLEMENT / NOT_RECOMMENDED */
+    private String recommendationLevel;
+    /** 对应的核心论文正式图谱知识节点 ID */
+    private Long matchedKnowledgeNodeId;
+    private String matchedKnowledgeNodeTitle;
+    private String matchedKnowledgeNodeType;
+    /** AI 关联推荐理由（技术异同与关联解释） */
+    private String associationReason;
+    /** 核心论文知识节点原文证据摘要 */
+    private String coreEvidence;
+    /** 候选论文原文/摘要证据摘要 */
+    private String candidateEvidence;
+    /** 证据完整程度：FULL_TEXT / ABSTRACT_ONLY / TITLE_ONLY / NONE */
+    private String evidenceCompleteness;
+    /** 关联验证状态：CONFIRMED / PENDING_VERIFY / NOT_VERIFIED */
+    private String verificationStatus;
+    /** AI 关联判定完整快照 */
+    private String associationSnapshot;
+    private LocalDateTime associationUpdatedAt;
+    /** 确认纳入状态：NOT_INCLUDED / INCLUDED */
+    private String includedStatus;
+    /** 确认纳入后的项目论文 biz_paper.id */
+    private Long includedPaperId;
+    private LocalDateTime includedAt;
+    /** 纳入后的基础提取状态：PENDING / PROCESSING / COMPLETED / PARTIAL / FAILED / DOWNLOAD_FAILED / PARSE_FAILED */
+    private String basicExtractionStatus;
+    /** 基础提取失败或未完成原因 */
+    private String basicExtractionError;
+    /** 关联的基础提取记录 ID */
+    private Long basicExtractionId;
     private String citationType;
     private String recommendationReason;
     private String recommendationConfidence;
@@ -87,6 +137,118 @@ public class ReferencePaper {
 
     public void setCorePaperId(Long corePaperId) {
         this.corePaperId = corePaperId;
+    }
+
+    public String getSourceType() {
+        return sourceType;
+    }
+
+    public void setSourceType(String sourceType) {
+        this.sourceType = sourceType;
+    }
+
+    public BigDecimal getContentRelevance() {
+        return contentRelevance;
+    }
+
+    public void setContentRelevance(BigDecimal contentRelevance) {
+        this.contentRelevance = contentRelevance;
+    }
+
+    public BigDecimal getMethodRelevance() {
+        return methodRelevance;
+    }
+
+    public void setMethodRelevance(BigDecimal methodRelevance) {
+        this.methodRelevance = methodRelevance;
+    }
+
+    public String getRelevanceType() {
+        return relevanceType;
+    }
+
+    public void setRelevanceType(String relevanceType) {
+        this.relevanceType = relevanceType;
+    }
+
+    public String getYearPriority() {
+        return yearPriority;
+    }
+
+    public void setYearPriority(String yearPriority) {
+        this.yearPriority = yearPriority;
+    }
+
+    public String getScreeningReason() {
+        return screeningReason;
+    }
+
+    public void setScreeningReason(String screeningReason) {
+        this.screeningReason = screeningReason;
+    }
+
+    public String getScreeningConfidence() {
+        return screeningConfidence;
+    }
+
+    public void setScreeningConfidence(String screeningConfidence) {
+        this.screeningConfidence = screeningConfidence;
+    }
+
+    public String getScreeningSnapshot() {
+        return screeningSnapshot;
+    }
+
+    public void setScreeningSnapshot(String screeningSnapshot) {
+        this.screeningSnapshot = screeningSnapshot;
+    }
+
+    public String getIncludedStatus() {
+        return includedStatus;
+    }
+
+    public void setIncludedStatus(String includedStatus) {
+        this.includedStatus = includedStatus;
+    }
+
+    public Long getIncludedPaperId() {
+        return includedPaperId;
+    }
+
+    public void setIncludedPaperId(Long includedPaperId) {
+        this.includedPaperId = includedPaperId;
+    }
+
+    public LocalDateTime getIncludedAt() {
+        return includedAt;
+    }
+
+    public void setIncludedAt(LocalDateTime includedAt) {
+        this.includedAt = includedAt;
+    }
+
+    public String getBasicExtractionStatus() {
+        return basicExtractionStatus;
+    }
+
+    public void setBasicExtractionStatus(String basicExtractionStatus) {
+        this.basicExtractionStatus = basicExtractionStatus;
+    }
+
+    public String getBasicExtractionError() {
+        return basicExtractionError;
+    }
+
+    public void setBasicExtractionError(String basicExtractionError) {
+        this.basicExtractionError = basicExtractionError;
+    }
+
+    public Long getBasicExtractionId() {
+        return basicExtractionId;
+    }
+
+    public void setBasicExtractionId(Long basicExtractionId) {
+        this.basicExtractionId = basicExtractionId;
     }
 
     public Integer getReferenceIndex() {
@@ -399,5 +561,109 @@ public class ReferencePaper {
 
     public void setDeleted(Long deleted) {
         this.deleted = deleted;
+    }
+
+    public String getConnectionType() {
+        return connectionType;
+    }
+
+    public void setConnectionType(String connectionType) {
+        this.connectionType = connectionType;
+    }
+
+    public BigDecimal getAssociationScore() {
+        return associationScore;
+    }
+
+    public void setAssociationScore(BigDecimal associationScore) {
+        this.associationScore = associationScore;
+    }
+
+    public String getRecommendationLevel() {
+        return recommendationLevel;
+    }
+
+    public void setRecommendationLevel(String recommendationLevel) {
+        this.recommendationLevel = recommendationLevel;
+    }
+
+    public Long getMatchedKnowledgeNodeId() {
+        return matchedKnowledgeNodeId;
+    }
+
+    public void setMatchedKnowledgeNodeId(Long matchedKnowledgeNodeId) {
+        this.matchedKnowledgeNodeId = matchedKnowledgeNodeId;
+    }
+
+    public String getMatchedKnowledgeNodeTitle() {
+        return matchedKnowledgeNodeTitle;
+    }
+
+    public void setMatchedKnowledgeNodeTitle(String matchedKnowledgeNodeTitle) {
+        this.matchedKnowledgeNodeTitle = matchedKnowledgeNodeTitle;
+    }
+
+    public String getMatchedKnowledgeNodeType() {
+        return matchedKnowledgeNodeType;
+    }
+
+    public void setMatchedKnowledgeNodeType(String matchedKnowledgeNodeType) {
+        this.matchedKnowledgeNodeType = matchedKnowledgeNodeType;
+    }
+
+    public String getAssociationReason() {
+        return associationReason;
+    }
+
+    public void setAssociationReason(String associationReason) {
+        this.associationReason = associationReason;
+    }
+
+    public String getCoreEvidence() {
+        return coreEvidence;
+    }
+
+    public void setCoreEvidence(String coreEvidence) {
+        this.coreEvidence = coreEvidence;
+    }
+
+    public String getCandidateEvidence() {
+        return candidateEvidence;
+    }
+
+    public void setCandidateEvidence(String candidateEvidence) {
+        this.candidateEvidence = candidateEvidence;
+    }
+
+    public String getEvidenceCompleteness() {
+        return evidenceCompleteness;
+    }
+
+    public void setEvidenceCompleteness(String evidenceCompleteness) {
+        this.evidenceCompleteness = evidenceCompleteness;
+    }
+
+    public String getVerificationStatus() {
+        return verificationStatus;
+    }
+
+    public void setVerificationStatus(String verificationStatus) {
+        this.verificationStatus = verificationStatus;
+    }
+
+    public String getAssociationSnapshot() {
+        return associationSnapshot;
+    }
+
+    public void setAssociationSnapshot(String associationSnapshot) {
+        this.associationSnapshot = associationSnapshot;
+    }
+
+    public LocalDateTime getAssociationUpdatedAt() {
+        return associationUpdatedAt;
+    }
+
+    public void setAssociationUpdatedAt(LocalDateTime associationUpdatedAt) {
+        this.associationUpdatedAt = associationUpdatedAt;
     }
 }

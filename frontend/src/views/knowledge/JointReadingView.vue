@@ -4,8 +4,13 @@ import { useRoute, useRouter } from 'vue-router'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { downloadPaperPdf } from '@/api/paper'
 import { fetchJointReading, requestCrossPaperCompareAnalysis } from '@/api/crossPaper'
+import { fetchResearchRelationJointReading } from '@/api/referencePaper'
 import { isApiError } from '@/request/error'
 import type { PdfEvidenceFocus } from '@/types/annotation'
+import type {
+  ResearchRelationJointReading,
+  ResearchRelationJointRelation,
+} from '@/types/referencePaper'
 import type {
   CompareAnalysisResult,
   CompareEvidenceRef,
@@ -38,10 +43,13 @@ const projectId = computed(() => readPositiveNumber(route.query.projectId))
 const sourcePaperId = computed(() => readPositiveNumber(route.query.paperId))
 const nodeId = computed(() => readPositiveNumber(route.query.nodeId))
 const fromGlobal = computed(() => route.query.from === 'global')
+/** 研究关系联合阅读模式：只读取已保存研究关系，不调用 AI 关系分析 */
+const relationMode = computed(() => route.query.mode === 'relation')
 
 const loading = ref(true)
 const errorMessage = ref('')
 const data = ref<JointReadingData | null>(null)
+const relationData = ref<ResearchRelationJointReading | null>(null)
 
 const papers = computed<JointReadingPaperItem[]>(() => data.value?.papers ?? [])
 const paperMap = computed(() => {
@@ -77,6 +85,132 @@ function resolveErrorMessage(error: unknown, fallback: string): string {
 
 function paperTitle(paperId: number): string {
   return paperMap.value.get(paperId)?.title || `论文 ${paperId}`
+}
+
+function relationConfidenceLabel(confidence: string | null): string {
+  if (confidence === 'HIGH') {
+    return '高置信度'
+  }
+  if (confidence === 'MEDIUM') {
+    return '中置信度'
+  }
+  return '低置信度'
+}
+
+function relationConfirmLabel(status: string | null): string {
+  if (status === 'CONFIRMED') {
+    return '已确认'
+  }
+  if (status === 'REJECTED') {
+    return '已驳回'
+  }
+  return '待确认'
+}
+
+/** 将已保存研究关系响应适配为现有联合阅读视图使用的数据结构 */
+function adaptRelationReading(result: ResearchRelationJointReading): JointReadingData {
+  const primary = result.relations[0] ?? null
+  const paperItems = result.papers.map<JointReadingPaperItem>((paper) => {
+    const relation =
+      paper.role === 'CORE'
+        ? primary
+        : result.relations.find((item) => item.relatedPaperId === paper.paperId) ?? primary
+    return {
+      paperId: paper.paperId,
+      title: paper.title,
+      fileId: paper.fileId,
+      fileType: paper.fileType,
+      pageCount: paper.pageCount,
+      matchType: relation?.relationType ?? null,
+      matchTypeLabel: relation?.relationLabel ?? (paper.role === 'CORE' ? '核心论文' : null),
+      relevanceScore: 0,
+      evidences: paper.evidences.map((item, index) => ({
+        evidenceId: item.evidenceId ?? -(index + 1),
+        nodeId: item.nodeId,
+        nodeTitle: item.nodeTitle,
+        nodeKnowledgeType: item.nodeKnowledgeType,
+        matchType: item.matchType,
+        matchTypeLabel: item.matchTypeLabel,
+        evidenceNature: item.evidenceNature,
+        sourceKind: item.sourceKind,
+        chunkId: item.chunkId,
+        pageNumber: item.pageNumber,
+        section: item.section,
+        evidenceText: item.evidenceText,
+        reasoning: item.reasoning,
+        needsConfirmation: item.needsConfirmation,
+      })),
+    }
+  })
+  return {
+    projectId: result.projectId,
+    entityId: result.mainlineId ?? 0,
+    canonicalName: result.mainlineNodeTitle || primary?.relationLabel || '研究关系联合阅读',
+    knowledgeType: 'METHOD',
+    entityLevel: 'SPECIFIC',
+    definition: null,
+    familyName: null,
+    nodeId: result.mainlineNodeId ?? 0,
+    nodeTitle: result.mainlineNodeTitle || primary?.relationLabel || '研究关系',
+    sourcePaperId: result.corePaperId,
+    papers: paperItems,
+  }
+}
+
+/** 在研究关系面板中定位某条关系某一侧的原文证据（核心论文 / 关联论文） */
+function focusRelationEvidence(relation: ResearchRelationJointRelation, side: 'core' | 'related'): void {
+  const current = relationData.value
+  if (!current) {
+    return
+  }
+  const paperId = side === 'core' ? current.corePaperId : relation.relatedPaperId
+  const paper = paperMap.value.get(paperId)
+  if (!paper) {
+    return
+  }
+  const page = side === 'core' ? relation.corePage : relation.relatedPage
+  const text = side === 'core' ? relation.coreEvidence : relation.relatedEvidence
+  if ((page === null || page === undefined) && !text?.trim()) {
+    return
+  }
+  const normalized = normalizeForMatch(text)
+  let matched = paper.evidences.find((item) => {
+    if (page !== null && page !== undefined && item.pageNumber !== page) {
+      return false
+    }
+    if (normalized) {
+      const candidate = normalizeForMatch(item.evidenceText)
+      return candidate === normalized || candidate.includes(normalized)
+    }
+    return item.pageNumber === page
+  })
+  if (!matched && page !== null && page !== undefined) {
+    matched = paper.evidences.find(
+      (item) => item.pageNumber === page && Boolean(item.evidenceText?.trim()),
+    )
+  }
+  if (!matched) {
+    matched = {
+      evidenceId: -(relation.id * 2 + (side === 'related' ? 1 : 0)),
+      nodeId: relation.coreMainlineNodeId,
+      nodeTitle:
+        side === 'core'
+          ? relation.coreObject || relation.mainlineNodeTitle
+          : relation.relatedObject || relation.mainlineNodeTitle,
+      nodeKnowledgeType: 'METHOD',
+      matchType: relation.relationType,
+      matchTypeLabel: relation.relationLabel,
+      evidenceNature: 'DIRECT',
+      sourceKind: 'RESEARCH_RELATION',
+      chunkId: null,
+      pageNumber: page ?? null,
+      section: null,
+      evidenceText: text,
+      reasoning: relation.explanation,
+      needsConfirmation: false,
+    }
+  }
+  setActiveEvidence(paperId, matched)
 }
 
 function normalizeForMatch(text: string | null | undefined): string {
@@ -289,6 +423,12 @@ function handlePaneEvidenceStatus(
 }
 
 function statusOf(paperId: number): { kind: 'matched' | 'fallback' | 'info'; text: string } | null {
+  if (paneError[paperId]) {
+    return {
+      kind: 'fallback',
+      text: `PDF 无法定位并高亮：${paneError[paperId]}；仅展示原文证据片段`,
+    }
+  }
   return evidenceStatusByPaper[paperId] ?? defaultStatusOf(activeEvidenceByPaper[paperId])
 }
 
@@ -327,21 +467,51 @@ function toggleEvidenceDrawer(paperId: number): void {
 async function loadJointReading(): Promise<void> {
   const project = projectId.value
   const paper = sourcePaperId.value
-  const node = nodeId.value
-  if (!project || !paper || !node) {
-    loading.value = false
-    errorMessage.value = '缺少项目、论文或知识节点参数，请返回图谱重新进入联合阅读'
-    return
-  }
   loading.value = true
   errorMessage.value = ''
   await destroyAllPdfDocs()
   visiblePaperIds.value = []
+  data.value = null
+  relationData.value = null
   try {
     const queryPaperIds = String(route.query.papers ?? '')
       .split(',')
       .map((item) => Number(item.trim()))
       .filter((item) => Number.isFinite(item) && item > 0)
+    if (relationMode.value) {
+      if (!project || !paper) {
+        errorMessage.value = '缺少项目或核心论文参数，请返回关联入口重新进入联合阅读'
+        return
+      }
+      const relatedIds = queryPaperIds.filter((id) => id !== paper)
+      const mainlineNodeFilter = readPositiveNumber(route.query.mainlineNodeId)
+      const result = await fetchResearchRelationJointReading(
+        project,
+        paper,
+        relatedIds,
+        mainlineNodeFilter ?? undefined,
+      )
+      if (destroyed) {
+        return
+      }
+      relationData.value = result
+      data.value = adaptRelationReading(result)
+      const orderedIds = result.papers.map((item) => item.paperId)
+      visiblePaperIds.value = orderedIds.slice(0, DEFAULT_VISIBLE_PANES)
+      for (const id of visiblePaperIds.value) {
+        initPaneState(id)
+      }
+      await nextTick()
+      for (const id of visiblePaperIds.value) {
+        void loadPaneDocument(id)
+      }
+      return
+    }
+    const node = nodeId.value
+    if (!project || !paper || !node) {
+      errorMessage.value = '缺少项目、论文或知识节点参数，请返回图谱重新进入联合阅读'
+      return
+    }
     const selectedIds = queryPaperIds.length > 0 ? queryPaperIds : [paper]
     if (!selectedIds.includes(paper)) {
       selectedIds.unshift(paper)
@@ -378,7 +548,7 @@ async function loadAnalysis(): Promise<void> {
   const project = projectId.value
   const paper = sourcePaperId.value
   const node = nodeId.value
-  if (!project || !paper || !node) {
+  if (relationMode.value || !project || !paper || !node) {
     return
   }
   if (papers.value.length < 2) {
@@ -406,6 +576,9 @@ async function loadAnalysis(): Promise<void> {
 }
 
 function toggleAnalysis(): void {
+  if (relationMode.value) {
+    return
+  }
   analysisOpen.value = !analysisOpen.value
   if (analysisOpen.value && !analysisRequested.value && !analysisLoading.value) {
     void loadAnalysis()
@@ -485,7 +658,14 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  () => [route.query.projectId, route.query.paperId, route.query.nodeId, route.query.papers],
+  () => [
+    route.query.projectId,
+    route.query.paperId,
+    route.query.nodeId,
+    route.query.papers,
+    route.query.mode,
+    route.query.mainlineNodeId,
+  ],
   () => {
     void loadJointReading()
   },
@@ -513,6 +693,7 @@ watch(
       </div>
       <div class="topbar-actions">
         <button
+          v-if="!relationMode"
           type="button"
           class="analysis-toggle"
           :class="{ 'is-active': analysisOpen }"
@@ -522,12 +703,19 @@ watch(
         >
           {{ analysisOpen ? '收起对照分析' : 'AI 对照分析' }}
         </button>
+        <span v-else class="relation-mode-tag">读取已保存研究关系 · 不重新调用 AI</span>
       </div>
     </header>
 
     <div v-if="loading" class="joint-state">
       <p class="state-title">正在加载联合阅读内容…</p>
-      <p class="state-desc">正在获取各论文中当前知识的相关原文证据与 PDF 文件</p>
+      <p class="state-desc">
+        {{
+          relationMode
+            ? '正在读取已保存的研究关系、双方对应内容与原文证据'
+            : '正在获取各论文中当前知识的相关原文证据与 PDF 文件'
+        }}
+      </p>
     </div>
 
     <div v-else-if="errorMessage" class="joint-state">
@@ -625,7 +813,7 @@ watch(
 
               <aside v-if="evidenceDrawerOpen[paperId]" class="evidence-drawer">
                 <div class="drawer-head">
-                  <span>当前节点的原文证据</span>
+                  <span>{{ relationMode ? '研究关系对应的原文证据' : '当前节点的原文证据' }}</span>
                   <button type="button" class="drawer-close" @click="evidenceDrawerOpen[paperId] = false">
                     关闭
                   </button>
@@ -653,7 +841,11 @@ watch(
                     </span>
                   </button>
                   <p v-if="(paperMap.get(paperId)?.evidences.length ?? 0) === 0" class="drawer-empty">
-                    该论文中暂未定位到当前知识的相关原文证据。
+                    {{
+                      relationMode
+                        ? '该论文暂无已保存研究关系对应的原文证据。'
+                        : '该论文中暂未定位到当前知识的相关原文证据。'
+                    }}
                   </p>
                 </div>
               </aside>
@@ -661,6 +853,86 @@ watch(
           </section>
         </div>
       </div>
+
+      <aside v-if="relationMode && relationData" class="analysis-panel relation-panel">
+        <div class="analysis-head">
+          <div>
+            <h3>研究关系与双方证据</h3>
+            <p>仅读取已保存的研究关系结果；关系说明与双方原文证据对应，待确认关系不代表已确认结论</p>
+          </div>
+          <div class="analysis-head-actions">
+            <span class="relation-count">{{ relationData.relations.length }} 条</span>
+          </div>
+        </div>
+        <div class="analysis-body">
+          <article
+            v-for="relation in relationData.relations"
+            :key="relation.id"
+            class="relation-card"
+          >
+            <div class="relation-card-head">
+              <strong>{{ relation.relationLabel }}</strong>
+              <span class="relation-badge">{{ relationConfidenceLabel(relation.confidence) }}</span>
+              <span
+                class="relation-badge"
+                :class="relation.confirmStatus === 'CONFIRMED' ? 'is-confirmed' : 'is-pending'"
+              >
+                {{ relationConfirmLabel(relation.confirmStatus) }}
+              </span>
+            </div>
+            <p v-if="relation.mainlineNodeTitle" class="relation-line">
+              <span>方法节点：</span>{{ relation.mainlineNodeTitle }}
+            </p>
+            <p v-if="relation.coreObject" class="relation-line">
+              <span>核心论文侧：</span>{{ relation.coreObject }}
+            </p>
+            <p v-if="relation.relatedObject" class="relation-line">
+              <span>关联论文侧：</span>{{ relation.relatedObject }}
+            </p>
+            <p class="relation-explanation">{{ relation.explanation || '暂无关系说明。' }}</p>
+
+            <div class="relation-evidence">
+              <div class="relation-evidence-head">
+                <span>核心论文原文证据</span>
+                <span class="relation-page">
+                  {{ relation.corePage ? `第 ${relation.corePage} 页` : '未记录页码' }}
+                </span>
+                <button
+                  type="button"
+                  class="relation-locate"
+                  :disabled="!relation.corePage && !relation.coreEvidence"
+                  @click="focusRelationEvidence(relation, 'core')"
+                >
+                  定位 / 查看
+                </button>
+              </div>
+              <p class="relation-evidence-text">
+                {{ relation.coreEvidence || '缺少可展示的原文证据。' }}
+              </p>
+            </div>
+
+            <div class="relation-evidence">
+              <div class="relation-evidence-head">
+                <span>关联论文原文证据</span>
+                <span class="relation-page">
+                  {{ relation.relatedPage ? `第 ${relation.relatedPage} 页` : '未记录页码' }}
+                </span>
+                <button
+                  type="button"
+                  class="relation-locate"
+                  :disabled="!relation.relatedPage && !relation.relatedEvidence"
+                  @click="focusRelationEvidence(relation, 'related')"
+                >
+                  定位 / 查看
+                </button>
+              </div>
+              <p class="relation-evidence-text">
+                {{ relation.relatedEvidence || '缺少可展示的原文证据。' }}
+              </p>
+            </div>
+          </article>
+        </div>
+      </aside>
 
       <aside v-if="analysisOpen" class="analysis-panel">
         <div class="analysis-head">
@@ -1444,9 +1716,152 @@ watch(
   text-align: center;
 }
 
+.relation-mode-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  font-size: 11px;
+  color: #3d6b52;
+  white-space: nowrap;
+  background-color: #eef6f1;
+  border: 1px solid #c9e0d2;
+  border-radius: 999px;
+}
+
+.relation-panel {
+  width: 360px;
+}
+
+.relation-count {
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+}
+
+.relation-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 12px;
+  padding: 10px;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.relation-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-text-primary);
+}
+
+.relation-badge {
+  padding: 1px 6px;
+  font-size: 10.5px;
+  color: var(--color-text-secondary);
+  background-color: #f5f6f4;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+}
+
+.relation-badge.is-confirmed {
+  color: #2f6b4a;
+  background-color: #eef6f1;
+  border-color: #b9d8c6;
+}
+
+.relation-badge.is-pending {
+  color: #8a6a1f;
+  background-color: #fbf8ee;
+  border-color: #efe7cf;
+}
+
+.relation-line {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--color-text-primary);
+}
+
+.relation-line span {
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.relation-explanation {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--color-text-secondary);
+}
+
+.relation-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background-color: #fafaf8;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.relation-evidence-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.relation-page {
+  font-weight: 400;
+  color: var(--color-text-tertiary);
+}
+
+.relation-locate {
+  margin-left: auto;
+  padding: 2px 7px;
+  font-family: inherit;
+  font-size: 10.5px;
+  color: #3d6b52;
+  cursor: pointer;
+  background-color: #eef6f1;
+  border: 1px solid #a9cfb8;
+  border-radius: 6px;
+}
+
+.relation-locate:hover:not(:disabled) {
+  color: #fff;
+  background-color: #3f8f6b;
+  border-color: #3f8f6b;
+}
+
+.relation-locate:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.relation-evidence-text {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 @media (max-width: 1180px) {
   .analysis-panel {
     width: 300px;
+  }
+
+  .relation-panel {
+    width: 320px;
   }
 }
 </style>

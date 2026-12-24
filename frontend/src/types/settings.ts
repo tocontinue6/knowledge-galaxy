@@ -74,3 +74,22 @@ export interface AuditLogQuery {
   pageNum: number
   pageSize: number
 }
+
+/** 启动模式：快速进入 / 展示产品介绍 / 每次询问 */
+export type StartupMode = 'AUTO_FAST' | 'SHOW_INTRO' | 'ASK_EACH_TIME'
+
+/** 启动偏好（服务端持久化） */
+export interface StartupPreference {
+  startupMode: StartupMode
+  onboardingCompleted: boolean
+  lastIntroVersion: string | null
+  reduceMotion: boolean
+}
+
+/** 更新启动偏好：字段为空表示保持原值 */
+export interface StartupPreferenceUpdate {
+  startupMode?: StartupMode
+  onboardingCompleted?: boolean
+  lastIntroVersion?: string | null
+  reduceMotion?: boolean
+}

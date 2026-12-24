@@ -468,30 +468,3 @@ button:focus-visible,
   color: var(--color-text-tertiary);
 }
 
-/* 登录后「快速进入 / 观看产品介绍」轻量询问弹窗 */
-.startup-quick-dialog {
-  width: 420px;
-  max-width: calc(100vw - 32px);
-  padding: 24px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--ros-border);
-  box-shadow: var(--ros-panel-shadow);
-}
-
-.startup-quick-dialog .el-message-box__title {
-  font-family: var(--font-family-display);
-  font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-bold);
-  color: var(--ros-text-primary);
-}
-
-.startup-quick-dialog .el-message-box__message p {
-  white-space: pre-line;
-  font-size: var(--font-size-sm);
-  line-height: 1.7;
-  color: var(--ros-text-secondary);
-}
-
-.startup-quick-dialog .el-message-box__btns {
-  gap: var(--space-2);
-}

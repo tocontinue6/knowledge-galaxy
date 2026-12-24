@@ -12,19 +12,19 @@ const startup = useStartupStore()
 
 const options: Array<{ value: StartupMode; title: string; desc: string }> = [
   {
-    value: 'full',
-    title: '完整体验',
-    desc: '认证成功后播放品牌开场与全部产品特色场景，可随时跳过。',
-  },
-  {
-    value: 'standard',
-    title: '标准体验',
-    desc: '认证成功后播放精简品牌开场与核心产品场景。',
-  },
-  {
-    value: 'fast',
+    value: 'AUTO_FAST',
     title: '快速进入',
-    desc: '跳过宣传动画，完成必要认证与数据加载后直接进入工作台。',
+    desc: '登录成功后直接进入科研工作台（首次登录仍会完整播放产品介绍）。',
+  },
+  {
+    value: 'SHOW_INTRO',
+    title: '展示产品介绍',
+    desc: '每次登录成功后播放产品介绍，可随时跳过。',
+  },
+  {
+    value: 'ASK_EACH_TIME',
+    title: '每次询问',
+    desc: '每次登录成功后轻量询问：快速进入或观看产品介绍。',
   },
 ]
 
@@ -32,18 +32,28 @@ function userId(): number | null {
   return session.user?.id ?? null
 }
 
-onMounted(() => {
-  startup.load(userId())
+onMounted(async () => {
+  const id = userId()
+  startup.load(id)
+  await startup.syncFromServer(id)
 })
 
-function selectMode(mode: StartupMode): void {
-  startup.setMode(mode, userId())
-  ElMessage.success('启动方式已更新')
+async function selectMode(mode: StartupMode): Promise<void> {
+  try {
+    await startup.setMode(mode, userId())
+    ElMessage.success('启动方式已更新')
+  } catch {
+    ElMessage.error('启动方式更新失败，请稍后重试')
+  }
 }
 
-function toggleReduceMotion(value: boolean): void {
-  startup.setReduceMotion(value, userId())
-  ElMessage.success(value ? '已开启减少动态效果' : '已关闭减少动态效果')
+async function toggleReduceMotion(value: boolean): Promise<void> {
+  try {
+    await startup.setReduceMotion(value, userId())
+    ElMessage.success(value ? '已开启减少动态效果' : '已关闭减少动态效果')
+  } catch {
+    ElMessage.error('动态效果设置更新失败，请稍后重试')
+  }
 }
 
 function replayIntro(): void {
@@ -61,7 +71,7 @@ function replayIntro(): void {
       <header class="card-head">
         <h2 class="card-title">启动体验</h2>
         <p class="card-desc">
-          登录认证成功后的品牌与产品展示方式。认证、权限检查和必要数据加载不会被跳过。
+          登录认证成功后的品牌与产品展示方式。首次登录会完整播放产品介绍，第二次起按以下偏好执行；认证、权限检查和必要数据加载不会被跳过。
         </p>
       </header>
 
@@ -101,7 +111,7 @@ function replayIntro(): void {
       <div class="replay-row">
         <div class="reduce-text">
           <span class="option-title">重新观看产品介绍</span>
-          <span class="option-desc">立即播放品牌开场与六个产品特色场景，可随时跳过。</span>
+          <span class="option-desc">立即播放品牌开场、知识网络、科研空白发现、论文对比阅读与品牌收尾，可随时跳过。</span>
         </div>
         <el-button @click="replayIntro">重新观看</el-button>
       </div>

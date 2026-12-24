@@ -4,6 +4,8 @@ import type {
   ModelSettings,
   ProfileUpdateInput,
   SettingsProfile,
+  StartupPreference,
+  StartupPreferenceUpdate,
   TaskCleanupResult,
 } from '@/types/settings'
 
@@ -42,4 +44,14 @@ export function cleanupTasks(retentionDays: number): Promise<TaskCleanupResult> 
   return http.post<TaskCleanupResult>('/v1/settings/tasks/cleanup', undefined, {
     params: { retentionDays },
   })
+}
+
+/** 查询启动偏好 */
+export function fetchStartupPreference(): Promise<StartupPreference> {
+  return http.get<StartupPreference>('/v1/settings/startup')
+}
+
+/** 更新启动偏好（局部更新，未传字段保持原值） */
+export function updateStartupPreference(payload: StartupPreferenceUpdate): Promise<StartupPreference> {
+  return http.put<StartupPreference>('/v1/settings/startup', payload)
 }

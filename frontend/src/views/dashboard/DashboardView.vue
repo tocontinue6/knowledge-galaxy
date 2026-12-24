@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { fetchDashboardSummary } from '@/api/dashboard'
+import { useSessionStore } from '@/stores/session'
 import { isApiError } from '@/request/error'
 import type {
   DashboardImportantTaskItem,
@@ -20,6 +21,7 @@ import NavIcon from '@/components/layout/NavIcon.vue'
 type NavIconName = InstanceType<typeof NavIcon>['$props']['name']
 
 const router = useRouter()
+const session = useSessionStore()
 
 const loading = ref(true)
 const errorMessage = ref('')
@@ -82,11 +84,11 @@ function resolveErrorMessage(error: unknown): string {
   return isApiError(error) && error.message ? error.message : '工作台数据加载失败，请稍后重试'
 }
 
-async function loadSummary(): Promise<void> {
+async function loadSummary(force = false): Promise<void> {
   loading.value = true
   errorMessage.value = ''
   try {
-    summary.value = await fetchDashboardSummary()
+    summary.value = await fetchDashboardSummary(force, session.user?.id ?? null)
   } catch (error) {
     summary.value = null
     errorMessage.value = resolveErrorMessage(error)
@@ -247,7 +249,7 @@ function goImportLiterature(): void {
   void router.push('/projects')
 }
 
-onMounted(loadSummary)
+onMounted(() => loadSummary())
 </script>
 
 <template>
@@ -268,7 +270,7 @@ onMounted(loadSummary)
       <LoadingSkeleton :rows="6" />
     </div>
     <div v-else-if="errorMessage" class="state-card">
-      <ErrorState :message="errorMessage" @retry="loadSummary" />
+      <ErrorState :message="errorMessage" @retry="loadSummary(true)" />
     </div>
 
     <template v-else-if="summary">

@@ -1,17 +1,34 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
+import { fetchStartupPreference, updateStartupPreference } from '@/api/settings'
+import type { StartupMode, StartupPreference } from '@/types/settings'
 
-/** 启动体验模式：完整体验 / 标准体验 / 快速进入 */
-export type StartupMode = 'full' | 'standard' | 'fast'
+export type { StartupMode }
 
 export const INTRO_VERSION = '1.0'
 const STORAGE_PREFIX = 'researchos.startup.'
 
-interface StoredStartupPreference {
+interface CachedStartupPreference {
+  startupMode?: string
+  onboardingCompleted?: boolean
+  /** 旧版本本地缓存字段，读取时做一次兼容映射 */
   hasCompletedIntro?: boolean
-  startupMode?: StartupMode
+  lastIntroVersion?: string | null
   reduceMotion?: boolean
-  lastIntroVersion?: string
+}
+
+function normalizeMode(value: unknown): StartupMode {
+  if (value === 'SHOW_INTRO' || value === 'ASK_EACH_TIME' || value === 'AUTO_FAST') {
+    return value
+  }
+  // 兼容旧版 full / standard / fast
+  if (value === 'full' || value === 'standard') {
+    return 'SHOW_INTRO'
+  }
+  if (value === 'fast') {
+    return 'AUTO_FAST'
+  }
+  return 'AUTO_FAST'
 }
 
 function storageKey(userId: number | null | undefined): string {
@@ -25,51 +42,70 @@ function detectReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
+function readCache(userId: number | null | undefined): CachedStartupPreference {
+  try {
+    const raw = window.localStorage.getItem(storageKey(userId))
+    if (!raw) {
+      return {}
+    }
+    return JSON.parse(raw) as CachedStartupPreference
+  } catch {
+    return {}
+  }
+}
+
 /**
- * 启动体验偏好：首次体验状态、启动模式与减少动态效果。
- * 当前先按用户 ID 存本地存储作为过渡方案，后续可无缝替换为用户偏好接口。
+ * 启动偏好：服务端持久化 + LocalStorage 缓存加速。
+ * 服务端不可用时回落到缓存或默认值，不阻塞登录流程。
  */
 export const useStartupStore = defineStore('startup', () => {
-  const hasCompletedIntro = ref(false)
-  const startupMode = ref<StartupMode>('full')
+  const startupMode = ref<StartupMode>('AUTO_FAST')
+  const onboardingCompleted = ref(false)
+  const lastIntroVersion = ref<string | null>(null)
   const reduceMotion = ref(false)
-  const lastIntroVersion = ref<string | undefined>(undefined)
   const loadedFor = ref<number | null | undefined>(undefined)
 
+  let syncing: Promise<void> | null = null
+  let syncingFor: number | null | undefined = undefined
+
+  const hasCompletedIntro = computed(() => onboardingCompleted.value)
   const systemReducedMotion = computed(() => detectReducedMotion())
   /** 实际是否减少动态效果：用户偏好优先，否则跟随系统设置 */
   const shouldReduceMotion = computed(() => reduceMotion.value || systemReducedMotion.value)
 
-  function load(userId?: number | null): void {
-    if (loadedFor.value === userId) {
-      return
-    }
-    loadedFor.value = userId ?? null
-    const fallback: StoredStartupPreference = {}
-    try {
-      const raw = window.localStorage.getItem(storageKey(userId))
-      if (raw) {
-        Object.assign(fallback, JSON.parse(raw) as StoredStartupPreference)
-      }
-    } catch {
-      // 本地存储损坏时使用默认偏好，不影响登录
-    }
-    hasCompletedIntro.value = Boolean(fallback.hasCompletedIntro)
-    startupMode.value =
-      fallback.startupMode === 'standard' || fallback.startupMode === 'fast'
-        ? fallback.startupMode
-        : 'full'
-    reduceMotion.value = Boolean(fallback.reduceMotion)
-    lastIntroVersion.value = fallback.lastIntroVersion
+  function applyCached(cached: CachedStartupPreference): void {
+    startupMode.value = normalizeMode(cached.startupMode)
+    onboardingCompleted.value = Boolean(
+      cached.onboardingCompleted ?? cached.hasCompletedIntro ?? false,
+    )
+    lastIntroVersion.value = cached.lastIntroVersion ?? null
+    reduceMotion.value = Boolean(cached.reduceMotion)
   }
 
-  function persist(userId?: number | null): void {
+  function applyServer(data: StartupPreference): void {
+    startupMode.value = normalizeMode(data.startupMode)
+    onboardingCompleted.value = Boolean(data.onboardingCompleted)
+    lastIntroVersion.value = data.lastIntroVersion ?? null
+    reduceMotion.value = Boolean(data.reduceMotion)
+  }
+
+  /** 读取本地缓存（同步，用于首屏与设置页立即展示） */
+  function load(userId?: number | null): void {
+    const id = userId ?? null
+    if (loadedFor.value === id) {
+      return
+    }
+    loadedFor.value = id
+    applyCached(readCache(id))
+  }
+
+  function persistCache(userId?: number | null): void {
     const id = userId === undefined ? loadedFor.value : userId
-    const payload: StoredStartupPreference = {
-      hasCompletedIntro: hasCompletedIntro.value,
+    const payload: CachedStartupPreference = {
       startupMode: startupMode.value,
-      reduceMotion: reduceMotion.value,
+      onboardingCompleted: onboardingCompleted.value,
       lastIntroVersion: lastIntroVersion.value,
+      reduceMotion: reduceMotion.value,
     }
     try {
       window.localStorage.setItem(storageKey(id), JSON.stringify(payload))
@@ -78,35 +114,97 @@ export const useStartupStore = defineStore('startup', () => {
     }
   }
 
-  function markIntroCompleted(userId?: number | null): void {
-    hasCompletedIntro.value = true
+  /** 从服务端同步启动偏好；失败时保留本地缓存 */
+  async function syncFromServer(userId?: number | null): Promise<void> {
+    const id = userId ?? null
+    load(id)
+    if (id == null) {
+      return
+    }
+    if (syncing && syncingFor === id) {
+      return syncing
+    }
+    syncingFor = id
+    syncing = (async () => {
+      try {
+        const data = await fetchStartupPreference()
+        applyServer(data)
+        persistCache(id)
+      } catch {
+        // 服务端不可用时保持缓存/默认值，避免阻塞登录
+      } finally {
+        syncing = null
+      }
+    })()
+    return syncing
+  }
+
+  /** 首次产品介绍播放完成：写回服务端与缓存 */
+  async function markIntroCompleted(userId?: number | null): Promise<void> {
+    const id = userId === undefined ? loadedFor.value : userId
+    onboardingCompleted.value = true
     lastIntroVersion.value = INTRO_VERSION
-    persist(userId)
+    persistCache(id)
+    try {
+      const data = await updateStartupPreference({
+        onboardingCompleted: true,
+        lastIntroVersion: INTRO_VERSION,
+      })
+      applyServer(data)
+      persistCache(id)
+    } catch {
+      // 服务端写入失败不阻断进入工作台，本地缓存保留完成状态
+    }
   }
 
   function resetIntro(userId?: number | null): void {
-    hasCompletedIntro.value = false
-    persist(userId)
+    onboardingCompleted.value = false
+    persistCache(userId)
   }
 
-  function setMode(mode: StartupMode, userId?: number | null): void {
+  async function setMode(mode: StartupMode, userId?: number | null): Promise<void> {
+    const id = userId === undefined ? loadedFor.value : userId
+    const previous = startupMode.value
     startupMode.value = mode
-    persist(userId)
+    persistCache(id)
+    try {
+      const data = await updateStartupPreference({ startupMode: mode })
+      applyServer(data)
+      persistCache(id)
+    } catch (error) {
+      startupMode.value = previous
+      persistCache(id)
+      throw error
+    }
   }
 
-  function setReduceMotion(value: boolean, userId?: number | null): void {
+  async function setReduceMotion(value: boolean, userId?: number | null): Promise<void> {
+    const id = userId === undefined ? loadedFor.value : userId
+    const previous = reduceMotion.value
     reduceMotion.value = value
-    persist(userId)
+    persistCache(id)
+    try {
+      const data = await updateStartupPreference({ reduceMotion: value })
+      applyServer(data)
+      persistCache(id)
+    } catch (error) {
+      reduceMotion.value = previous
+      persistCache(id)
+      throw error
+    }
   }
 
   return {
-    hasCompletedIntro,
     startupMode,
-    reduceMotion,
+    onboardingCompleted,
     lastIntroVersion,
+    reduceMotion,
+    loadedFor,
+    hasCompletedIntro,
     shouldReduceMotion,
     load,
-    persist,
+    syncFromServer,
+    persistCache,
     markIntroCompleted,
     resetIntro,
     setMode,

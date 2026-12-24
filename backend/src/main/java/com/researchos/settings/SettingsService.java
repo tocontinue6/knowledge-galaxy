@@ -14,8 +14,11 @@ import com.researchos.settings.dto.ExportSummaryResponse;
 import com.researchos.settings.dto.ModelSettingsResponse;
 import com.researchos.settings.dto.SetLoginEmailRequest;
 import com.researchos.settings.dto.SettingsProfileResponse;
+import com.researchos.settings.dto.StartupPreferenceResponse;
 import com.researchos.settings.dto.TaskCleanupResponse;
 import com.researchos.settings.dto.UpdateProfileRequest;
+import com.researchos.settings.dto.UpdateStartupPreferenceRequest;
+import com.researchos.settings.mapper.UserStartupPreferenceMapper;
 import com.researchos.task.TaskRecord;
 import com.researchos.task.mapper.TaskMapper;
 import com.researchos.user.SysUser;
@@ -26,6 +29,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 设置用例：账户资料、改密、模型配置只读、数据导出占位、任务清理。
@@ -36,6 +40,8 @@ public class SettingsService {
 
     private static final int DEFAULT_RETENTION_DAYS = 30;
     private static final int MAX_RETENTION_DAYS = 365;
+    private static final String DEFAULT_STARTUP_MODE = "AUTO_FAST";
+    private static final Set<String> STARTUP_MODES = Set.of("AUTO_FAST", "SHOW_INTRO", "ASK_EACH_TIME");
 
     private final SysUserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
@@ -44,11 +50,13 @@ public class SettingsService {
     private final ConversationMapper conversationMapper;
     private final TaskMapper taskMapper;
     private final AuditService auditService;
+    private final UserStartupPreferenceMapper startupPreferenceMapper;
 
     public SettingsService(SysUserMapper userMapper, PasswordEncoder passwordEncoder,
                            ModelProperties modelProperties, DashboardMapper dashboardMapper,
                            ConversationMapper conversationMapper, TaskMapper taskMapper,
-                           AuditService auditService) {
+                           AuditService auditService,
+                           UserStartupPreferenceMapper startupPreferenceMapper) {
         this.userMapper = userMapper;
         this.passwordEncoder = passwordEncoder;
         this.modelProperties = modelProperties;
@@ -56,6 +64,7 @@ public class SettingsService {
         this.conversationMapper = conversationMapper;
         this.taskMapper = taskMapper;
         this.auditService = auditService;
+        this.startupPreferenceMapper = startupPreferenceMapper;
     }
 
     public SettingsProfileResponse profile(Long userId) {
@@ -128,6 +137,53 @@ public class SettingsService {
         auditService.record(userId, "LOGIN_EMAIL_SET", "USER", userId, Map.of("email", email));
     }
 
+    public StartupPreferenceResponse startupPreference(Long userId) {
+        requireUser(userId);
+        return toStartupPreference(findStartupPreference(userId));
+    }
+
+    /**
+     * 更新当前用户的启动偏好；字段为空表示保持原值，首次写入时按默认值补齐。
+     */
+    public StartupPreferenceResponse updateStartupPreference(Long userId, UpdateStartupPreferenceRequest request) {
+        requireUser(userId);
+        String mode = request.startupMode();
+        if (mode != null && !STARTUP_MODES.contains(mode)) {
+            throw new BusinessException(ResultCode.BUSINESS_RULE_VIOLATION, "启动模式不合法");
+        }
+        UserStartupPreference existing = findStartupPreference(userId);
+        if (existing == null) {
+            UserStartupPreference created = new UserStartupPreference();
+            created.setUserId(userId);
+            created.setStartupMode(mode != null ? mode : DEFAULT_STARTUP_MODE);
+            created.setOnboardingCompleted(Boolean.TRUE.equals(request.onboardingCompleted()) ? 1 : 0);
+            created.setLastIntroVersion(request.lastIntroVersion());
+            created.setReduceMotion(Boolean.TRUE.equals(request.reduceMotion()) ? 1 : 0);
+            created.setCreatedBy(userId);
+            created.setUpdatedBy(userId);
+            created.setDeleted(0L);
+            startupPreferenceMapper.insert(created);
+            return toStartupPreference(created);
+        }
+        UserStartupPreference patch = new UserStartupPreference();
+        patch.setId(existing.getId());
+        if (mode != null) {
+            patch.setStartupMode(mode);
+        }
+        if (request.onboardingCompleted() != null) {
+            patch.setOnboardingCompleted(request.onboardingCompleted() ? 1 : 0);
+        }
+        if (request.lastIntroVersion() != null) {
+            patch.setLastIntroVersion(request.lastIntroVersion());
+        }
+        if (request.reduceMotion() != null) {
+            patch.setReduceMotion(request.reduceMotion() ? 1 : 0);
+        }
+        patch.setUpdatedBy(userId);
+        startupPreferenceMapper.updateById(patch);
+        return toStartupPreference(findStartupPreference(userId));
+    }
+
     public ModelSettingsResponse model() {
         boolean bailian = "bailian".equalsIgnoreCase(modelProperties.getProvider());
         boolean hasKey = modelProperties.getApiKey() != null && !modelProperties.getApiKey().isBlank();
@@ -168,6 +224,29 @@ public class SettingsService {
         auditService.record(userId, "TASK_CLEANUP", "TASK", null,
                 Map.of("removed", removed, "retentionDays", days));
         return new TaskCleanupResponse(removed, days);
+    }
+
+    private UserStartupPreference findStartupPreference(Long userId) {
+        List<UserStartupPreference> rows = startupPreferenceMapper.selectList(
+                new LambdaQueryWrapper<UserStartupPreference>()
+                        .eq(UserStartupPreference::getUserId, userId)
+                        .eq(UserStartupPreference::getDeleted, 0L)
+                        .last("LIMIT 1"));
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private StartupPreferenceResponse toStartupPreference(UserStartupPreference preference) {
+        if (preference == null) {
+            return new StartupPreferenceResponse(DEFAULT_STARTUP_MODE, false, null, false);
+        }
+        String mode = preference.getStartupMode();
+        if (mode == null || !STARTUP_MODES.contains(mode)) {
+            mode = DEFAULT_STARTUP_MODE;
+        }
+        return new StartupPreferenceResponse(mode,
+                preference.getOnboardingCompleted() != null && preference.getOnboardingCompleted() == 1,
+                preference.getLastIntroVersion(),
+                preference.getReduceMotion() != null && preference.getReduceMotion() == 1);
     }
 
     private SysUser requireUser(Long userId) {

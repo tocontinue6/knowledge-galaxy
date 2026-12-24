@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { computed, markRaw, onBeforeUnmount, onErrorCaptured, onMounted, ref, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { prefetchDashboardSummary } from '@/api/dashboard'
 import { useSessionStore } from '@/stores/session'
 import { useStartupStore } from '@/stores/startup'
 import BrandIntroScene from './components/BrandIntroScene.vue'
-import PaperBornScene from './components/PaperBornScene.vue'
 import HierarchicalGraphScene from './components/HierarchicalGraphScene.vue'
 import ResearchGapScene from './components/ResearchGapScene.vue'
 import PaperCompareScene from './components/PaperCompareScene.vue'
-import EvidenceTraceScene from './components/EvidenceTraceScene.vue'
 import BrandOutroScene from './components/BrandOutroScene.vue'
 
 interface StartupScene {
@@ -19,6 +18,7 @@ interface StartupScene {
   desc: string
 }
 
+/** 产品介绍：品牌开场 → 知识网络 → 科研空白发现 → 论文对比阅读 → 品牌收尾 */
 const FULL_SCENES: StartupScene[] = [
   {
     id: 'brand',
@@ -28,39 +28,25 @@ const FULL_SCENES: StartupScene[] = [
     desc: '',
   },
   {
-    id: 'paper',
-    duration: 2500,
-    component: markRaw(PaperBornScene),
-    title: '从一篇论文开始',
-    desc: '解析文献内容，识别研究问题、方法、实验与结论。',
-  },
-  {
-    id: 'graph',
+    id: 'network',
     duration: 3400,
     component: markRaw(HierarchicalGraphScene),
-    title: '让知识形成结构',
-    desc: '从论文中提取概念、方法、结果与局限，建立可追溯的知识关联。',
+    title: '知识网络',
+    desc: '从多篇论文中提取知识点与关系，建立层次化的科研知识组织。',
   },
   {
     id: 'gap',
     duration: 2600,
     component: markRaw(ResearchGapScene),
-    title: '从已有研究中寻找新的问题',
-    desc: '关联研究方法、结论与局限，辅助发现值得进一步验证的方向。',
+    title: '科研空白发现',
+    desc: '关联研究方向、已有成果与局限，辅助发现值得进一步验证的空白。',
   },
   {
     id: 'compare',
     duration: 2600,
     component: markRaw(PaperCompareScene),
-    title: '连接不同论文的研究发现',
-    desc: '比较方法、数据集与结论，理解研究之间的联系与差异。',
-  },
-  {
-    id: 'evidence',
-    duration: 2200,
-    component: markRaw(EvidenceTraceScene),
-    title: '每个结论，都尽可能回到证据',
-    desc: '从知识关系追溯论文来源与原文位置，让研究过程更透明。',
+    title: '论文对比阅读',
+    desc: '并列比较研究方法、实验数据与结论局限，建立系统性认识。',
   },
   {
     id: 'outro',
@@ -70,8 +56,6 @@ const FULL_SCENES: StartupScene[] = [
     desc: '',
   },
 ]
-
-const STANDARD_IDS = ['brand', 'paper', 'graph', 'evidence', 'outro']
 
 const route = useRoute()
 const router = useRouter()
@@ -94,6 +78,10 @@ function resolveNext(): string {
 }
 
 const nextPath = ref(resolveNext())
+const isAskMode = ref(route.query.mode === 'ask')
+const showScenes = ref(!isAskMode.value)
+const firstOnboarding = ref(false)
+const replay = computed(() => route.query.replay === '1')
 const reducedMode = ref(false)
 const scenes = ref<StartupScene[]>(FULL_SCENES)
 const currentIndex = ref(0)
@@ -103,6 +91,7 @@ let timer: number | undefined
 
 const currentScene = computed(() => scenes.value[currentIndex.value] ?? scenes.value[0])
 const currentDuration = computed(() => Math.max(1, currentScene.value?.duration ?? 1))
+const canSkip = computed(() => showScenes.value && !isAskMode.value && !firstOnboarding.value)
 const progress = computed(() => {
   const total = scenes.value.length || 1
   const within = Math.min(1, elapsed.value / currentDuration.value)
@@ -122,8 +111,29 @@ async function finish(): Promise<void> {
   }
   finished.value = true
   stopTimer()
-  startup.markIntroCompleted(session.user?.id ?? null)
+  void startup.markIntroCompleted(session.user?.id ?? null)
   await router.replace(nextPath.value)
+}
+
+/** 「每次询问」模式下选择快速进入：不改写用户偏好，直接进入工作台 */
+function enterWorkbench(): void {
+  if (finished.value) {
+    return
+  }
+  finished.value = true
+  stopTimer()
+  void router.replace(nextPath.value)
+}
+
+/** 「每次询问」模式下选择观看介绍：切换为完整产品介绍场景（允许跳过） */
+function chooseWatch(): void {
+  isAskMode.value = false
+  showScenes.value = true
+  firstOnboarding.value = false
+  finished.value = false
+  currentIndex.value = 0
+  elapsed.value = 0
+  startTimer()
 }
 
 function nextScene(): void {
@@ -150,6 +160,9 @@ function startTimer(): void {
 }
 
 function handleKeydown(event: KeyboardEvent): void {
+  if (!canSkip.value) {
+    return
+  }
   if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
     void finish()
@@ -160,28 +173,34 @@ onMounted(() => {
   const userId = session.user?.id ?? null
   startup.load(userId)
   reducedMode.value = startup.shouldReduceMotion
-  const requested = route.query.mode === 'standard' ? 'standard' : 'full'
+  firstOnboarding.value = !replay.value && (route.query.onboarding === '1' || !startup.onboardingCompleted)
+
   if (reducedMode.value) {
-    scenes.value = [FULL_SCENES[0]]
-  } else if (route.query.replay === '1' || requested === 'full') {
-    scenes.value = FULL_SCENES
+    scenes.value = [{ ...FULL_SCENES[0], duration: 900 }]
   } else {
-    scenes.value = FULL_SCENES.filter((scene) => STANDARD_IDS.includes(scene.id))
+    scenes.value = FULL_SCENES
   }
   currentIndex.value = 0
   elapsed.value = 0
 
-  // 动画与工作台首屏资源并行准备；资源加载失败不阻塞进入工作台
+  // 工作台数据与资源并行预取；不因动画未结束而等待，未就绪时由工作台展示加载态
+  void prefetchDashboardSummary(userId).catch(() => undefined)
   void import('@/views/dashboard/DashboardView.vue').catch(() => undefined)
   void import('@/views/settings/StartupSettingsView.vue').catch(() => undefined)
 
   window.addEventListener('keydown', handleKeydown)
-  startTimer()
+  if (!isAskMode.value) {
+    startTimer()
+  }
 })
 
 onErrorCaptured(() => {
   // 场景渲染异常时静态降级，直接进入工作台
-  void finish()
+  if (isAskMode.value) {
+    enterWorkbench()
+  } else {
+    void finish()
+  }
   return false
 })
 
@@ -192,7 +211,32 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <!-- 每次询问：轻量选择界面，不使用大型弹窗 -->
   <div
+    v-if="isAskMode"
+    class="startup-ask"
+    data-feature="startup.quick-entry"
+    role="region"
+    aria-label="ResearchOS 启动选择"
+  >
+    <div class="ask-card">
+      <span class="ask-mark">KG</span>
+      <h1 class="ask-title">准备好进入科研工作台了吗？</h1>
+      <p class="ask-desc">可以直接进入科研工作台，也可以先观看简短的产品介绍。</p>
+      <div class="ask-actions">
+        <el-button type="primary" size="large" class="ask-primary" @click="enterWorkbench">
+          快速进入科研工作台
+        </el-button>
+        <el-button size="large" class="ask-secondary" @click="chooseWatch">
+          观看产品介绍
+        </el-button>
+      </div>
+      <p class="ask-hint">你可以随时在「设置 → 启动体验」中修改启动方式。</p>
+    </div>
+  </div>
+
+  <div
+    v-else
     class="startup"
     :class="{ 'is-reduced': reducedMode }"
     data-feature="startup.experience"
@@ -212,7 +256,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="startup-actions">
         <span class="scene-counter">{{ currentIndex + 1 }} / {{ scenes.length }}</span>
-        <button type="button" class="skip-btn" @click="finish">跳过</button>
+        <button v-if="canSkip" type="button" class="skip-btn" @click="finish">跳过</button>
       </div>
     </header>
 
@@ -223,9 +267,11 @@ onBeforeUnmount(() => {
     </main>
 
     <footer class="startup-caption">
-      <div v-if="currentScene.title" class="caption-text">
-        <h2 class="caption-title">{{ currentScene.title }}</h2>
-        <p class="caption-desc">{{ currentScene.desc }}</p>
+      <div class="caption-text" :class="{ 'is-empty': !currentScene.title }">
+        <template v-if="currentScene.title">
+          <h2 class="caption-title">{{ currentScene.title }}</h2>
+          <p class="caption-desc">{{ currentScene.desc }}</p>
+        </template>
       </div>
       <div class="caption-progress">
         <div class="progress-track">
@@ -245,6 +291,77 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.startup-ask {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 24px 16px;
+  background:
+    radial-gradient(1000px 620px at 14% 10%, rgba(113, 142, 175, 0.14), transparent 62%),
+    radial-gradient(820px 580px at 86% 88%, rgba(148, 134, 182, 0.11), transparent 66%),
+    var(--ros-bg);
+}
+
+.ask-card {
+  width: min(440px, 100%);
+  padding: 32px 30px 26px;
+  text-align: center;
+  background-color: var(--ros-surface);
+  border: 1px solid var(--ros-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--ros-panel-shadow);
+}
+
+.ask-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 16px;
+  font-family: var(--font-family-display);
+  font-size: 15px;
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.04em;
+  color: #ffffff;
+  background-color: var(--ros-primary);
+  border-radius: 12px;
+}
+
+.ask-title {
+  margin: 0 0 8px;
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--ros-text-primary);
+}
+
+.ask-desc {
+  margin: 0 0 22px;
+  font-size: var(--font-size-sm);
+  line-height: 1.7;
+  color: var(--ros-text-secondary);
+}
+
+.ask-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ask-primary,
+.ask-secondary {
+  width: 100%;
+  margin-left: 0 !important;
+}
+
+.ask-hint {
+  margin: 18px 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--ros-text-muted);
+}
+
 .startup {
   position: relative;
   display: flex;
@@ -398,6 +515,8 @@ onBeforeUnmount(() => {
 }
 
 .caption-text {
+  /* 固定文案区高度，确保品牌/收尾等无文案阶段与其余阶段进度条位置一致 */
+  min-height: 48px;
   max-width: 620px;
 }
 
@@ -406,13 +525,14 @@ onBeforeUnmount(() => {
   font-family: var(--font-family-display);
   font-size: 18px;
   font-weight: var(--font-weight-bold);
+  line-height: 1.3;
   color: var(--ros-text-primary);
 }
 
 .caption-desc {
   margin: 0;
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.5;
   color: var(--ros-text-secondary);
 }
 

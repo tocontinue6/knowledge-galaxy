@@ -8,8 +8,10 @@ import com.researchos.settings.dto.ExportSummaryResponse;
 import com.researchos.settings.dto.ModelSettingsResponse;
 import com.researchos.settings.dto.SetLoginEmailRequest;
 import com.researchos.settings.dto.SettingsProfileResponse;
+import com.researchos.settings.dto.StartupPreferenceResponse;
 import com.researchos.settings.dto.TaskCleanupResponse;
 import com.researchos.settings.dto.UpdateProfileRequest;
+import com.researchos.settings.dto.UpdateStartupPreferenceRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -68,6 +70,23 @@ public class SettingsController {
                                       @Valid @RequestBody SetLoginEmailRequest request) {
         settingsService.setLoginEmail(principal.userId(), request);
         return Result.success();
+    }
+
+    @Operation(summary = "查询启动偏好")
+    @WebLog
+    @GetMapping("/startup")
+    public Result<StartupPreferenceResponse> startupPreference(
+            @AuthenticationPrincipal AuthPrincipal principal) {
+        return Result.success(settingsService.startupPreference(principal.userId()));
+    }
+
+    @Operation(summary = "更新启动偏好")
+    @WebLog
+    @PutMapping("/startup")
+    public Result<StartupPreferenceResponse> updateStartupPreference(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @Valid @RequestBody UpdateStartupPreferenceRequest request) {
+        return Result.success(settingsService.updateStartupPreference(principal.userId(), request));
     }
 
     @Operation(summary = "模型配置（只读，不返回密钥）")

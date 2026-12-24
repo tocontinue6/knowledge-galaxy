@@ -1,6 +1,37 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterView } from 'vue-router'
+import OpeningSequence from '@/components/auth/opening/OpeningSequence.vue'
+
+const OPENING_SEEN_KEY = 'researchos.opening.seen'
+
+function readOpeningSeen(): boolean {
+  try {
+    return window.localStorage.getItem(OPENING_SEEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const openingVisible = ref(true)
+const openingFirstTime = ref(!readOpeningSeen())
+const openingRevealed = ref(false)
+const openingDone = ref(false)
+
+function handleOpeningReveal(): void {
+  openingRevealed.value = true
+}
+
+function handleOpeningFinished(): void {
+  try {
+    window.localStorage.setItem(OPENING_SEEN_KEY, '1')
+  } catch {
+    // 本地存储不可用时不影响进入登录页
+  }
+  openingVisible.value = false
+  openingRevealed.value = true
+  openingDone.value = true
+}
 
 interface DriftParticle {
   x: number
@@ -228,6 +259,16 @@ onMounted(() => {
   }
 
   function animate(time: number): void {
+    if (!openingDone.value) {
+      lastTime = 0
+      raf = requestAnimationFrame(animate)
+      return
+    }
+    if (document.visibilityState !== 'visible') {
+      lastTime = 0
+      raf = requestAnimationFrame(animate)
+      return
+    }
     const dt = lastTime ? time - lastTime : 16.667
     lastTime = time
     drawFrame(time, dt)
@@ -235,6 +276,9 @@ onMounted(() => {
   }
 
   function handlePointerMove(event: PointerEvent): void {
+    if (!openingDone.value) {
+      return
+    }
     const rect = canvas.getBoundingClientRect()
     pointer.x = event.clientX - rect.left
     pointer.y = event.clientY - rect.top
@@ -367,6 +411,9 @@ onMounted(() => {
   }
 
   function handleMove(event: PointerEvent): void {
+    if (!openingDone.value) {
+      return
+    }
     pointerX = event.clientX
     pointerY = event.clientY
     pointerActive = true
@@ -415,7 +462,17 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="auth-layout">
+  <div
+    class="auth-layout"
+    :class="{ 'is-opening': !openingDone, 'is-revealed': openingRevealed }"
+  >
+    <OpeningSequence
+      v-if="openingVisible"
+      :first-time="openingFirstTime"
+      @reveal="handleOpeningReveal"
+      @finished="handleOpeningFinished"
+    />
+
     <!-- 登录页背景：静态科研氛围 + 低对比度跟随星尘 -->
     <div class="auth-backdrop" aria-hidden="true">
       <div class="backdrop-glow backdrop-glow-blue"></div>
@@ -933,6 +990,22 @@ onBeforeUnmount(() => {
   border: 1px solid var(--ros-border, var(--color-border));
   border-radius: var(--radius-xl, 16px);
   box-shadow: var(--ros-panel-shadow, var(--shadow-lg));
+}
+
+.auth-layout.is-revealed .auth-card {
+  animation: auth-card-enter 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes auth-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .auth-tagline {

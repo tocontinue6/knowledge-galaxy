@@ -15,5 +15,9 @@ function handleSelect(id: number): void {
 </script>
 
 <template>
-  <ChatWorkspace :conversation-id="conversationId" @select-conversation="handleSelect" />
+  <ChatWorkspace
+    mode="page"
+    :conversation-id="conversationId"
+    @select-conversation="handleSelect"
+  />
 </template>

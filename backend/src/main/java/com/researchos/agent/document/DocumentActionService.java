@@ -324,7 +324,7 @@ public class DocumentActionService {
         }
         String title = deriveTitle(selectionText);
         ConversationResponse created = conversationService.create(userId, roleCode,
-                new CreateConversationRequest(request.projectId(), title, null));
+                new CreateConversationRequest(request.projectId(), request.paperId(), title, null));
         return conversationService.requireOwned(created.id(), userId, roleCode);
     }
 

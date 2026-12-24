@@ -7,7 +7,10 @@ import com.researchos.common.result.PageResult;
 import com.researchos.common.result.Result;
 import com.researchos.conversation.dto.ConversationResponse;
 import com.researchos.conversation.dto.CreateConversationRequest;
+import com.researchos.conversation.dto.ImportReaderHistoryRequest;
+import com.researchos.conversation.dto.ImportReaderHistoryResponse;
 import com.researchos.conversation.dto.LockConversationModelRequest;
+import com.researchos.conversation.dto.RecentConversationResponse;
 import com.researchos.conversation.dto.MessageResponse;
 import com.researchos.conversation.dto.RegenerateResponse;
 import com.researchos.conversation.dto.SaveKnowledgeRequest;
@@ -57,13 +60,15 @@ public class ConversationController {
     public Result<PageResult<ConversationResponse>> list(
             @AuthenticationPrincipal AuthPrincipal principal,
             @RequestParam(required = false) Long projectId,
+            @RequestParam(required = false) Long paperId,
+            @RequestParam(required = false) String scope,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Boolean favoriteOnly,
             @RequestParam(required = false) String category,
             @RequestParam(defaultValue = "1") int pageNum,
             @RequestParam(defaultValue = "20") int pageSize) {
         return Result.success(conversationService.list(principal.userId(), principal.roleCode(),
-                projectId, keyword, favoriteOnly, category, pageNum, pageSize));
+                projectId, paperId, scope, keyword, favoriteOnly, category, pageNum, pageSize));
     }
 
     @Operation(summary = "会话分类列表")
@@ -71,6 +76,23 @@ public class ConversationController {
     @GetMapping("/conversations/categories")
     public Result<List<String>> categories(@AuthenticationPrincipal AuthPrincipal principal) {
         return Result.success(conversationService.categories(principal.userId()));
+    }
+
+    @Operation(summary = "最近活跃会话（优先论文会话，否则通用会话）")
+    @WebLog
+    @GetMapping("/conversations/recent")
+    public Result<RecentConversationResponse> recent(@AuthenticationPrincipal AuthPrincipal principal) {
+        return Result.success(conversationService.recent(principal.userId(), principal.roleCode()));
+    }
+
+    @Operation(summary = "导入阅读器本地历史为论文会话（幂等）")
+    @WebLog
+    @PostMapping("/conversations/import-reader-history")
+    public Result<ImportReaderHistoryResponse> importReaderHistory(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @Valid @RequestBody ImportReaderHistoryRequest request) {
+        return Result.success(conversationService.importReaderHistory(principal.userId(),
+                principal.roleCode(), request));
     }
 
     @Operation(summary = "新建会话")

@@ -132,7 +132,11 @@ public class AgentOrchestrator {
                     "agentType", run.getAgentType()));
             publish(runId, "agent_status", map("stage", "PLANNING", "label", "理解问题"));
 
-            if (run.getProjectId() == null) {
+            RunContext runContext = parseContext(run);
+            // 通用会话（无项目无论文）没有可检索资料；独立论文会话按绑定文献走单篇检索
+            boolean paperScoped = run.getProjectId() == null
+                    && runContext != null && runContext.paperId() != null;
+            if (run.getProjectId() == null && !paperScoped) {
                 streamAnswer(run, message.getId(), INSUFFICIENT_ANSWER);
                 complete(run, message);
                 return;
@@ -147,8 +151,9 @@ public class AgentOrchestrator {
             EffectiveModelResolver.ResolvedModel execution = resolveExecution(run);
 
             publish(runId, "agent_status", map("stage", "RUNNING", "label", "调用工具"));
-            ToolContext context = new ToolContext(runId, run.getProjectId(), run.getUserId(),
-                    roleCode, run.getInputText());
+            ToolContext context = new ToolContext(runId, run.getProjectId(),
+                    runContext == null ? null : runContext.paperId(),
+                    run.getUserId(), roleCode, run.getInputText());
             Map<String, Object> trace = new LinkedHashMap<>();
             runTools(run, context, restatement, execution, trace);
             if (agentRunService.isCancelled(runId)) {
@@ -175,7 +180,6 @@ public class AgentOrchestrator {
             agentRunService.updateStage(runId, "GENERATING");
             publish(runId, "agent_status", map("stage", "GENERATING", "label", "生成回答"));
 
-            RunContext runContext = parseContext(run);
             // 个人记忆只进入提示词，不进入证据包与引用；选区提问按文档动作策略注入，运行记录只保存使用的记忆 ID
             String memoryTaskType = IntentDetector.SELECTION_ASK.equals(run.getAgentType())
                     ? IntentDetector.SELECTION_ASK : IntentDetector.QA;
@@ -218,7 +222,8 @@ public class AgentOrchestrator {
             agentRunService.updateStage(runId, "VALIDATING");
             publish(runId, "agent_status", map("stage", "VALIDATING", "label", "校验引用"));
             List<CitationResponse> citations = new ArrayList<>(citationService.validateAndSave(
-                    message.getId(), run.getProjectId(), qa.citations(), items));
+                    message.getId(), run.getProjectId(),
+                    runContext == null ? null : runContext.paperId(), qa.citations(), items));
             ensureSelectionCitation(run, message.getId(), runContext, citations);
             for (CitationResponse citation : citations) {
                 publish(runId, "citation", map(
@@ -449,9 +454,9 @@ public class AgentOrchestrator {
         }
         CitationResponse extra = context.paragraphSelection()
                 ? citationService.ensureParagraphCitation(messageId, run.getProjectId(),
-                        context.paperId(), context.paragraphIndex())
+                        context.paperId(), context.paperId(), context.paragraphIndex())
                 : citationService.ensurePaperCitation(messageId, run.getProjectId(),
-                        context.paperId(), context.pageFrom(), context.pageTo());
+                        context.paperId(), context.paperId(), context.pageFrom(), context.pageTo());
         if (extra != null) {
             citations.add(extra);
         }

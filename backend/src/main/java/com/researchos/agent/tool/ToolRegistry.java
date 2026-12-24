@@ -180,7 +180,7 @@ public class ToolRegistry {
         if (paperId == null) {
             return ToolResult.fail("缺少文献编号");
         }
-        if (!paperInProject(paperId, context.getProjectId())) {
+        if (!canAccessPaper(context, paperId)) {
             return ToolResult.fail("文献不属于当前项目");
         }
         Paper paper = paperMapper.selectById(paperId);
@@ -202,7 +202,7 @@ public class ToolRegistry {
         if (paperId == null) {
             return ToolResult.fail("缺少文献编号");
         }
-        if (!paperInProject(paperId, context.getProjectId())) {
+        if (!canAccessPaper(context, paperId)) {
             return ToolResult.fail("文献不属于当前项目");
         }
         List<PaperChunk> chunks = paperChunkMapper.selectList(new LambdaQueryWrapper<PaperChunk>()
@@ -224,6 +224,9 @@ public class ToolRegistry {
      * 类型过滤只在类型已登记时生效，未登记类型忽略过滤，避免被注册表校验拦截。
      */
     private ToolResult searchKnowledge(ToolContext context, Map<String, Object> args) {
+        if (context.getProjectId() == null) {
+            return ToolResult.fail("当前会话未绑定项目，无法检索项目知识");
+        }
         String query = ToolArgs.text(args, "query");
         if (query == null) {
             query = context.getQuery();
@@ -259,14 +262,24 @@ public class ToolRegistry {
     }
 
     private ToolResult searchPapers(ToolContext context, Map<String, Object> args) {
-        if (context.getProjectId() == null) {
-            return ToolResult.fail("当前会话未绑定项目，无法检索项目资料");
-        }
         String query = ToolArgs.text(args, "query");
         Long paperId = ToolArgs.longValue(args, "paperId");
-        RetrievalPreviewResponse preview = retrievalService.preview(context.getProjectId(),
-                context.getUserId(), context.getRoleCode(),
-                query == null ? context.getQuery() : query, 6, paperId);
+        RetrievalPreviewResponse preview;
+        if (context.getProjectId() == null) {
+            Long boundPaperId = context.getPaperId();
+            if (boundPaperId == null) {
+                return ToolResult.fail("当前会话未绑定项目或论文，无法检索资料");
+            }
+            if (paperId != null && !paperId.equals(boundPaperId)) {
+                return ToolResult.fail("当前会话仅允许检索绑定的文献");
+            }
+            preview = retrievalService.previewForPaper(boundPaperId, context.getUserId(),
+                    context.getRoleCode(), query == null ? context.getQuery() : query, 6);
+        } else {
+            preview = retrievalService.preview(context.getProjectId(),
+                    context.getUserId(), context.getRoleCode(),
+                    query == null ? context.getQuery() : query, 6, paperId);
+        }
         context.setRetrievalItems(preview.items());
         context.setRetrievalContext(preview.context());
         List<Map<String, Object>> summaries = new ArrayList<>();
@@ -287,7 +300,7 @@ public class ToolRegistry {
         if (chunk == null || (chunk.getDeleted() != null && chunk.getDeleted() != 0L)) {
             return ToolResult.fail("引用证据不存在");
         }
-        if (chunk.getPaperId() == null || !paperInProject(chunk.getPaperId(), context.getProjectId())) {
+        if (chunk.getPaperId() == null || !canAccessPaper(context, chunk.getPaperId())) {
             return ToolResult.fail("引用证据不属于当前项目");
         }
         Paper paper = paperMapper.selectById(chunk.getPaperId());
@@ -317,6 +330,14 @@ public class ToolRegistry {
     private ToolResult pendingConfirmation(ToolContext context, Map<String, Object> args) {
         return ToolResult.ok(map("status", "WAITING_CONFIRMATION",
                 "message", "写操作需用户确认后才会执行"));
+    }
+
+    /** 项目会话按项目归属校验；独立论文会话只允许访问当前绑定的文献 */
+    private boolean canAccessPaper(ToolContext context, Long paperId) {
+        if (context.getProjectId() != null) {
+            return paperInProject(paperId, context.getProjectId());
+        }
+        return context.getPaperId() != null && context.getPaperId().equals(paperId);
     }
 
     private boolean paperInProject(Long paperId, Long projectId) {

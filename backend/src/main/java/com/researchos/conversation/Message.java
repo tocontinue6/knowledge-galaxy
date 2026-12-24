@@ -20,6 +20,8 @@ public class Message {
     private Long parentMessageId;
     private String role;
     private String content;
+    /** 用户消息选区上下文 JSON（paperId/pageFrom/pageTo/selectionText） */
+    private String contextJson;
     private String status;
     private String modelName;
     private Integer tokenCount;
@@ -72,6 +74,14 @@ public class Message {
 
     public void setContent(String content) {
         this.content = content;
+    }
+
+    public String getContextJson() {
+        return contextJson;
+    }
+
+    public void setContextJson(String contextJson) {
+        this.contextJson = contextJson;
     }
 
     public String getStatus() {

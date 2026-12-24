@@ -4,6 +4,7 @@ import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.ResultCode;
 import com.researchos.knowledge.KnowledgeItem;
 import com.researchos.knowledge.KnowledgeMatcher;
+import com.researchos.literature.PaperService;
 import com.researchos.model.EmbeddingClient;
 import com.researchos.project.ProjectAccessGuard;
 import com.researchos.retrieval.dto.RetrievalItem;
@@ -42,15 +43,55 @@ public class RetrievalService {
     private final KeywordStore keywordStore;
     private final VectorStore vectorStore;
     private final KnowledgeMatcher knowledgeMatcher;
+    private final PaperService paperService;
 
     public RetrievalService(ProjectAccessGuard accessGuard, EmbeddingClientResolver clientResolver,
                             KeywordStore keywordStore, VectorStore vectorStore,
-                            KnowledgeMatcher knowledgeMatcher) {
+                            KnowledgeMatcher knowledgeMatcher, PaperService paperService) {
         this.accessGuard = accessGuard;
         this.clientResolver = clientResolver;
         this.keywordStore = keywordStore;
         this.vectorStore = vectorStore;
         this.knowledgeMatcher = knowledgeMatcher;
+        this.paperService = paperService;
+    }
+
+    /**
+     * 独立论文会话（未归属项目）的单篇检索：先校验论文访问权限，只在绑定的文献内召回分块，
+     * 不召回项目知识、关系或其他项目文献。关键词无命中时退回该文献前若干分块，保证选区有可引用原文。
+     */
+    public RetrievalPreviewResponse previewForPaper(Long paperId, Long userId, String roleCode,
+                                                    String query, int topK) {
+        long startedAt = System.currentTimeMillis();
+        paperService.requireAccessible(paperId, userId, roleCode);
+        String keyword = query == null ? "" : query.trim();
+        if (keyword.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "检索内容不能为空");
+        }
+        int limit = Math.max(1, Math.min(topK, MAX_TOP_K));
+        int candidateLimit = limit * CANDIDATE_FACTOR;
+        List<ChunkHit> hits;
+        try {
+            hits = keywordStore.searchByPaper(paperId, keyword, candidateLimit);
+        } catch (RuntimeException ex) {
+            log.warn("单篇全文检索不可用，回退顺序分块 paperId={} cause={}", paperId, ex.getMessage());
+            hits = List.of();
+        }
+        if (hits.isEmpty()) {
+            hits = keywordStore.chunksByPaper(paperId, candidateLimit).stream()
+                    .peek(hit -> hit.setScore(0.5d))
+                    .toList();
+        }
+        List<RetrievalItem> items = hits.stream()
+                .limit(limit)
+                .map(hit -> new RetrievalItem("CHUNK", hit.getPaperId(), hit.getChunkId(), null,
+                        hit.getPageNumber(), hit.getSectionTitle(), null, null, hit.getChunkText(),
+                        0d, hit.getScore() == null ? 0d : hit.getScore(),
+                        hit.getScore() == null ? 0d : hit.getScore()))
+                .toList();
+        long elapsedMs = System.currentTimeMillis() - startedAt;
+        return new RetrievalPreviewResponse(keyword, "KEYWORD_ONLY", true, false, limit, elapsedMs,
+                items, buildContext(items));
     }
 
     public RetrievalPreviewResponse preview(Long projectId, Long userId, String roleCode,

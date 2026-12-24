@@ -42,6 +42,7 @@ const emit = defineEmits<{
   translation: [payload: { sourceText: string; translation: string }]
   ask: []
   create: [type: AnnotationType]
+  translateAnnotate: []
   drawArea: [pageNumber: number, rect: NormalizedRect]
   drawInk: [pageNumber: number, points: NormalizedPoint[]]
   annotationFallback: [annotationId: number, status: 'matched' | 'not-found']
@@ -370,6 +371,10 @@ function forwardCreate(type: AnnotationType): void {
   emit('create', type)
 }
 
+function forwardTranslateAnnotate(): void {
+  emit('translateAnnotate')
+}
+
 function forwardDrawArea(pageNumber: number, rect: NormalizedRect): void {
   emit('drawArea', pageNumber, rect)
 }
@@ -467,6 +472,7 @@ defineExpose({ scrollToPage, scrollToAnnotation })
         @translation="forwardTranslation"
         @ask="forwardAsk"
         @create="forwardCreate"
+        @translate-annotate="forwardTranslateAnnotate"
         @draw-area="forwardDrawArea"
         @draw-ink="forwardDrawInk"
         @annotation-fallback="forwardAnnotationFallback"

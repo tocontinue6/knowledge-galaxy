@@ -226,10 +226,7 @@ public class PaperService {
     }
 
     public Paper requireAccessible(Long paperId, Long userId, String roleCode) {
-        Paper paper = paperMapper.selectById(paperId);
-        if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
-            throw new BusinessException(ResultCode.NOT_FOUND, "文献不存在或已删除");
-        }
+        Paper paper = requireExisting(paperId);
         // 创建者始终可访问：解除全部项目关联后文献仍可读、可重新关联
         if (paper.getCreatedBy() != null && paper.getCreatedBy().equals(userId)) {
             return paper;
@@ -249,6 +246,27 @@ public class PaperService {
             }
         }
         throw new BusinessException(ResultCode.FORBIDDEN, "无权访问该文献");
+    }
+
+    /** 仅校验文献存在且未删除，不校验用户访问权限 */
+    public Paper requireExisting(Long paperId) {
+        Paper paper = paperMapper.selectById(paperId);
+        if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "文献不存在或已删除");
+        }
+        return paper;
+    }
+
+    /** 查询论文标题，供会话列表/最近会话展示；论文不存在或已删除返回 null */
+    public String titleOf(Long paperId) {
+        if (paperId == null) {
+            return null;
+        }
+        Paper paper = paperMapper.selectById(paperId);
+        if (paper == null || (paper.getDeleted() != null && paper.getDeleted() != 0L)) {
+            return null;
+        }
+        return paper.getTitle();
     }
 
     private PaperResponse toResponse(Paper paper) {

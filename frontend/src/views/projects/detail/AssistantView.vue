@@ -8,5 +8,5 @@ const projectId = computed(() => Number(route.params.id ?? 0) || undefined)
 </script>
 
 <template>
-  <ChatWorkspace :project-id="projectId" />
+  <ChatWorkspace mode="page" :project-id="projectId" />
 </template>

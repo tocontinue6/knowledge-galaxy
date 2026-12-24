@@ -48,6 +48,8 @@ const emit = defineEmits<{
   translation: [payload: { sourceText: string; translation: string }]
   ask: []
   create: [type: AnnotationType]
+  /** 将当前选区译文保存为批注 */
+  translateAnnotate: []
   drawArea: [pageNumber: number, rect: NormalizedRect]
   drawInk: [pageNumber: number, points: NormalizedPoint[]]
   annotationFallback: [annotationId: number, status: 'matched' | 'not-found']
@@ -385,6 +387,42 @@ const highlightRects = computed(() => {
       })
     })
   }
+  return result
+})
+
+/** 页内批注编号角标：与侧栏标注编号一致，取每条批注首个文本矩形的左上角定位 */
+const annotationBadges = computed(() => {
+  const result: Array<{
+    key: string
+    annotation: PaperAnnotation
+    number: number
+    style: Record<string, string>
+  }> = []
+  props.annotations.forEach((annotation, index) => {
+    if (annotation.pageNumber !== props.pageNumber) {
+      return
+    }
+    const type: AnnotationType = annotation.annotationType ?? 'HIGHLIGHT'
+    if (type === 'NOTE' || type === 'INK') {
+      return
+    }
+    const ownRects = annotation.rects && annotation.rects.length > 0 ? annotation.rects : []
+    const rects = ownRects.length > 0 ? ownRects : (fallbackRects.value[annotation.id] ?? [])
+    if (rects.length === 0) {
+      return
+    }
+    const first = [...rects].sort((a, b) => a.y - b.y || a.x - b.x)[0]
+    result.push({
+      key: `badge-${annotation.id}`,
+      annotation,
+      number: index + 1,
+      style: {
+        left: `${first.x * 100}%`,
+        top: `${first.y * 100}%`,
+        backgroundColor: annotationColorOf(annotation.color).solid,
+      },
+    })
+  })
   return result
 })
 
@@ -935,6 +973,16 @@ function handleAsk(): void {
   hideSelection()
 }
 
+/** 将译文添加为标注：交给阅读器打开批注弹窗并带入译文 */
+function handleTranslateAnnotate(): void {
+  if (!pendingSelection.value) {
+    hideSelection()
+    return
+  }
+  emit('translateAnnotate')
+  hideSelection()
+}
+
 /** 批注悬停提示：优先批注内容，其次原文，最后类型名 */
 function annotationTitle(annotation: PaperAnnotation): string {
   if (annotation.comment) {
@@ -1184,6 +1232,17 @@ defineExpose({ rootElement: rootRef })
           :title="annotationTitle(item.annotation)"
           @click="handleSelectAnnotation(item.annotation)"
         />
+        <button
+          v-for="badge in annotationBadges"
+          :key="badge.key"
+          type="button"
+          class="pdf-annotation-badge"
+          :style="badge.style"
+          :title="annotationTitle(badge.annotation)"
+          @click="handleSelectAnnotation(badge.annotation)"
+        >
+          {{ badge.number }}
+        </button>
       </div>
       <svg
         v-if="inkPaths.length"
@@ -1259,6 +1318,7 @@ defineExpose({ rootElement: rootRef })
       @retry="retryTranslation"
       @create="handleCreate"
       @ask="handleAsk"
+      @annotate="handleTranslateAnnotate"
     />
   </div>
 </template>
@@ -1303,6 +1363,27 @@ defineExpose({ rootElement: rootRef })
 
 .pdf-highlight:hover {
   filter: saturate(1.4) brightness(0.96);
+}
+
+.pdf-annotation-badge {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: #fff;
+  cursor: pointer;
+  pointer-events: auto;
+  border: 1.5px solid #fff;
+  border-radius: 999px;
+  box-shadow: 0 1px 4px rgba(28, 32, 38, 0.35);
+  transform: translate(-50%, -50%);
 }
 
 /* 下划线不填充底色，仅保留底部描边 */

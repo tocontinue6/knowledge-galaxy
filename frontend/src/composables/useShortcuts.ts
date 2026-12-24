@@ -25,8 +25,8 @@ export interface ShortcutSettings {
 export const SHORTCUT_ACTIONS: ShortcutActionMeta[] = [
   {
     id: 'reader.toggleAssistant',
-    label: '打开 / 关闭 AI 助手悬浮窗',
-    description: '在文献阅读页切换右侧 AI 助手浮窗，浮窗可拖动并记忆位置',
+    label: '打开 / 关闭 AI 助手',
+    description: '在任意页面打开统一 AI 助手抽屉；主窗口打开时收起回抽屉，科研助手页聚焦输入框',
     defaultKeys: 'Alt+A',
   },
   {

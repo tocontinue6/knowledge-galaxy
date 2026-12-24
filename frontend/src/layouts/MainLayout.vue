@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { useSessionStore } from '@/stores/session'
 import { fetchUnreadNotificationCount } from '@/api/notification'
 import NavIcon from '@/components/layout/NavIcon.vue'
+import AssistantHost from '@/components/assistant/AssistantHost.vue'
 
 type IconName =
   | 'dashboard'
@@ -323,6 +324,7 @@ async function handleUserCommand(command: string): Promise<void> {
         </RouterView>
       </main>
     </div>
+    <AssistantHost />
   </div>
 </template>
 

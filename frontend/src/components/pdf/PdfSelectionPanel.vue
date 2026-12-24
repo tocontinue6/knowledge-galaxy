@@ -31,6 +31,8 @@ const emit = defineEmits<{
   retry: []
   create: [type: AnnotationType]
   ask: []
+  /** 将当前译文作为批注内容保存（打开批注弹窗并预填译文） */
+  annotate: []
 }>()
 
 /** 选区面板可直接发起的批注类型（区域框选与墨迹由页面工具进入） */
@@ -86,6 +88,16 @@ const CREATE_TYPES: ReadonlyArray<{ label: string; title: string; type: Annotati
         <span class="toolbar-divider"></span>
         <button type="button" class="action is-ask" title="针对选中内容提问" @click.stop="emit('ask')">
           提问
+        </button>
+        <button
+          v-if="state === 'success' && translation.trim()"
+          type="button"
+          class="action is-annotate"
+          title="将译文添加为标注"
+          data-feature="reader.annotation.translation"
+          @click.stop="emit('annotate')"
+        >
+          添加为标注
         </button>
       </div>
       <button type="button" class="close" aria-label="关闭" @click.stop="emit('close')">×</button>
@@ -280,6 +292,16 @@ const CREATE_TYPES: ReadonlyArray<{ label: string; title: string; type: Annotati
 }
 
 .action.is-ask:hover {
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+}
+
+.action.is-annotate {
+  color: var(--color-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.action.is-annotate:hover {
   color: var(--color-primary);
   background-color: var(--color-primary-soft);
 }

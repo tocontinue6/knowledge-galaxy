@@ -5,13 +5,16 @@ import com.researchos.agent.AgentOrchestrator;
 import com.researchos.agent.AgentRun;
 import com.researchos.agent.AgentRunService;
 import com.researchos.agent.dto.ConfirmRunResponse;
+import com.researchos.agent.dto.RunContext;
 import com.researchos.agent.tool.IntentDetector;
 import com.researchos.audit.AuditService;
 import com.researchos.citation.CitationService;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.ResultCode;
+import com.researchos.common.util.JsonUtils;
 import com.researchos.conversation.dto.RegenerateResponse;
 import com.researchos.conversation.dto.SaveKnowledgeRequest;
+import com.researchos.conversation.dto.SelectionContext;
 import com.researchos.conversation.dto.SendMessageRequest;
 import com.researchos.conversation.dto.SendMessageResponse;
 import com.researchos.conversation.mapper.ConversationMapper;
@@ -39,6 +42,7 @@ import java.util.Map;
 public class ChatService {
 
     private static final int TITLE_MAX_CHARS = 30;
+    private static final int MAX_SELECTION_CHARS = 4000;
 
     private final ConversationService conversationService;
     private final ConversationMapper conversationMapper;
@@ -81,10 +85,25 @@ public class ChatService {
         Long modelProfileId = modelResolver.resolveProfileId(userId, conversationId,
                 conversation.getProjectId(), request.modelProfileId());
         String content = request.content().trim();
-        Message userMessage = insertMessage(conversationId, "USER", content, "COMPLETED", null, null);
+        SelectionContext selection = normalizeSelection(conversation, request.selection());
+        String runContextJson = null;
+        String messageContextJson = null;
+        if (selection != null) {
+            RunContext context = new RunContext(null, conversation.getPaperId(), selection.pageFrom(),
+                    selection.pageTo(), selection.text(), null, null, null, null, null, null, null,
+                    null, null, null, null, null);
+            runContextJson = JsonUtils.toJson(context);
+            messageContextJson = JsonUtils.toJson(selection);
+        }
+        Message userMessage = insertMessage(conversationId, "USER", content, "COMPLETED", null, null,
+                messageContextJson);
         // 候选记忆规则提炼：只写候选表，需用户确认后才生效，失败不影响发送
         memoryExtractionService.extractFromChat(userId, conversation.getProjectId(),
                 userMessage.getId(), content);
+        if (runContextJson != null) {
+            return startRun(conversation, userMessage, null, userId, roleCode, modelProfileId,
+                    IntentDetector.SELECTION_ASK, runContextJson);
+        }
         return startRun(conversation, userMessage, null, userId, roleCode, modelProfileId);
     }
 
@@ -173,7 +192,11 @@ public class ChatService {
                                                  String roleCode, Long modelProfileId, String contextJson) {
         Long effectiveProfileId = modelResolver.resolveProfileId(userId, conversation.getId(),
                 conversation.getProjectId(), modelProfileId);
-        Message userMessage = insertMessage(conversation.getId(), "USER", question, "COMPLETED", null, null);
+        RunContext parsed = JsonUtils.fromJson(contextJson, RunContext.class);
+        String messageContextJson = parsed == null ? null : JsonUtils.toJson(new SelectionContext(
+                parsed.selectionText(), parsed.pageFrom(), parsed.pageTo()));
+        Message userMessage = insertMessage(conversation.getId(), "USER", question, "COMPLETED", null, null,
+                messageContextJson);
         return startRun(conversation, userMessage, null, userId, roleCode, effectiveProfileId,
                 IntentDetector.SELECTION_ASK, contextJson);
     }
@@ -216,6 +239,11 @@ public class ChatService {
 
     private Message insertMessage(Long conversationId, String role, String content, String status,
                                   Long agentRunId, Long parentMessageId) {
+        return insertMessage(conversationId, role, content, status, agentRunId, parentMessageId, null);
+    }
+
+    private Message insertMessage(Long conversationId, String role, String content, String status,
+                                  Long agentRunId, Long parentMessageId, String contextJson) {
         Message message = new Message();
         message.setConversationId(conversationId);
         message.setRole(role);
@@ -223,8 +251,32 @@ public class ChatService {
         message.setStatus(status);
         message.setAgentRunId(agentRunId);
         message.setParentMessageId(parentMessageId);
+        message.setContextJson(contextJson);
         messageMapper.insert(message);
         return message;
+    }
+
+    /** 选区上下文校验：仅论文会话允许附带，且文本与页码需合法 */
+    private SelectionContext normalizeSelection(Conversation conversation, SelectionContext selection) {
+        if (selection == null) {
+            return null;
+        }
+        if (conversation.getPaperId() == null) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "当前会话未绑定论文，无法附带选区上下文");
+        }
+        String text = selection.text() == null ? "" : selection.text().trim();
+        if (text.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "选区文本不能为空");
+        }
+        if (text.length() > MAX_SELECTION_CHARS) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "选区文本不能超过 4000 个字符");
+        }
+        Integer pageFrom = selection.pageFrom() == null || selection.pageFrom() < 1 ? null : selection.pageFrom();
+        Integer pageTo = selection.pageTo() == null ? pageFrom : selection.pageTo();
+        if (pageFrom != null && pageTo != null && pageTo < pageFrom) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "选区结束页不能小于起始页");
+        }
+        return new SelectionContext(text, pageFrom, pageTo);
     }
 
     private void updateConversation(Conversation conversation, String content, Long userId) {

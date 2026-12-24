@@ -11,6 +11,7 @@ import {
   fetchConversationCategories,
   fetchConversations,
   fetchMessages,
+  fetchRecentConversation,
   lockConversationModel,
   regenerateMessage,
   saveAnswerAsKnowledge,
@@ -34,6 +35,7 @@ import { estimateChatUsage } from '@/api/usage'
 import type { UsageEstimateResult } from '@/types/usage'
 import { useChatRun } from '@/composables/useChatRun'
 import { useModelStore } from '@/stores/model'
+import { useAssistantStore } from '@/stores/assistant'
 import { AGENT_FEATURES } from '@/config/features'
 import type {
   AgentRunDetail,
@@ -64,9 +66,17 @@ interface Props {
   projectId?: number
   /** 路由中的会话编号 */
   conversationId?: number
+  /** 展示形态：完整页面 / 右侧抽屉 / 页内主窗口 */
+  mode?: 'page' | 'drawer' | 'window'
+  /** 阅读器或主窗口传入的论文上下文 */
+  paperId?: number
+  /** 阅读器当前页码 */
+  pageNumber?: number
+  /** 阅读器当前选区文本 */
+  selectedText?: string
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { mode: 'page' })
 
 const emit = defineEmits<{
   'select-conversation': [id: number]
@@ -74,6 +84,9 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const chatRun = useChatRun()
+const assistant = useAssistantStore()
+const isDrawer = computed(() => props.mode === 'drawer')
+const isOverlay = computed(() => props.mode !== 'page')
 
 const conversations = ref<ConversationItem[]>([])
 const messages = ref<ChatMessage[]>([])
@@ -97,8 +110,15 @@ const sending = ref(false)
 const stopping = ref(false)
 const confirming = ref(false)
 const errorMessage = ref('')
-const input = ref('')
+/** 输入草稿与 store 同步，抽屉/主窗口切换时不丢失 */
+const input = ref(assistant.draft)
+watch(input, (value) => {
+  assistant.draft = value
+})
 const sideTab = ref<'citations' | 'evidence' | 'agent' | 'glossary'>('citations')
+const sidebarCollapsed = ref(false)
+const sideCollapsed = ref(false)
+const inputRef = ref<{ focus: () => void } | null>(null)
 const chatBody = ref<HTMLElement | null>(null)
 /** 生成开始 30s 仍未出首字时提示响应较慢，出字或结束后清除 */
 const slowResponse = ref(false)
@@ -134,6 +154,44 @@ const loadingProjects = ref(false)
 const creating = ref(false)
 /** 当前对话所属项目：全局助手由用户选择，项目工作台传入时固定 */
 const selectedProjectId = ref<number | null>(props.projectId ?? null)
+/** 侧栏范围：项目 / 通用提问 / 未归属项目论文 */
+const scopeMode = ref<'PROJECT' | 'GENERAL' | 'UNASSIGNED_PAPER'>('PROJECT')
+/** 主窗口/页面侧栏选中的论文 */
+const selectedPaperId = ref<number | null>(props.paperId ?? null)
+const paperKeyword = ref('')
+/** 当前范围下全部会话，用于推导「有会话的论文」列表 */
+const scopeConversations = ref<ConversationItem[]>([])
+const paperOptions = computed(() => {
+  const map = new Map<number, { paperId: number; title: string; lastAt: string | null }>()
+  for (const item of scopeConversations.value) {
+    if (item.paperId === null) {
+      continue
+    }
+    if (!map.has(item.paperId)) {
+      map.set(item.paperId, {
+        paperId: item.paperId,
+        title: item.paperTitle || `论文 #${item.paperId}`,
+        lastAt: item.lastMessageAt,
+      })
+    }
+  }
+  const keyword = paperKeyword.value.trim().toLowerCase()
+  return [...map.values()]
+    .filter((item) => !keyword || item.title.toLowerCase().includes(keyword))
+    .sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''))
+})
+/** 项目选择器绑定值：0 通用提问，-1 未归属项目论文，其余为项目编号 */
+const projectSelectorValue = computed<number>(() => {
+  if (scopeMode.value === 'GENERAL') {
+    return 0
+  }
+  if (scopeMode.value === 'UNASSIGNED_PAPER') {
+    return -1
+  }
+  return selectedProjectId.value ?? 0
+})
+const hasPaperContext = computed(() => (props.paperId ?? null) !== null)
+const selectionChipText = computed(() => (props.selectedText ?? '').trim())
 
 const running = computed(() => chatRun.running.value)
 const stageLabel = computed(() => chatRun.stage.value)
@@ -206,13 +264,9 @@ const traceStage = computed(() => {
   }
   return currentRun.value?.currentStage ?? ''
 })
-/** 已选项目且输入非空即可发送；无会话时发送会自动创建会话 */
+/** 输入非空即可发送：无会话时自动创建；未选项目按通用对话处理 */
 const canSend = computed(
-  () =>
-    selectedProjectId.value !== null &&
-    input.value.trim().length > 0 &&
-    !sending.value &&
-    !running.value,
+  () => input.value.trim().length > 0 && !sending.value && !running.value,
 )
 /** 本次运行耗时（秒，保留一位小数），用于用量徽章 */
 const runDurationSeconds = computed<number | null>(() => {
@@ -319,13 +373,49 @@ function failureText(message: ChatMessage): string {
 
 /** 列表查询条件：搜索/收藏/分类都交给服务端，前端只透传 */
 function conversationQuery(): ConversationQuery {
-  return {
-    projectId: selectedProjectId.value ?? undefined,
+  const base: ConversationQuery = {
     keyword: keyword.value.trim() || undefined,
     favoriteOnly: favoriteOnly.value || undefined,
     category: categoryFilter.value ?? undefined,
     pageNum: 1,
     pageSize: 50,
+  }
+  if (props.mode === 'drawer') {
+    return { ...base, paperId: props.paperId }
+  }
+  if (scopeMode.value === 'GENERAL') {
+    return { ...base, scope: 'GENERAL' }
+  }
+  if (scopeMode.value === 'UNASSIGNED_PAPER') {
+    return { ...base, scope: 'UNASSIGNED_PAPER', paperId: selectedPaperId.value ?? undefined }
+  }
+  return {
+    ...base,
+    projectId: selectedProjectId.value ?? undefined,
+    paperId: selectedPaperId.value ?? undefined,
+  }
+}
+
+/** 范围级会话（不带标题/收藏过滤），用于推导论文列表 */
+function scopeQuery(): ConversationQuery {
+  if (scopeMode.value === 'GENERAL') {
+    return { scope: 'GENERAL', pageNum: 1, pageSize: 100 }
+  }
+  if (scopeMode.value === 'UNASSIGNED_PAPER') {
+    return { scope: 'UNASSIGNED_PAPER', pageNum: 1, pageSize: 100 }
+  }
+  return { projectId: selectedProjectId.value ?? undefined, pageNum: 1, pageSize: 100 }
+}
+
+async function loadScopeConversations(): Promise<void> {
+  if (props.mode === 'drawer') {
+    return
+  }
+  try {
+    const result = await fetchConversations(scopeQuery())
+    scopeConversations.value = result.records
+  } catch {
+    scopeConversations.value = []
   }
 }
 
@@ -342,6 +432,9 @@ async function loadConversations(): Promise<void> {
   try {
     const result = await fetchConversations(conversationQuery())
     applyConversations(result.records)
+    if (props.mode !== 'drawer') {
+      void loadScopeConversations()
+    }
   } catch (error) {
     errorMessage.value = messageOf(error, '会话列表加载失败，请稍后重试')
   } finally {
@@ -353,6 +446,9 @@ async function loadConversationsQuiet(): Promise<void> {
   try {
     const result = await fetchConversations(conversationQuery())
     applyConversations(result.records)
+    if (props.mode !== 'drawer') {
+      void loadScopeConversations()
+    }
   } catch {
     // 列表刷新失败不影响当前对话
   }
@@ -477,7 +573,9 @@ async function handleSend(): Promise<void> {
   try {
     // 尚未选中会话时先自动创建，用户无需手动新建话题
     const conversationId = activeId.value ?? (await ensureConversation(content))
-    await sendMessage(conversationId, content, selectedProfileId.value || null)
+    // 阅读器抽屉携带选区上下文；主窗口/页面提问不带选区
+    const selection = isDrawer.value && hasPaperContext.value ? assistant.currentSelection() : null
+    await sendMessage(conversationId, content, selectedProfileId.value || null, selection)
     await loadMessages(conversationId)
     await loadConversationsQuiet()
   } catch (error) {
@@ -771,10 +869,47 @@ function handleEvidenceOpen(relation: GraphRelationEvidence): void {
   })
 }
 
-/** 全局助手加载可选项目，并优先定位路由会话所属项目 */
-async function initProjectScope(): Promise<void> {
-  if (props.projectId !== undefined) {
-    selectedProjectId.value = props.projectId
+/** 根据当前侧栏选择生成会话归属参数 */
+function conversationBinding(): { projectId?: number | null; paperId?: number | null } {
+  if (props.mode === 'drawer') {
+    const paperId = props.paperId ?? null
+    const projectId = props.projectId ?? (paperId ? null : assistant.context.projectId)
+    return {
+      projectId: paperId ? projectId ?? null : projectId ?? null,
+      paperId,
+    }
+  }
+  if (scopeMode.value === 'GENERAL') {
+    return {}
+  }
+  if (scopeMode.value === 'UNASSIGNED_PAPER') {
+    return { paperId: selectedPaperId.value }
+  }
+  return { projectId: selectedProjectId.value, paperId: selectedPaperId.value }
+}
+
+/** 应用最近会话/路由会话，恢复三级侧栏选择 */
+function applyConversationScope(conversation: ConversationItem): void {
+  activeTitle.value = conversation.title
+  if (conversation.paperId !== null) {
+    selectedPaperId.value = conversation.paperId
+    scopeMode.value = conversation.projectId !== null ? 'PROJECT' : 'UNASSIGNED_PAPER'
+  } else if (conversation.projectId !== null) {
+    scopeMode.value = 'PROJECT'
+    selectedPaperId.value = null
+  } else {
+    scopeMode.value = 'GENERAL'
+    selectedPaperId.value = null
+  }
+  if (conversation.projectId !== null) {
+    selectedProjectId.value = conversation.projectId
+  } else if (scopeMode.value === 'GENERAL') {
+    selectedProjectId.value = null
+  }
+}
+
+async function loadProjects(): Promise<void> {
+  if (props.mode === 'drawer') {
     return
   }
   loadingProjects.value = true
@@ -786,21 +921,92 @@ async function initProjectScope(): Promise<void> {
   } finally {
     loadingProjects.value = false
   }
+}
+
+/** 全局助手加载可选项目，并优先定位路由会话或最近活跃会话 */
+async function initProjectScope(): Promise<void> {
+  await loadProjects()
+  if (props.projectId !== undefined) {
+    scopeMode.value = 'PROJECT'
+    selectedProjectId.value = props.projectId
+    if (props.conversationId !== undefined) {
+      try {
+        const conversation = await fetchConversation(props.conversationId)
+        applyConversationScope(conversation)
+      } catch {
+        // 会话不可用时保持项目范围
+      }
+    }
+    return
+  }
   if (props.conversationId !== undefined) {
     try {
       const conversation = await fetchConversation(props.conversationId)
-      activeTitle.value = conversation.title
-      selectedProjectId.value = conversation.projectId ?? projects.value[0]?.id ?? null
+      applyConversationScope(conversation)
       return
     } catch {
-      // 会话不存在或无权访问时回落默认项目
+      // 会话不存在或无权访问时回落最近会话
     }
   }
-  selectedProjectId.value = projects.value[0]?.id ?? null
+  if (props.mode !== 'drawer') {
+    try {
+      const recent = await fetchRecentConversation()
+      if (recent) {
+        if (recent.projectId !== null) {
+          selectedProjectId.value = recent.projectId
+        }
+        if (recent.paperId !== null) {
+          selectedPaperId.value = recent.paperId
+          scopeMode.value = recent.projectId !== null ? 'PROJECT' : 'UNASSIGNED_PAPER'
+        } else if (recent.projectId !== null) {
+          scopeMode.value = 'PROJECT'
+        } else {
+          scopeMode.value = 'GENERAL'
+          selectedProjectId.value = null
+        }
+        activeId.value = recent.conversationId
+        activeTitle.value = null
+        return
+      }
+    } catch {
+      // 最近会话查询失败不阻断进入通用提问
+    }
+    scopeMode.value = 'GENERAL'
+    selectedProjectId.value = null
+    selectedPaperId.value = null
+  }
 }
 
-/** 切换项目：清空当前对话并展开该项目最近会话 */
-async function handleProjectChange(): Promise<void> {
+/** 项目选择器变化：切换范围并清空当前对话 */
+async function handleProjectSelectorChange(value: number): Promise<void> {
+  if (value === 0) {
+    scopeMode.value = 'GENERAL'
+    selectedProjectId.value = null
+  } else if (value === -1) {
+    scopeMode.value = 'UNASSIGNED_PAPER'
+    selectedProjectId.value = null
+  } else {
+    scopeMode.value = 'PROJECT'
+    selectedProjectId.value = value
+  }
+  selectedPaperId.value = null
+  paperKeyword.value = ''
+  activeId.value = null
+  activeTitle.value = null
+  messages.value = []
+  currentRun.value = null
+  feedbackMap.value = {}
+  chatRun.reset()
+  await loadConversations()
+  await loadScopeConversations()
+  if (conversations.value.length > 0) {
+    await selectConversation(conversations.value[0].id)
+  }
+}
+
+/** 切换论文：清空当前对话并载入该论文最近会话 */
+async function handleSelectPaper(paperId: number): Promise<void> {
+  selectedPaperId.value = selectedPaperId.value === paperId ? null : paperId
   activeId.value = null
   activeTitle.value = null
   messages.value = []
@@ -810,23 +1016,18 @@ async function handleProjectChange(): Promise<void> {
   await loadConversations()
   if (conversations.value.length > 0) {
     await selectConversation(conversations.value[0].id)
-    return
-  }
-  if (props.projectId === undefined) {
-    void router.push({ name: 'assistant' })
   }
 }
 
-/** 一键开启新对话：不再弹窗填写项目与标题 */
+/** 一键开启新对话：按当前选择创建项目会话、论文会话或通用会话 */
 async function handleCreate(): Promise<void> {
-  const projectId = selectedProjectId.value
-  if (projectId === null) {
-    ElMessage.warning('请先选择项目，AI 才能检索项目资料')
-    return
-  }
   creating.value = true
   try {
-    const conversation = await createConversation({ projectId })
+    const binding = conversationBinding()
+    const conversation = await createConversation({
+      projectId: binding.projectId ?? undefined,
+      paperId: binding.paperId ?? undefined,
+    })
     chatRun.reset()
     messages.value = []
     currentRun.value = null
@@ -843,11 +1044,13 @@ async function handleCreate(): Promise<void> {
   }
 }
 
-/** 无会话直接提问时按当前项目自动创建，标题取首条提问便于后续识别 */
+/** 无会话直接提问时按当前选择自动创建，标题取首条提问便于后续识别 */
 async function ensureConversation(firstQuestion: string): Promise<number> {
   const title = firstQuestion.length > 30 ? `${firstQuestion.slice(0, 30)}…` : firstQuestion
+  const binding = conversationBinding()
   const conversation = await createConversation({
-    projectId: selectedProjectId.value,
+    projectId: binding.projectId ?? undefined,
+    paperId: binding.paperId ?? undefined,
     title,
   })
   activeId.value = conversation.id
@@ -959,6 +1162,47 @@ function handleDeleteActive(): void {
   }
 }
 
+/** 抽屉展开为主窗口（不改变 URL、不卸载底层页面） */
+function handleExpandWindow(): void {
+  assistant.expand()
+}
+
+function handleCollapseWindow(): void {
+  assistant.collapse()
+}
+
+function handleCloseOverlay(): void {
+  assistant.close()
+}
+
+/** 在科研助手页面打开当前会话；无会话时打开科研助手首页 */
+function handleOpenInAssistant(): void {
+  const target =
+    activeId.value !== null
+      ? { name: 'assistant-conversation', params: { conversationId: activeId.value } }
+      : { name: 'assistant' }
+  assistant.close()
+  void router.push(target)
+}
+
+/** 点击选区提示条：把选中原文填入输入框，便于继续追问 */
+function fillSelectedText(): void {
+  const quote = selectionChipText.value
+  if (!quote) {
+    return
+  }
+  input.value = input.value.trim() ? `${input.value.trim()} ${quote}` : quote
+  void nextTick(() => inputRef.value?.focus())
+}
+
+/** 抽屉切换会话下拉选择 */
+function handleSwitchConversation(command: unknown): void {
+  const id = Number(command)
+  if (Number.isFinite(id) && id > 0) {
+    void selectConversation(id)
+  }
+}
+
 function handleConversationCommand(conversation: ConversationItem, command: unknown): void {
   if (command === 'rename') {
     void handleRenameConversation(conversation)
@@ -1036,6 +1280,62 @@ watch(
   },
 )
 
+/** 阅读器切换论文：重新迁移本地历史并载入该论文最近会话 */
+watch(
+  () => props.paperId,
+  async (value, oldValue) => {
+    if (!isDrawer.value || value === oldValue) {
+      return
+    }
+    activeId.value = null
+    activeTitle.value = null
+    messages.value = []
+    currentRun.value = null
+    feedbackMap.value = {}
+    chatRun.reset()
+    if (!value) {
+      return
+    }
+    const warning = await assistant.migrateLegacyReaderHistory(value, props.projectId ?? null)
+    if (warning) {
+      ElMessage.warning(warning)
+    }
+    await loadConversations()
+    if (conversations.value.length > 0) {
+      await selectConversation(conversations.value[0].id)
+    }
+  },
+)
+
+/** 抽屉展开为主窗口：补齐项目与范围会话列表，不打断当前会话与运行 */
+watch(
+  () => props.mode,
+  async (value, oldValue) => {
+    if (oldValue !== 'drawer' || value === 'drawer') {
+      return
+    }
+    await loadProjects()
+    if (props.paperId) {
+      selectedPaperId.value = props.paperId
+      scopeMode.value = props.projectId ? 'PROJECT' : 'UNASSIGNED_PAPER'
+    }
+    if (props.projectId) {
+      selectedProjectId.value = props.projectId
+    }
+    await loadScopeConversations()
+  },
+)
+
+/** 快捷键/选区提问触发输入框聚焦 */
+watch(
+  () => assistant.focusTick,
+  () => {
+    if (isOverlay.value) {
+      void nextTick(() => inputRef.value?.focus())
+    }
+  },
+)
+
 watch(
   () => messages.value.length,
   () => scrollToBottom(),
@@ -1086,13 +1386,45 @@ onMounted(async () => {
   void modelStore.loadCatalog()
   void modelStore.loadModelStatus()
   void loadCategories()
+  // 阅读器首次打开：自动迁移旧本地历史到后端论文会话
+  if (isDrawer.value && props.paperId) {
+    const warning = await assistant.migrateLegacyReaderHistory(
+      props.paperId,
+      props.projectId ?? null,
+    )
+    if (warning) {
+      ElMessage.warning(warning)
+    }
+  }
   await initProjectScope()
   await loadConversations()
-  if (activeId.value !== null && conversations.value.some((item) => item.id === activeId.value)) {
+  if (isDrawer.value) {
+    if (
+      props.conversationId !== undefined &&
+      conversations.value.some((item) => item.id === props.conversationId)
+    ) {
+      if (activeId.value === props.conversationId) {
+        await loadMessages(props.conversationId)
+      } else {
+        await selectConversation(props.conversationId)
+      }
+      return
+    }
+    // 阅读器抽屉默认载入当前论文最近一条会话；没有会话时停在空白对话
+    if (conversations.value.length > 0) {
+      await selectConversation(conversations.value[0].id)
+    } else {
+      activeId.value = null
+      activeTitle.value = null
+      chatRun.reset()
+    }
+    return
+  }
+  if (activeId.value !== null) {
     await loadMessages(activeId.value)
     return
   }
-  // 路由中的会话不可用时回落该项目最近会话；都没有则停在可直接提问的空态
+  // 路由中的会话不可用时回落当前范围最近会话；都没有则停在可直接提问的空态
   activeId.value = null
   activeTitle.value = null
   if (conversations.value.length > 0) {
@@ -1102,8 +1434,58 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section class="chat-workspace">
-    <aside class="conversation-pane">
+  <section
+    class="chat-workspace"
+    :class="{
+      'is-drawer': isDrawer,
+      'is-window': mode === 'window',
+      'is-page': mode === 'page',
+      'is-sidebar-collapsed': sidebarCollapsed,
+      'is-side-collapsed': sideCollapsed,
+    }"
+  >
+    <aside v-if="!isDrawer" class="conversation-pane">
+      <div class="sidebar-scope">
+        <span class="scope-label">项目 / 范围</span>
+        <el-select
+          :model-value="projectSelectorValue"
+          class="scope-select"
+          size="small"
+          filterable
+          :loading="loadingProjects"
+          @change="handleProjectSelectorChange"
+        >
+          <el-option :value="0" label="不选项目 / 通用提问" />
+          <el-option :value="-1" label="未归属项目论文" />
+          <el-option
+            v-for="project in projects"
+            :key="project.id"
+            :label="project.name"
+            :value="project.id"
+          />
+        </el-select>
+      </div>
+      <div v-if="scopeMode !== 'GENERAL'" class="paper-section">
+        <div class="paper-header">
+          <span class="pane-title">论文</span>
+          <span class="paper-count">{{ paperOptions.length }}</span>
+        </div>
+        <el-input v-model="paperKeyword" size="small" clearable placeholder="搜索论文" />
+        <p v-if="paperOptions.length === 0" class="pane-hint">暂无关联论文，可直接在项目下提问</p>
+        <ul v-else class="paper-list">
+          <li v-for="paper in paperOptions" :key="paper.paperId">
+            <button
+              type="button"
+              class="paper-item"
+              :class="{ 'is-active': paper.paperId === selectedPaperId }"
+              :title="paper.title"
+              @click="handleSelectPaper(paper.paperId)"
+            >
+              {{ paper.title }}
+            </button>
+          </li>
+        </ul>
+      </div>
       <div class="pane-header">
         <span class="pane-title">会话</span>
         <el-button size="small" type="primary" :loading="creating" @click="handleCreate">
@@ -1215,11 +1597,77 @@ onMounted(async () => {
 
     <main class="chat-pane">
       <header class="chat-header">
-        <div>
-          <h2 class="chat-title">{{ activeTitle || 'AI 对话' }}</h2>
-          <p class="chat-desc">回答仅基于项目内已解析文献与已审核知识，并标注可跳转的证据。</p>
+        <div class="chat-header-title">
+          <button
+            v-if="!isDrawer"
+            type="button"
+            class="header-icon-button"
+            :title="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+            @click="sidebarCollapsed = !sidebarCollapsed"
+          >
+            ☰
+          </button>
+          <div class="chat-title-block">
+            <h2 class="chat-title">
+              {{
+                activeTitle ||
+                (isDrawer && assistant.context.paperTitle
+                  ? assistant.context.paperTitle
+                  : 'AI 对话')
+              }}
+            </h2>
+            <p class="chat-desc">
+              {{
+                isDrawer
+                  ? hasPaperContext
+                    ? '已绑定当前论文，可结合选中文本提问，回答会标注可跳转的证据。'
+                    : '输入问题开始通用对话。'
+                  : scopeMode === 'GENERAL'
+                    ? '未选择项目时为通用提问，不检索项目文献与知识。'
+                    : '回答仅基于项目内已解析文献与已审核知识，并标注可跳转的证据。'
+              }}
+            </p>
+          </div>
         </div>
         <div class="chat-header-actions">
+          <template v-if="isDrawer">
+            <el-button size="small" :loading="creating" @click="handleCreate">新对话</el-button>
+            <el-dropdown
+              v-if="conversations.length > 0"
+              trigger="click"
+              placement="bottom-end"
+              @command="handleSwitchConversation"
+            >
+              <el-button size="small">切换会话</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item
+                    v-for="conversation in conversations"
+                    :key="conversation.id"
+                    :command="conversation.id"
+                  >
+                    {{ conversation.title || '未命名会话' }}
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <el-button size="small" @click="handleOpenInAssistant">在科研助手中打开</el-button>
+            <el-button size="small" type="primary" plain @click="handleExpandWindow">
+              展开为主窗口
+            </el-button>
+            <button type="button" class="header-close-button" title="关闭" @click="handleCloseOverlay">
+              ×
+            </button>
+          </template>
+          <template v-else-if="mode === 'window'">
+            <el-button size="small" @click="handleCollapseWindow">收起回抽屉</el-button>
+            <el-button size="small" @click="sideCollapsed = !sideCollapsed">
+              {{ sideCollapsed ? '展开引用' : '收起引用' }}
+            </el-button>
+            <button type="button" class="header-close-button" title="关闭" @click="handleCloseOverlay">
+              ×
+            </button>
+          </template>
           <el-tooltip
             v-if="selectedProfileId !== 0"
             content="自有 Key 不扣平台积分，只记录 token 与预估费用"
@@ -1230,7 +1678,7 @@ onMounted(async () => {
           <span v-if="usageText" class="usage-badge" :data-feature="AGENT_FEATURES.usageBadge">
             {{ usageText }}
           </span>
-          <el-button v-if="activeId !== null" size="small" @click="handleDeleteActive">
+          <el-button v-if="activeId !== null && mode === 'page'" size="small" @click="handleDeleteActive">
             删除会话
           </el-button>
         </div>
@@ -1247,13 +1695,14 @@ onMounted(async () => {
 
       <div ref="chatBody" class="chat-body">
         <el-empty
-          v-if="selectedProjectId === null"
-          description="请先选择项目，AI 才能检索项目文献与知识"
-          :image-size="72"
-        />
-        <el-empty
-          v-else-if="activeId === null"
-          description="输入问题即可开始对话，系统会自动创建会话"
+          v-if="activeId === null"
+          :description="
+            isDrawer && hasPaperContext
+              ? '输入问题即可针对当前论文开始对话，系统会自动创建会话'
+              : scopeMode === 'GENERAL' && !isDrawer
+                ? '未选择项目，输入问题开始通用对话'
+                : '输入问题即可开始对话，系统会自动创建会话'
+          "
           :image-size="72"
         />
         <div v-else-if="loadingMessages" class="chat-loading">
@@ -1301,18 +1750,35 @@ onMounted(async () => {
       </div>
 
       <div class="chat-input">
+        <button
+          v-if="isDrawer && selectionChipText"
+          type="button"
+          class="selection-chip"
+          title="点击将选中文本填入输入框"
+          @click="fillSelectedText"
+        >
+          <span class="selection-chip-text">{{ selectionChipText }}</span>
+          <span class="selection-chip-hint">点击填入输入框</span>
+        </button>
         <el-input
+          ref="inputRef"
           v-model="input"
           type="textarea"
-          :rows="3"
+          :rows="isDrawer ? 2 : 3"
           maxlength="4000"
           show-word-limit
           resize="none"
-          :disabled="selectedProjectId === null || running"
+          :disabled="running"
           :placeholder="
-            activeId === null
-              ? '输入问题开始新的对话，系统会自动创建会话'
-              : '输入问题，例如：总结项目文献的核心方法'
+            isDrawer && hasPaperContext
+              ? selectionChipText
+                ? '针对选中文本提问，发送时会附带选区上下文'
+                : '输入问题，针对当前论文提问'
+              : activeId === null
+                ? '输入问题开始新的对话，系统会自动创建会话'
+                : scopeMode === 'GENERAL'
+                  ? '输入通用问题，不检索项目资料'
+                  : '输入问题，例如：总结项目文献的核心方法'
           "
           @keydown.enter.exact.prevent="handleSend"
         />
@@ -1335,23 +1801,6 @@ onMounted(async () => {
               @test="handleProfileTest"
               @edit="handleProfileEdit"
             />
-            <el-select
-              v-if="projectId === undefined"
-              v-model="selectedProjectId"
-              class="project-select"
-              size="small"
-              filterable
-              :loading="loadingProjects"
-              placeholder="选择项目"
-              @change="handleProjectChange"
-            >
-              <el-option
-                v-for="project in projects"
-                :key="project.id"
-                :label="project.name"
-                :value="project.id"
-              />
-            </el-select>
             <span class="input-hint">Enter 发送，Shift + Enter 换行</span>
             <span
               v-if="estimateText"
@@ -1377,7 +1826,7 @@ onMounted(async () => {
       </div>
     </main>
 
-    <aside class="side-pane">
+    <aside v-if="!isDrawer" class="side-pane">
       <div class="side-tabs">
         <button
           type="button"
@@ -1471,12 +1920,129 @@ onMounted(async () => {
 <style scoped>
 .chat-workspace {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr) 300px;
+  grid-template-columns: 260px minmax(0, 1fr) 300px;
   height: calc(100vh - var(--layout-header-height) - var(--space-6) * 2);
   overflow: hidden;
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
+}
+
+.chat-workspace.is-window {
+  height: 100%;
+  border: none;
+  border-radius: 0;
+}
+
+.chat-workspace.is-drawer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+}
+
+.chat-workspace.is-drawer .chat-pane {
+  flex: 1;
+  min-height: 0;
+}
+
+.chat-workspace.is-sidebar-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr) 300px;
+}
+
+.chat-workspace.is-sidebar-collapsed .conversation-pane {
+  overflow: hidden;
+  border-right: none;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.chat-workspace.is-side-collapsed {
+  grid-template-columns: 260px minmax(0, 1fr) 0;
+}
+
+.chat-workspace.is-sidebar-collapsed.is-side-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr) 0;
+}
+
+.chat-workspace.is-side-collapsed .side-pane {
+  overflow: hidden;
+  border-left: none;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sidebar-scope {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.scope-label {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.scope-select {
+  width: 100%;
+}
+
+.paper-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.paper-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.paper-count {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.paper-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 150px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.paper-item {
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+
+.paper-item:hover {
+  background-color: var(--color-bg-page);
+}
+
+.paper-item.is-active {
+  color: var(--color-primary);
+  background-color: var(--color-bg-page);
+  border-color: var(--color-primary);
 }
 
 .conversation-pane {
@@ -1710,12 +2276,77 @@ onMounted(async () => {
   border-bottom: 1px solid var(--color-border);
 }
 
+.chat-header-title {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.chat-title-block {
+  min-width: 0;
+}
+
+.header-icon-button,
+.header-close-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: var(--font-size-lg);
+  line-height: 1;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  background: none;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.header-icon-button:hover,
+.header-close-button:hover {
+  color: var(--color-text-primary);
+  border-color: var(--color-border-strong);
+}
+
 .chat-header-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-2);
+}
+
+.selection-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  margin-bottom: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  cursor: pointer;
+  background-color: var(--color-bg-page);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.selection-chip-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selection-chip-hint {
+  flex: none;
+  font-size: var(--font-size-xs);
+  color: var(--color-primary);
 }
 
 .usage-badge {
@@ -1880,11 +2511,22 @@ onMounted(async () => {
 }
 
 @media (max-width: 1080px) {
-  .chat-workspace {
-    grid-template-columns: 200px minmax(0, 1fr);
+  .chat-workspace:not(.is-drawer) {
+    grid-template-columns: 210px minmax(0, 1fr);
   }
 
-  .side-pane {
+  .chat-workspace:not(.is-drawer) .side-pane {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .chat-workspace.is-window {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chat-workspace.is-window .conversation-pane,
+  .chat-workspace.is-window .side-pane {
     display: none;
   }
 }

@@ -2,6 +2,10 @@
 export interface ConversationItem {
   id: number
   projectId: number | null
+  /** 会话绑定的论文；null 表示非论文会话 */
+  paperId: number | null
+  /** 论文标题，便于侧栏展示；无绑定或论文不可读时为空 */
+  paperTitle?: string | null
   /** 会话锁定模型；null 表示未锁定 */
   modelProfileId: number | null
   /** 解析后的有效模型；null 表示平台默认 */
@@ -97,6 +101,13 @@ export type MessageStatus =
   | 'FAILED'
   | 'SUPERSEDED'
 
+/** 用户消息附带的选区上下文 */
+export interface SelectionContext {
+  text: string
+  pageFrom: number | null
+  pageTo: number | null
+}
+
 /** 会话消息，ASSISTANT 消息带 agentRunId 与已校验引用 */
 export interface ChatMessage {
   id: number
@@ -109,6 +120,23 @@ export interface ChatMessage {
   modelName: string | null
   createdAt: string
   citations: CitationItem[]
+  /** 用户消息的选区上下文；历史消息可能为空 */
+  context?: SelectionContext | null
+}
+
+/** 最近活跃会话（用于科研助手自动恢复） */
+export interface RecentConversation {
+  conversationId: number
+  projectId: number | null
+  paperId: number | null
+  paperTitle: string | null
+}
+
+/** 阅读器本地历史迁移结果 */
+export interface ImportReaderHistoryResult {
+  conversationId: number
+  importedCount: number
+  existing: boolean
 }
 
 export interface SendMessageResult {

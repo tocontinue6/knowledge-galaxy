@@ -21,6 +21,8 @@ public class ToolContext {
 
     private final Long runId;
     private final Long projectId;
+    /** 独立论文会话（未归属项目）时绑定的文献编号，用于放开单篇文献工具访问 */
+    private final Long paperId;
     private final Long userId;
     private final String roleCode;
     private final String query;
@@ -32,8 +34,14 @@ public class ToolContext {
     private boolean toolBudgetExhausted;
 
     public ToolContext(Long runId, Long projectId, Long userId, String roleCode, String query) {
+        this(runId, projectId, null, userId, roleCode, query);
+    }
+
+    public ToolContext(Long runId, Long projectId, Long paperId, Long userId, String roleCode,
+                       String query) {
         this.runId = runId;
         this.projectId = projectId;
+        this.paperId = paperId;
         this.userId = userId;
         this.roleCode = roleCode;
         this.query = query;
@@ -45,6 +53,10 @@ public class ToolContext {
 
     public Long getProjectId() {
         return projectId;
+    }
+
+    public Long getPaperId() {
+        return paperId;
     }
 
     public Long getUserId() {

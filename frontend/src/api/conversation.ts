@@ -4,12 +4,22 @@ import type { KnowledgeItem } from '@/types/knowledge'
 import type {
   ChatMessage,
   ConversationItem,
+  ImportReaderHistoryResult,
+  RecentConversation,
   RegenerateResult,
+  SelectionContext,
   SendMessageResult,
 } from '@/types/assistant'
 
+/** 会话列表范围：GENERAL 通用对话，UNASSIGNED_PAPER 未归属项目论文 */
+export type ConversationScope = 'GENERAL' | 'UNASSIGNED_PAPER'
+
 export interface ConversationQuery {
   projectId?: number
+  /** 按论文精确过滤 */
+  paperId?: number
+  /** 会话范围过滤：通用对话 / 未归属项目论文 */
+  scope?: ConversationScope
   /** 按标题模糊搜索 */
   keyword?: string
   /** 仅返回收藏会话 */
@@ -29,6 +39,12 @@ export function fetchConversations(query: ConversationQuery): Promise<PageResult
   if (query.projectId) {
     params.projectId = query.projectId
   }
+  if (query.paperId) {
+    params.paperId = query.paperId
+  }
+  if (query.scope) {
+    params.scope = query.scope
+  }
   if (query.keyword) {
     params.keyword = query.keyword
   }
@@ -41,14 +57,39 @@ export function fetchConversations(query: ConversationQuery): Promise<PageResult
   return http.get<PageResult<ConversationItem>>('/v1/conversations', params)
 }
 
+/** 最近活跃会话：优先带论文的会话，否则最近通用会话 */
+export function fetchRecentConversation(): Promise<RecentConversation | null> {
+  return http.get<RecentConversation | null>('/v1/conversations/recent')
+}
+
+export interface ImportReaderHistoryPayload {
+  paperId: number
+  projectId?: number | null
+  sourceKey: string
+  title?: string
+  messages: Array<{
+    role: 'USER' | 'ASSISTANT'
+    content: string
+    context?: SelectionContext | null
+  }>
+}
+
+/** 阅读器本地历史迁移：按 sourceKey 幂等 */
+export function importReaderHistory(
+  payload: ImportReaderHistoryPayload,
+): Promise<ImportReaderHistoryResult> {
+  return http.post<ImportReaderHistoryResult>('/v1/conversations/import-reader-history', payload)
+}
+
 /** 当前用户使用过的会话分类（去重，最多 50 个） */
 export function fetchConversationCategories(): Promise<string[]> {
   return http.get<string[]>('/v1/conversations/categories')
 }
 
-/** 新建会话；projectId 为空表示通用助手（无检索证据） */
+/** 新建会话；projectId/paperId 为空表示通用对话或独立论文会话 */
 export function createConversation(payload: {
   projectId?: number | null
+  paperId?: number | null
   title?: string
   category?: string | null
 }): Promise<ConversationItem> {
@@ -109,15 +150,23 @@ export function lockConversationModel(
   })
 }
 
-/** 发送消息：立即返回 runId，正文通过 SSE 订阅；modelProfileId 为空表示平台默认模型 */
+/** 发送消息：立即返回 runId，正文通过 SSE 订阅；带 selection 时走选区提问链路 */
 export function sendMessage(
   conversationId: number,
   content: string,
   modelProfileId?: number | null,
+  selection?: SelectionContext | null,
 ): Promise<SendMessageResult> {
-  const payload: { content: string; modelProfileId?: number } = { content }
+  const payload: {
+    content: string
+    modelProfileId?: number
+    selection?: SelectionContext
+  } = { content }
   if (modelProfileId) {
     payload.modelProfileId = modelProfileId
+  }
+  if (selection && selection.text.trim()) {
+    payload.selection = selection
   }
   return http.post<SendMessageResult>(`/v1/conversations/${conversationId}/messages`, payload)
 }

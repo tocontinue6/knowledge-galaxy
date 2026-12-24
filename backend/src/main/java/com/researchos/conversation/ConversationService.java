@@ -8,17 +8,25 @@ import com.researchos.citation.CitationService;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.PageResult;
 import com.researchos.common.result.ResultCode;
+import com.researchos.common.util.JsonUtils;
 import com.researchos.conversation.dto.ConversationResponse;
 import com.researchos.conversation.dto.CreateConversationRequest;
+import com.researchos.conversation.dto.ImportReaderHistoryRequest;
+import com.researchos.conversation.dto.ImportReaderHistoryResponse;
 import com.researchos.conversation.dto.MessageResponse;
+import com.researchos.conversation.dto.RecentConversationResponse;
+import com.researchos.conversation.dto.SelectionContext;
 import com.researchos.conversation.dto.UpdateConversationRequest;
 import com.researchos.conversation.mapper.ConversationMapper;
 import com.researchos.conversation.mapper.MessageMapper;
+import com.researchos.literature.PaperService;
 import com.researchos.model.EffectiveModelResolver;
 import com.researchos.model.ModelProfileService;
 import com.researchos.project.ProjectAccessGuard;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,13 +34,16 @@ import java.util.Objects;
 
 /**
  * 会话与消息的读取用例。权限规则：
- * 会话只对创建者本人可见；绑定项目的会话额外校验项目归属，防止项目权限被移除后仍可读旧内容。
+ * 会话只对创建者本人可见；绑定项目的会话额外校验项目归属，绑定论文的会话额外校验论文可访问。
  */
 @Service
 public class ConversationService {
 
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_CATEGORY_SIZE = 50;
+    private static final int RECENT_SCAN_LIMIT = 20;
+    private static final int MAX_SELECTION_CHARS = 4000;
+    private static final int TITLE_MAX_CHARS = 30;
 
     private final ConversationMapper conversationMapper;
     private final MessageMapper messageMapper;
@@ -41,11 +52,12 @@ public class ConversationService {
     private final AuditService auditService;
     private final EffectiveModelResolver modelResolver;
     private final ModelProfileService modelProfileService;
+    private final PaperService paperService;
 
     public ConversationService(ConversationMapper conversationMapper, MessageMapper messageMapper,
                                CitationService citationService, ProjectAccessGuard accessGuard,
                                AuditService auditService, EffectiveModelResolver modelResolver,
-                               ModelProfileService modelProfileService) {
+                               ModelProfileService modelProfileService, PaperService paperService) {
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
         this.citationService = citationService;
@@ -53,34 +65,45 @@ public class ConversationService {
         this.auditService = auditService;
         this.modelResolver = modelResolver;
         this.modelProfileService = modelProfileService;
+        this.paperService = paperService;
     }
 
     /**
      * 列表排序固定为：置顶优先 → 最近消息时间 → 编号倒序。
-     * keyword 只匹配标题，favoriteOnly 仅返回收藏，category 精确匹配。
+     * projectId / paperId 精确过滤；scope=GENERAL 仅通用对话，scope=UNASSIGNED_PAPER 仅未归属项目论文。
      */
-    public PageResult<ConversationResponse> list(Long userId, String roleCode, Long projectId,
-                                                 String keyword, Boolean favoriteOnly, String category,
-                                                 int pageNum, int pageSize) {
+    public PageResult<ConversationResponse> list(Long userId, String roleCode, Long projectId, Long paperId,
+                                                 String scope, String keyword, Boolean favoriteOnly,
+                                                 String category, int pageNum, int pageSize) {
         if (projectId != null) {
             accessGuard.require(projectId, userId, roleCode);
         }
+        if (paperId != null) {
+            paperService.requireAccessible(paperId, userId, roleCode);
+        }
+        String safeScope = normalizeScope(scope);
         int safePageNum = Math.max(pageNum, 1);
         int safePageSize = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
         String safeKeyword = trimToNull(keyword);
         String safeCategory = trimToNull(category);
         boolean onlyFavorite = Boolean.TRUE.equals(favoriteOnly);
-        Page<Conversation> page = conversationMapper.selectPage(new Page<>(safePageNum, safePageSize),
-                new LambdaQueryWrapper<Conversation>()
-                        .eq(Conversation::getUserId, userId)
-                        .eq(Conversation::getDeleted, 0L)
-                        .eq(projectId != null, Conversation::getProjectId, projectId)
-                        .like(safeKeyword != null, Conversation::getTitle, safeKeyword)
-                        .eq(onlyFavorite, Conversation::getIsFavorite, 1)
-                        .eq(safeCategory != null, Conversation::getCategory, safeCategory)
-                        .orderByDesc(Conversation::getIsPinned)
-                        .orderByDesc(Conversation::getLastMessageAt)
-                        .orderByDesc(Conversation::getId));
+        LambdaQueryWrapper<Conversation> wrapper = new LambdaQueryWrapper<Conversation>()
+                .eq(Conversation::getUserId, userId)
+                .eq(Conversation::getDeleted, 0L)
+                .eq(projectId != null, Conversation::getProjectId, projectId)
+                .eq(paperId != null, Conversation::getPaperId, paperId)
+                .like(safeKeyword != null, Conversation::getTitle, safeKeyword)
+                .eq(onlyFavorite, Conversation::getIsFavorite, 1)
+                .eq(safeCategory != null, Conversation::getCategory, safeCategory)
+                .orderByDesc(Conversation::getIsPinned)
+                .orderByDesc(Conversation::getLastMessageAt)
+                .orderByDesc(Conversation::getId);
+        if ("GENERAL".equals(safeScope)) {
+            wrapper.isNull(Conversation::getProjectId).isNull(Conversation::getPaperId);
+        } else if ("UNASSIGNED_PAPER".equals(safeScope)) {
+            wrapper.isNull(Conversation::getProjectId).isNotNull(Conversation::getPaperId);
+        }
+        Page<Conversation> page = conversationMapper.selectPage(new Page<>(safePageNum, safePageSize), wrapper);
         List<ConversationResponse> records = page.getRecords().stream()
                 .map(conversation -> toResponse(conversation, userId)).toList();
         return new PageResult<>(records, page.getTotal(), safePageNum, safePageSize);
@@ -106,12 +129,11 @@ public class ConversationService {
     }
 
     public ConversationResponse create(Long userId, String roleCode, CreateConversationRequest request) {
-        if (request.projectId() != null) {
-            accessGuard.require(request.projectId(), userId, roleCode);
-        }
+        validateBinding(request.projectId(), request.paperId(), userId, roleCode);
         Conversation conversation = new Conversation();
         conversation.setUserId(userId);
         conversation.setProjectId(request.projectId());
+        conversation.setPaperId(request.paperId());
         conversation.setTitle(request.title() == null || request.title().isBlank() ? "新会话" : request.title().trim());
         conversation.setCategory(trimToNull(request.category()));
         conversation.setMessageCount(0);
@@ -120,6 +142,7 @@ public class ConversationService {
         conversationMapper.insert(conversation);
         Map<String, Object> detail = new HashMap<>();
         detail.put("projectId", request.projectId());
+        detail.put("paperId", request.paperId());
         detail.put("category", conversation.getCategory());
         auditService.record(userId, "CONVERSATION_CREATE", "CONVERSATION", conversation.getId(), detail);
         return toResponse(conversationMapper.selectById(conversation.getId()), userId);
@@ -127,6 +150,100 @@ public class ConversationService {
 
     public ConversationResponse get(Long conversationId, Long userId, String roleCode) {
         return toResponse(requireOwned(conversationId, userId, roleCode), userId);
+    }
+
+    /**
+     * 最近活跃会话：优先带论文的会话（按最近消息时间倒序），没有时回落最近通用会话。
+     */
+    public RecentConversationResponse recent(Long userId, String roleCode) {
+        List<Conversation> paperConversations = conversationMapper.selectList(
+                new LambdaQueryWrapper<Conversation>()
+                        .eq(Conversation::getUserId, userId)
+                        .eq(Conversation::getDeleted, 0L)
+                        .isNotNull(Conversation::getPaperId)
+                        .orderByDesc(Conversation::getLastMessageAt)
+                        .orderByDesc(Conversation::getCreatedAt)
+                        .orderByDesc(Conversation::getId)
+                        .last("LIMIT " + RECENT_SCAN_LIMIT));
+        for (Conversation conversation : paperConversations) {
+            if (canAccess(conversation, userId, roleCode)) {
+                return toRecentResponse(conversation);
+            }
+        }
+        List<Conversation> generalConversations = conversationMapper.selectList(
+                new LambdaQueryWrapper<Conversation>()
+                        .eq(Conversation::getUserId, userId)
+                        .eq(Conversation::getDeleted, 0L)
+                        .isNull(Conversation::getProjectId)
+                        .isNull(Conversation::getPaperId)
+                        .orderByDesc(Conversation::getLastMessageAt)
+                        .orderByDesc(Conversation::getCreatedAt)
+                        .orderByDesc(Conversation::getId)
+                        .last("LIMIT " + RECENT_SCAN_LIMIT));
+        for (Conversation conversation : generalConversations) {
+            if (canAccess(conversation, userId, roleCode)) {
+                return toRecentResponse(conversation);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 阅读器本地历史迁移：按 user_id + sourceKey 幂等，不重新调用模型、不产生用量。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ImportReaderHistoryResponse importReaderHistory(Long userId, String roleCode,
+                                                           ImportReaderHistoryRequest request) {
+        if (request.paperId() == null) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "缺少论文编号");
+        }
+        validateBinding(request.projectId(), request.paperId(), userId, roleCode);
+        String sourceKey = request.sourceKey().trim();
+        Conversation existing = conversationMapper.selectOne(new LambdaQueryWrapper<Conversation>()
+                .eq(Conversation::getUserId, userId)
+                .eq(Conversation::getSourceKey, sourceKey)
+                .eq(Conversation::getDeleted, 0L)
+                .last("LIMIT 1"));
+        if (existing != null) {
+            return new ImportReaderHistoryResponse(existing.getId(), 0, true);
+        }
+        List<ImportReaderHistoryRequest.ImportMessage> messages = request.messages();
+        LocalDateTime now = LocalDateTime.now();
+        Conversation conversation = new Conversation();
+        conversation.setUserId(userId);
+        conversation.setProjectId(request.projectId());
+        conversation.setPaperId(request.paperId());
+        conversation.setSourceKey(sourceKey);
+        conversation.setTitle(resolveImportTitle(request, messages));
+        conversation.setMessageCount(messages.size());
+        conversation.setLastMessageAt(now);
+        conversation.setCreatedBy(userId);
+        conversation.setUpdatedBy(userId);
+        conversationMapper.insert(conversation);
+
+        int imported = 0;
+        for (ImportReaderHistoryRequest.ImportMessage item : messages) {
+            String role = item.role() == null ? "" : item.role().trim().toUpperCase();
+            if (!"USER".equals(role) && !"ASSISTANT".equals(role)) {
+                throw new BusinessException(ResultCode.PARAM_INVALID, "历史消息角色仅支持 USER / ASSISTANT");
+            }
+            String content = item.content() == null ? "" : item.content().trim();
+            if (content.isEmpty()) {
+                throw new BusinessException(ResultCode.PARAM_INVALID, "历史消息内容不能为空");
+            }
+            SelectionContext context = "USER".equals(role) ? normalizeSelection(item.context()) : null;
+            Message message = new Message();
+            message.setConversationId(conversation.getId());
+            message.setRole(role);
+            message.setContent(content);
+            message.setStatus("COMPLETED");
+            message.setContextJson(context == null ? null : JsonUtils.toJson(context));
+            messageMapper.insert(message);
+            imported++;
+        }
+        auditService.record(userId, "CONVERSATION_IMPORT_READER", "CONVERSATION", conversation.getId(),
+                Map.of("paperId", request.paperId(), "imported", imported));
+        return new ImportReaderHistoryResponse(conversation.getId(), imported, false);
     }
 
     /**
@@ -213,7 +330,7 @@ public class ConversationService {
     }
 
     /**
-     * 消息按时间正序返回；ASSISTANT 消息附带通过校验的引用。
+     * 消息按时间正序返回；ASSISTANT 消息附带通过校验的引用，USER 消息附带选区上下文。
      */
     public PageResult<MessageResponse> messages(Long conversationId, Long userId, String roleCode,
                                                 int pageNum, int pageSize) {
@@ -240,25 +357,106 @@ public class ConversationService {
         if (conversation.getProjectId() != null) {
             accessGuard.require(conversation.getProjectId(), userId, roleCode);
         }
+        if (conversation.getPaperId() != null) {
+            paperService.requireAccessible(conversation.getPaperId(), userId, roleCode);
+        }
         return conversation;
     }
 
     public MessageResponse toMessageResponse(Message message) {
+        SelectionContext context = JsonUtils.fromJson(message.getContextJson(), SelectionContext.class);
         return new MessageResponse(message.getId(), message.getConversationId(), message.getAgentRunId(),
                 message.getParentMessageId(), message.getRole(), message.getContent(), message.getStatus(),
                 message.getModelName(), message.getCreatedAt(),
                 "ASSISTANT".equals(message.getRole())
-                        ? citationService.listByMessage(message.getId()) : List.of());
+                        ? citationService.listByMessage(message.getId()) : List.of(),
+                context);
+    }
+
+    private void validateBinding(Long projectId, Long paperId, Long userId, String roleCode) {
+        if (paperId != null) {
+            if (projectId != null) {
+                paperService.requireAccessibleInProject(projectId, paperId, userId, roleCode);
+            } else {
+                paperService.requireAccessible(paperId, userId, roleCode);
+            }
+        } else if (projectId != null) {
+            accessGuard.require(projectId, userId, roleCode);
+        }
+    }
+
+    private boolean canAccess(Conversation conversation, Long userId, String roleCode) {
+        try {
+            requireOwned(conversation.getId(), userId, roleCode);
+            return true;
+        } catch (BusinessException ex) {
+            return false;
+        }
+    }
+
+    private RecentConversationResponse toRecentResponse(Conversation conversation) {
+        return new RecentConversationResponse(conversation.getId(), conversation.getProjectId(),
+                conversation.getPaperId(), paperService.titleOf(conversation.getPaperId()));
+    }
+
+    private SelectionContext normalizeSelection(SelectionContext context) {
+        if (context == null) {
+            return null;
+        }
+        String text = context.text() == null ? "" : context.text().trim();
+        if (text.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "选区文本不能为空");
+        }
+        if (text.length() > MAX_SELECTION_CHARS) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "选区文本不能超过 4000 个字符");
+        }
+        Integer pageFrom = context.pageFrom() == null || context.pageFrom() < 1 ? null : context.pageFrom();
+        Integer pageTo = context.pageTo() == null ? pageFrom : context.pageTo();
+        if (pageTo != null && pageFrom != null && pageTo < pageFrom) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "选区结束页不能小于起始页");
+        }
+        return new SelectionContext(text, pageFrom, pageTo);
+    }
+
+    private String resolveImportTitle(ImportReaderHistoryRequest request,
+                                      List<ImportReaderHistoryRequest.ImportMessage> messages) {
+        if (request.title() != null && !request.title().isBlank()) {
+            return truncate(request.title().trim());
+        }
+        for (ImportReaderHistoryRequest.ImportMessage item : messages) {
+            if ("USER".equalsIgnoreCase(item.role()) && item.content() != null && !item.content().isBlank()) {
+                return truncate(item.content().trim());
+            }
+        }
+        return "论文阅读对话";
+    }
+
+    private String truncate(String text) {
+        String flat = text.replaceAll("\\s+", " ").trim();
+        return flat.length() > TITLE_MAX_CHARS ? flat.substring(0, TITLE_MAX_CHARS) : flat;
     }
 
     private ConversationResponse toResponse(Conversation conversation, Long userId) {
         Long effective = modelResolver.resolveEffectiveProfileId(userId,
                 conversation.getModelProfileId(), conversation.getProjectId());
         return new ConversationResponse(conversation.getId(), conversation.getProjectId(),
+                conversation.getPaperId(), paperService.titleOf(conversation.getPaperId()),
                 conversation.getModelProfileId(), effective, conversation.getTitle(),
                 conversation.getMessageCount(), conversation.getLastMessageAt(),
                 conversation.getCreatedAt(), conversation.getIsPinned(),
                 conversation.getIsFavorite(), conversation.getCategory());
+    }
+
+    private String normalizeScope(String scope) {
+        String value = trimToNull(scope);
+        if (value == null) {
+            return null;
+        }
+        String upper = value.toUpperCase();
+        if (!"GENERAL".equals(upper) && !"UNASSIGNED_PAPER".equals(upper)) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "scope 仅支持 GENERAL / UNASSIGNED_PAPER");
+        }
+        return upper;
     }
 
     private String trimToNull(String value) {

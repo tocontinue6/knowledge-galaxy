@@ -46,6 +46,27 @@ public class KeywordStore {
         return hits;
     }
 
+    /** 单篇文献关键词召回：调用方已校验论文访问权限，仅按 paper_id 检索 */
+    public List<ChunkHit> searchByPaper(Long paperId, String query, int limit) {
+        String keyword = query == null ? "" : query.trim();
+        if (keyword.isEmpty() || limit <= 0) {
+            return List.of();
+        }
+        List<ChunkHit> hits = retrievalMapper.fulltextSearchByPaper(paperId, keyword, limit);
+        if (!hits.isEmpty()) {
+            normalize(hits);
+        }
+        return hits;
+    }
+
+    /** 单篇文献顺序分块：关键词无命中时作为兜底，保证选区提问有可引用原文 */
+    public List<ChunkHit> chunksByPaper(Long paperId, int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        return retrievalMapper.selectChunksByPaper(paperId, limit);
+    }
+
     private void normalize(List<ChunkHit> hits) {
         double max = hits.stream()
                 .mapToDouble(hit -> hit.getScore() == null ? 0 : hit.getScore())

@@ -17,6 +17,10 @@ public class Conversation {
     private Long id;
     private Long userId;
     private Long projectId;
+    /** 绑定论文：NULL 表示非论文会话 */
+    private Long paperId;
+    /** 外部来源幂等键，例如阅读器本地历史迁移 */
+    private String sourceKey;
     /** 会话锁定模型：NULL 表示未锁定，由统一解析器优先使用 */
     private Long modelProfileId;
     private String title;
@@ -57,6 +61,22 @@ public class Conversation {
 
     public void setProjectId(Long projectId) {
         this.projectId = projectId;
+    }
+
+    public Long getPaperId() {
+        return paperId;
+    }
+
+    public void setPaperId(Long paperId) {
+        this.paperId = paperId;
+    }
+
+    public String getSourceKey() {
+        return sourceKey;
+    }
+
+    public void setSourceKey(String sourceKey) {
+        this.sourceKey = sourceKey;
     }
 
     public Long getModelProfileId() {

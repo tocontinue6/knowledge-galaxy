@@ -91,6 +91,33 @@ public interface RetrievalMapper {
     List<PaperChunk> selectChunksForEmbedding(@Param("projectId") Long projectId,
                                               @Param("paperId") Long paperId);
 
+    /**
+     * 独立论文会话（未归属项目）的单篇分块召回：仅允许按会话绑定的论文编号检索，
+     * 调用方必须先完成论文访问校验，不用于项目范围检索。
+     */
+    @Select("""
+            SELECT c.id AS chunk_id, c.paper_id, c.page_number, c.section_title, c.chunk_text,
+                   MATCH(c.chunk_text) AGAINST(#{query} IN NATURAL LANGUAGE MODE) AS score
+            FROM biz_paper_chunk c
+            WHERE c.paper_id = #{paperId} AND c.deleted = 0
+              AND MATCH(c.chunk_text) AGAINST(#{query} IN NATURAL LANGUAGE MODE) > 0
+            ORDER BY score DESC
+            LIMIT #{limit}
+            """)
+    List<ChunkHit> fulltextSearchByPaper(@Param("paperId") Long paperId,
+                                         @Param("query") String query,
+                                         @Param("limit") int limit);
+
+    @Select("""
+            SELECT c.id AS chunk_id, c.paper_id, c.page_number, c.section_title, c.chunk_text
+            FROM biz_paper_chunk c
+            WHERE c.paper_id = #{paperId} AND c.deleted = 0
+            ORDER BY c.chunk_index
+            LIMIT #{limit}
+            """)
+    List<ChunkHit> selectChunksByPaper(@Param("paperId") Long paperId,
+                                       @Param("limit") int limit);
+
     @Select("SELECT paper_id FROM biz_project_paper WHERE project_id = #{projectId} AND deleted = 0")
     List<Long> selectPaperIds(@Param("projectId") Long projectId);
 

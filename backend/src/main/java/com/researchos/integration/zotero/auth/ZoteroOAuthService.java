@@ -89,7 +89,7 @@ public class ZoteroOAuthService {
         }
         ZoteroWebApiClient.AccessToken accessToken =
                 webApiClient.exchangeAccessToken(requestToken, requestSecret, oauthVerifier);
-        ZoteroWebApiClient.ZoteroKeyInfo keyInfo = resolveKeyInfo(accessToken);
+        ZoteroWebApiClient.ZoteroKeyInfo keyInfo = resolveKeyInfo(accessToken, scene);
         Long userId = numberValue(payload.get("userId"));
         Long reconnectId = numberValue(payload.get("reconnectId"));
         return new CallbackOutcome(scene, userId, reconnectId, keyInfo,
@@ -107,10 +107,16 @@ public class ZoteroOAuthService {
     }
 
     /**
-     * 读取 Zotero 用户信息：OAuth 访问令牌的 tokenSecret 即 API Key；
-     * identity=1 授权不创建 API Key，此时回退使用访问令牌响应中的 userID/username。
+     * 读取 Zotero 用户信息：连接授权创建 API Key，需要查询权限范围；
+     * identity=1 登录/绑定不创建 API Key，直接使用访问令牌响应中的 userID/username，
+     * 避免额外访问 api.zotero.org 导致登录变慢或超时。
      */
-    private ZoteroWebApiClient.ZoteroKeyInfo resolveKeyInfo(ZoteroWebApiClient.AccessToken accessToken) {
+    private ZoteroWebApiClient.ZoteroKeyInfo resolveKeyInfo(ZoteroWebApiClient.AccessToken accessToken,
+                                                            String scene) {
+        if (!SCENE_CONNECT.equals(scene) && accessToken.userId() != null && !accessToken.userId().isBlank()) {
+            return new ZoteroWebApiClient.ZoteroKeyInfo(accessToken.userId(), accessToken.username(),
+                    false, false, false, "identity");
+        }
         try {
             return webApiClient.fetchCurrentKeyByApiKey(accessToken.secret());
         } catch (BusinessException ex) {

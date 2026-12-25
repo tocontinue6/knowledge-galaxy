@@ -11,6 +11,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import ProjectFormDialog from './components/ProjectFormDialog.vue'
+import ZoteroSyncDialog from '@/components/import/ZoteroSyncDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -28,6 +29,8 @@ const keyword = ref('')
 const statusFilter = ref<ProjectStatus | ''>(resolveInitialStatus())
 const dialogVisible = ref(false)
 const editingProject = ref<Project | null>(null)
+const zoteroSyncVisible = ref(false)
+const zoteroSyncProjectId = ref(0)
 
 const { pageNum, pageSize, total, applyPage } = usePagination()
 
@@ -122,6 +125,9 @@ function openProject(project: Project): void {
 function handleRowCommand(command: unknown, project: Project): void {
   if (command === 'edit') {
     openEdit(project)
+  } else if (command === 'sync-zotero') {
+    zoteroSyncProjectId.value = project.id
+    zoteroSyncVisible.value = true
   } else if (command === 'archive') {
     void handleArchive(project)
   } else if (command === 'delete') {
@@ -239,6 +245,9 @@ async function handleDelete(project: Project): Promise<void> {
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                      <el-dropdown-item command="sync-zotero" data-feature="project.list.sync-zotero">
+                        同步资料库
+                      </el-dropdown-item>
                       <el-dropdown-item v-if="row.status === 'ACTIVE'" command="archive">
                         归档
                       </el-dropdown-item>
@@ -271,6 +280,12 @@ async function handleDelete(project: Project): Promise<void> {
       :project="editingProject"
       @saved="loadProjects"
       @conflict="handleConflict"
+    />
+
+    <ZoteroSyncDialog
+      v-model:visible="zoteroSyncVisible"
+      :project-id="zoteroSyncProjectId"
+      @synced="loadProjects"
     />
   </section>
 </template>

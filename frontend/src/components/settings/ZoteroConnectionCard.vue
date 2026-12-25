@@ -120,8 +120,8 @@ function stopSyncPoll(): void {
   }
 }
 
-/** 同步为异步任务：轮询连接列表直到该连接同步状态离开 RUNNING 或超时 */
-function pollSync(integrationId: number, deadline: number): void {
+/** 同步为异步任务：轮询连接列表直到本次同步刷新了 lastSyncAt 或状态变为失败 */
+function pollSync(integrationId: number, previousSyncAt: string | null, deadline: number): void {
   stopSyncPoll()
   syncPollTimer = window.setTimeout(async () => {
     try {
@@ -130,7 +130,9 @@ function pollSync(integrationId: number, deadline: number): void {
       devApiKeyEnabled.value = result.devApiKeyEnabled
       const current = result.connections.find((item) => item.id === integrationId)
       const status = current?.lastSyncStatus
-      if (status === 'SYNCED') {
+      const syncAtChanged =
+        Boolean(current?.lastSyncAt) && current?.lastSyncAt !== previousSyncAt
+      if (status === 'SYNCED' && syncAtChanged) {
         syncingId.value = null
         ElMessage.success(current?.lastSyncMessage || '同步完成')
         return
@@ -145,7 +147,7 @@ function pollSync(integrationId: number, deadline: number): void {
         ElMessage.info('同步仍在进行，可稍后点击刷新查看结果')
         return
       }
-      pollSync(integrationId, deadline)
+      pollSync(integrationId, previousSyncAt, deadline)
     } catch {
       syncingId.value = null
     }
@@ -156,11 +158,12 @@ async function handleSync(item: ZoteroConnection): Promise<void> {
   if (syncingId.value || busyAction.value) {
     return
   }
+  const previousSyncAt = item.lastSyncAt
   syncingId.value = item.id
   try {
     await syncZoteroConnection(item.id)
     ElMessage.success('同步任务已创建')
-    pollSync(item.id, Date.now() + 60000)
+    pollSync(item.id, previousSyncAt, Date.now() + 60000)
   } catch (err) {
     syncingId.value = null
     ElMessage.error(resolveError(err, '发起同步失败，请稍后重试'))

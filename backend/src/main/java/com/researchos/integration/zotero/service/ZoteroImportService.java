@@ -31,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,8 +46,9 @@ public class ZoteroImportService {
     private static final Logger log = LoggerFactory.getLogger(ZoteroImportService.class);
     private static final String SCOPE_ALL = "ALL";
     private static final String SCOPE_COLLECTION = "COLLECTION";
+    private static final String SCOPE_COLLECTIONS = "COLLECTIONS";
     private static final String SCOPE_ITEMS = "ITEMS";
-    private static final Set<String> SCOPES = Set.of(SCOPE_ALL, SCOPE_COLLECTION, SCOPE_ITEMS);
+    private static final Set<String> SCOPES = Set.of(SCOPE_ALL, SCOPE_COLLECTION, SCOPE_COLLECTIONS, SCOPE_ITEMS);
     private static final Set<String> ACTIVE_JOB_STATUS = Set.of("PENDING", "RUNNING");
     private static final int FETCH_PAGE_SIZE = 100;
     private static final int MAX_FETCH_PAGES = 20;
@@ -95,6 +97,10 @@ public class ZoteroImportService {
                 && (request.collectionKey() == null || request.collectionKey().isBlank())) {
             throw new BusinessException(ResultCode.PARAM_INVALID, "按分类导入时必须指定 collectionKey");
         }
+        List<String> collectionKeys = normalizeCollectionKeys(request.collectionKeys());
+        if (SCOPE_COLLECTIONS.equals(scopeType) && collectionKeys.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "按多个分类同步时必须至少选择一个文件夹");
+        }
         if (SCOPE_ITEMS.equals(scopeType)
                 && (request.itemKeys() == null || request.itemKeys().isEmpty())) {
             throw new BusinessException(ResultCode.PARAM_INVALID, "按条目导入时必须至少选择一个条目");
@@ -111,6 +117,9 @@ public class ZoteroImportService {
         Map<String, Object> scope = new LinkedHashMap<>();
         if (request.collectionKey() != null && !request.collectionKey().isBlank()) {
             scope.put("collectionKey", request.collectionKey().trim());
+        }
+        if (!collectionKeys.isEmpty()) {
+            scope.put("collectionKeys", collectionKeys);
         }
         scope.put("itemKeys", request.itemKeys() == null ? List.of() : request.itemKeys());
         scope.put("includeAnnotations", request.includeAnnotations() == null || request.includeAnnotations());
@@ -275,6 +284,7 @@ public class ZoteroImportService {
         final List<String> itemKeys = toStringList(scope.get("itemKeys"));
         final String collectionKey = scope.get("collectionKey") == null
                 ? null : String.valueOf(scope.get("collectionKey"));
+        final List<String> collectionKeys = toStringList(scope.get("collectionKeys"));
 
         ZoteroConnectionContext context;
         try {
@@ -319,7 +329,7 @@ public class ZoteroImportService {
                 }
             } else {
                 List<FetchedItem> fetched = collectFetched(context, libraryType, libraryId, scopeType,
-                        collectionKey, itemKeys);
+                        collectionKey, collectionKeys, itemKeys);
                 for (FetchedItem entry : fetched) {
                     ZoteroImportItem item = new ZoteroImportItem();
                     item.setJobId(jobId);
@@ -386,10 +396,10 @@ public class ZoteroImportService {
         }
     }
 
-    /** 按范围拉取条目：ALL / COLLECTION 分页循环（上限 20 页），ITEMS 逐条获取并记录失败 */
+    /** 按范围拉取条目：ALL / COLLECTION / COLLECTIONS 分页循环（单集合上限 20 页），ITEMS 逐条获取并记录失败 */
     private List<FetchedItem> collectFetched(ZoteroConnectionContext context, String libraryType,
                                              String libraryId, String scopeType, String collectionKey,
-                                             List<String> itemKeys) {
+                                             List<String> collectionKeys, List<String> itemKeys) {
         List<FetchedItem> result = new ArrayList<>();
         if (SCOPE_ITEMS.equals(scopeType)) {
             for (String key : itemKeys) {
@@ -402,11 +412,31 @@ public class ZoteroImportService {
             }
             return result;
         }
-        String effectiveCollection = SCOPE_COLLECTION.equals(scopeType) ? collectionKey : null;
+        // 多文件夹按条目 key 去重，保持文件夹顺序与库内顺序，避免同一文献跨文件夹重复导入
+        Map<String, FetchedItem> unique = new LinkedHashMap<>();
+        if (SCOPE_COLLECTIONS.equals(scopeType)) {
+            for (String key : collectionKeys) {
+                for (FetchedItem item : fetchCollectionItems(context, libraryType, libraryId, key)) {
+                    unique.putIfAbsent(item.externalKey(), item);
+                }
+            }
+        } else {
+            String effectiveCollection = SCOPE_COLLECTION.equals(scopeType) ? collectionKey : null;
+            for (FetchedItem item : fetchCollectionItems(context, libraryType, libraryId, effectiveCollection)) {
+                unique.putIfAbsent(item.externalKey(), item);
+            }
+        }
+        return new ArrayList<>(unique.values());
+    }
+
+    /** 分页拉取单个文献库或文件夹下的顶层条目（上限 20 页） */
+    private List<FetchedItem> fetchCollectionItems(ZoteroConnectionContext context, String libraryType,
+                                                   String libraryId, String collectionKey) {
+        List<FetchedItem> result = new ArrayList<>();
         int remoteTotal = -1;
         for (int page = 1; page <= MAX_FETCH_PAGES; page++) {
             ZoteroProvider.ItemPage pageData = provider.getItems(context, libraryType, libraryId,
-                    effectiveCollection, page, FETCH_PAGE_SIZE);
+                    collectionKey, page, FETCH_PAGE_SIZE);
             if (page == 1) {
                 remoteTotal = pageData.total();
             }
@@ -424,6 +454,25 @@ public class ZoteroImportService {
             }
         }
         return result;
+    }
+
+    /** 多文件夹标识归一化：去空、校验格式、去重保序 */
+    private List<String> normalizeCollectionKeys(List<String> rawKeys) {
+        if (rawKeys == null || rawKeys.isEmpty()) {
+            return List.of();
+        }
+        LinkedHashSet<String> keys = new LinkedHashSet<>();
+        for (String raw : rawKeys) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String key = raw.trim();
+            if (!key.matches("[A-Za-z0-9_-]{1,64}")) {
+                throw new BusinessException(ResultCode.PARAM_INVALID, "Collection 标识不合法");
+            }
+            keys.add(key);
+        }
+        return new ArrayList<>(keys);
     }
 
     private void finishJob(Long jobId, TaskRecord task, int total, int processed,

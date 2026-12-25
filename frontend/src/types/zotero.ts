@@ -103,8 +103,8 @@ export interface ZoteroItemDetail {
   annotationCount: number
 }
 
-/** 导入范围：整个文献库 / 当前分类 / 勾选条目 */
-export type ZoteroImportScopeType = 'ALL' | 'COLLECTION' | 'ITEMS'
+/** 导入范围：整个文献库 / 当前分类 / 多选分类 / 勾选条目 */
+export type ZoteroImportScopeType = 'ALL' | 'COLLECTION' | 'COLLECTIONS' | 'ITEMS'
 
 /** 导入批次状态 */
 export type ZoteroImportJobStatus =
@@ -176,6 +176,7 @@ export interface ZoteroImportPayload {
   libraryId: string
   scopeType: ZoteroImportScopeType
   collectionKey?: string
+  collectionKeys?: string[]
   itemKeys?: string[]
   includeAnnotations?: boolean
   refreshMetadata?: boolean

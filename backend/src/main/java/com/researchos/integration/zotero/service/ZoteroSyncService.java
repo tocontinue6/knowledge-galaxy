@@ -107,8 +107,11 @@ public class ZoteroSyncService {
                     refreshed++;
                 }
             }
-            String message = String.format("同步完成：刷新 %d 条，跳过 %d 条，失败 %d 条",
-                    refreshed, skipped, failed);
+            // 连接级同步只刷新已导入条目；未映射的新增条目需在项目内选择资料库/文件夹后同步导入
+            String message = skipped > 0
+                    ? String.format("同步完成：刷新 %d 条，失败 %d 条；另有 %d 条未导入资源，请在项目中点击「同步资料库」选择导入",
+                            refreshed, failed, skipped)
+                    : String.format("同步完成：刷新 %d 条，失败 %d 条", refreshed, failed);
             if (failed > 0) {
                 // 存在失败条目：不推进游标，下次同步重试
                 connectionService.updateSyncState(integrationId, "FAILED", truncate(message, 480));

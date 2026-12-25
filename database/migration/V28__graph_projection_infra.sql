@@ -14,7 +14,7 @@ ALTER TABLE biz_knowledge_relation
 CREATE TABLE biz_graph_outbox (
     id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     event_id          VARCHAR(64)     NOT NULL COMMENT '全局唯一事件 ID',
-    project_id        BIGINT          NOT NULL,
+    project_id        BIGINT UNSIGNED NOT NULL,
     aggregate_type    VARCHAR(16)     NOT NULL COMMENT 'NODE / RELATION',
     aggregate_id      VARCHAR(64)     NOT NULL COMMENT '节点或关系业务 ID',
     aggregate_version BIGINT UNSIGNED NOT NULL COMMENT '投影版本，单调递增',
@@ -44,7 +44,7 @@ CREATE TABLE biz_graph_outbox (
 
 CREATE TABLE biz_graph_projection (
     id                   BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    project_id           BIGINT          NOT NULL,
+    project_id           BIGINT UNSIGNED NOT NULL,
     status               VARCHAR(24)     NOT NULL DEFAULT 'NOT_INITIALIZED'
         COMMENT 'NOT_INITIALIZED / BACKFILLING / CATCHING_UP / READY / DEGRADED / REBUILDING / FAILED',
     backfill_task_id     BIGINT UNSIGNED NULL COMMENT '【业务键】全量回填任务',
@@ -75,7 +75,7 @@ CREATE TABLE biz_graph_projection (
 
 CREATE TABLE biz_graph_route_log (
     id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    project_id        BIGINT          NOT NULL,
+    project_id        BIGINT UNSIGNED NOT NULL,
     query_type        VARCHAR(32)     NOT NULL COMMENT 'VIEW / NEIGHBORHOOD / PATH / CROSS_PAPER',
     requested_mode    VARCHAR(16)     NOT NULL COMMENT '当前 provider 模式',
     actual_engine     VARCHAR(16)     NOT NULL COMMENT 'MYSQL / NEO4J',

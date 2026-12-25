@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -53,16 +54,16 @@ public class ZoteroWebApiClient {
     public RequestToken requestToken(String callbackUrl) {
         ensureOAuthConfigured();
         String baseUrl = trimTrailingSlash(properties.getOauthBaseUrl()) + "/oauth/request";
-        Map<String, String> params = baseOAuthParams();
-        params.put("oauth_callback", callbackUrl);
-        String header = authorizationHeader("POST", baseUrl, params, "");
-        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl))
-                .timeout(Duration.ofMillis(properties.getHttpTimeoutMs()))
-                .header("Authorization", header)
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.noBody())
-                .build();
-        HttpResponse<String> response = send(request, "requestToken");
+        // 每次重试重新生成 OAuth nonce/timestamp 与签名，避免复用被服务端拒绝
+        HttpResponse<String> response = sendWithRetry("requestToken", () -> {
+            Map<String, String> params = baseOAuthParams();
+            params.put("oauth_callback", callbackUrl);
+            String header = authorizationHeader("POST", baseUrl, params, "");
+            return HttpRequest.newBuilder(URI.create(baseUrl))
+                    .header("Authorization", header)
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.noBody());
+        });
         Map<String, String> form = parseForm(response.body());
         String token = form.get("oauth_token");
         String secret = form.get("oauth_token_secret");
@@ -76,17 +77,16 @@ public class ZoteroWebApiClient {
     public AccessToken exchangeAccessToken(String requestToken, String requestSecret, String verifier) {
         ensureOAuthConfigured();
         String baseUrl = trimTrailingSlash(properties.getOauthBaseUrl()) + "/oauth/access";
-        Map<String, String> params = baseOAuthParams();
-        params.put("oauth_token", requestToken);
-        params.put("oauth_verifier", verifier);
-        String header = authorizationHeader("POST", baseUrl, params, requestSecret);
-        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl))
-                .timeout(Duration.ofMillis(properties.getHttpTimeoutMs()))
-                .header("Authorization", header)
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.noBody())
-                .build();
-        HttpResponse<String> response = send(request, "exchangeAccessToken");
+        HttpResponse<String> response = sendWithRetry("exchangeAccessToken", () -> {
+            Map<String, String> params = baseOAuthParams();
+            params.put("oauth_token", requestToken);
+            params.put("oauth_verifier", verifier);
+            String header = authorizationHeader("POST", baseUrl, params, requestSecret);
+            return HttpRequest.newBuilder(URI.create(baseUrl))
+                    .header("Authorization", header)
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.noBody());
+        });
         Map<String, String> form = parseForm(response.body());
         String token = form.get("oauth_token");
         String secret = form.get("oauth_token_secret");
@@ -99,14 +99,12 @@ public class ZoteroWebApiClient {
     /** 使用 API Key（OAuth 访问令牌的 tokenSecret 即 API Key）查询当前凭证对应的 Zotero 用户信息 */
     public ZoteroKeyInfo fetchCurrentKeyByApiKey(String apiKey) {
         String baseUrl = trimTrailingSlash(properties.getApiBaseUrl()) + "/keys/current";
-        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl))
-                .timeout(Duration.ofMillis(properties.getHttpTimeoutMs()))
-                .header("Zotero-API-Key", apiKey)
-                .header("Zotero-API-Version", API_VERSION)
-                .header("Accept", "application/json")
-                .GET()
-                .build();
-        HttpResponse<String> response = send(request, "fetchCurrentKeyByApiKey");
+        HttpResponse<String> response = sendWithRetry("fetchCurrentKeyByApiKey", () ->
+                HttpRequest.newBuilder(URI.create(baseUrl))
+                        .header("Zotero-API-Key", apiKey)
+                        .header("Zotero-API-Version", API_VERSION)
+                        .header("Accept", "application/json")
+                        .GET());
         return parseKeyInfo(response.body());
     }
 
@@ -189,31 +187,49 @@ public class ZoteroWebApiClient {
         return encoded.toString();
     }
 
-    private HttpResponse<String> send(HttpRequest request, String action) {
-        try {
-            HttpResponse<String> response = httpClient.send(request,
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            int status = response.statusCode();
-            if (status >= 200 && status < 300) {
-                return response;
+    /**
+     * OAuth 与凭证查询请求：阿里云北京到 Zotero CloudFront 偶发超时/连接中断，
+     * 单次超时改为总预算内最多 3 次尝试（每次超时按配置折半），且每次重建请求以便重新建立连接。
+     */
+    private HttpResponse<String> sendWithRetry(String action, Supplier<HttpRequest.Builder> requestSupplier) {
+        int maxAttempts = 3;
+        long perAttemptTimeoutMs = Math.max(3000L, properties.getHttpTimeoutMs() / 2L);
+        for (int attempt = 1; ; attempt++) {
+            HttpRequest request = requestSupplier.get()
+                    .timeout(Duration.ofMillis(perAttemptTimeoutMs))
+                    .build();
+            try {
+                HttpResponse<String> response = httpClient.send(request,
+                        HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                int status = response.statusCode();
+                if (status >= 200 && status < 300) {
+                    return response;
+                }
+                log.warn("Zotero API 调用失败 action={} status={}", action, status);
+                if (status == 401 || status == 403) {
+                    throw new BusinessException(ResultCode.ZOTERO_AUTH_FAILED, "Zotero 授权无效或已失效，请重新授权");
+                }
+                if (status == 429) {
+                    throw new BusinessException(ResultCode.ZOTERO_RATE_LIMITED, "Zotero 服务限流，请稍后重试");
+                }
+                if (status == 404) {
+                    throw new BusinessException(ResultCode.NOT_FOUND, "Zotero 资源不存在");
+                }
+                throw new BusinessException(ResultCode.ZOTERO_API_ERROR, "Zotero 服务暂时不可用（" + status + "）");
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new BusinessException(ResultCode.ZOTERO_API_ERROR, "Zotero 请求被中断，请稍后重试");
+            } catch (IOException ex) {
+                if (attempt < maxAttempts) {
+                    log.warn("Zotero API 网络异常，准备重试 action={} cause={} attempt={}",
+                            action, ex.getClass().getSimpleName(), attempt);
+                    sleepQuietly(400L * attempt);
+                    continue;
+                }
+                log.warn("Zotero API 网络异常 action={} cause={} attempts={}",
+                        action, ex.getClass().getSimpleName(), attempt);
+                throw new BusinessException(ResultCode.ZOTERO_API_ERROR, "无法连接 Zotero 服务，请检查网络后重试");
             }
-            log.warn("Zotero API 调用失败 action={} status={}", action, status);
-            if (status == 401 || status == 403) {
-                throw new BusinessException(ResultCode.ZOTERO_AUTH_FAILED, "Zotero 授权无效或已失效，请重新授权");
-            }
-            if (status == 429) {
-                throw new BusinessException(ResultCode.ZOTERO_RATE_LIMITED, "Zotero 服务限流，请稍后重试");
-            }
-            if (status == 404) {
-                throw new BusinessException(ResultCode.NOT_FOUND, "Zotero 资源不存在");
-            }
-            throw new BusinessException(ResultCode.ZOTERO_API_ERROR, "Zotero 服务暂时不可用（" + status + "）");
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new BusinessException(ResultCode.ZOTERO_API_ERROR, "Zotero 请求被中断，请稍后重试");
-        } catch (IOException ex) {
-            log.warn("Zotero API 网络异常 action={} cause={}", action, ex.getClass().getSimpleName());
-            throw new BusinessException(ResultCode.ZOTERO_API_ERROR, "无法连接 Zotero 服务，请检查网络后重试");
         }
     }
 
@@ -323,6 +339,12 @@ public class ZoteroWebApiClient {
                     int total = parseIntHeader(response, "Total-Results", -1);
                     Long version = parseLongHeader(response, "Last-Modified-Version");
                     return new ApiResponse(response.body(), total, version);
+                }
+                // 增量同步携带 If-Modified-Since-Version，库内无变更时 Zotero 返回 304：
+                // 这不是错误，按空变更集合与库版本头返回，保留原有游标。
+                if (status == 304) {
+                    Long version = parseLongHeader(response, "Last-Modified-Version");
+                    return new ApiResponse("[]", 0, version);
                 }
                 if ((status == 429 || status >= 500) && attempt < maxAttempts) {
                     log.warn("Zotero API 暂时失败，准备重试 action=get path={} status={} attempt={}",

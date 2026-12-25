@@ -23,6 +23,7 @@ import FolderPickerDialog from './components/FolderPickerDialog.vue'
 import FileUploadDialog from './components/FileUploadDialog.vue'
 import IdentifierImportDialog from '@/components/import/IdentifierImportDialog.vue'
 import ZoteroImportDialog from '@/components/import/ZoteroImportDialog.vue'
+import ZoteroSyncDialog from '@/components/import/ZoteroSyncDialog.vue'
 import ReferencePaperDialog from '@/components/reference/ReferencePaperDialog.vue'
 import type { IdentifierImportResult } from '@/types/literature-extra'
 import type { PaperReadingStatus, ProjectPaperItem } from '@/types/paper'
@@ -39,6 +40,7 @@ const currentFolderId = ref(ROOT_FOLDER_ID)
 const uploadVisible = ref(false)
 const identifierImportVisible = ref(false)
 const zoteroImportVisible = ref(false)
+const zoteroSyncVisible = ref(false)
 const moveVisible = ref(false)
 /** 当前文件夹下无全文的仅元数据文献（DOI / 标识符导入未获取到 PDF） */
 const metadataPapers = ref<ProjectPaperItem[]>([])
@@ -511,7 +513,7 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
           <span class="breadcrumb-current" aria-current="page">项目文献</span>
         </nav>
         <h2 class="page-title">项目文献</h2>
-        <p class="page-desc">支持本地导入 PDF / DOCX、标识符快速拉取、从 Zotero 导入文件夹；目录非空时无法删除。</p>
+        <p class="page-desc">支持本地导入 PDF / DOCX、标识符快速拉取、从 Zotero 导入或同步资料库；目录非空时无法删除。</p>
       </div>
       <div class="header-actions">
         <div class="header-stats">
@@ -519,6 +521,9 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
           <span class="stat-divider"></span>
           <span class="stat"><strong>{{ total }}</strong> 篇文献</span>
         </div>
+        <el-button data-feature="project.files.sync-zotero" @click="zoteroSyncVisible = true">
+          同步资料库
+        </el-button>
         <el-dropdown trigger="click" @command="handleImportCommand">
           <el-button type="primary" data-feature="project.files.import">
             <template #icon>
@@ -779,6 +784,12 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
       v-model:visible="zoteroImportVisible"
       :project-id="projectId"
       @closed="handleZoteroImportClosed"
+    />
+
+    <ZoteroSyncDialog
+      v-model:visible="zoteroSyncVisible"
+      :project-id="projectId"
+      @synced="handleZoteroImportClosed"
     />
 
     <FolderPickerDialog

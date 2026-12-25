@@ -2,21 +2,17 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  acceptMemoryCandidate,
   deleteMemory,
   disableMemory,
   enableMemory,
   fetchMemories,
-  fetchMemoryCandidates,
   fetchMemoryFeedbacks,
-  rejectMemoryCandidate,
 } from '@/api/memory'
 import { fetchProjects } from '@/api/project'
 import { isApiError } from '@/request/error'
 import { AGENT_FEATURES } from '@/config/features'
 import { formatDateTime } from '@/utils/format'
 import type {
-  MemoryCandidate,
   MemoryFeedback,
   MemoryFeedbackAction,
   MemoryProjectOption,
@@ -31,17 +27,15 @@ import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import MemoryFormDialog from './MemoryFormDialog.vue'
 
 /**
- * 个人记忆区块（AI 设置页内）：已生效记忆与待确认候选两个列表。
- * 支持新增、编辑、启停、删除、查看变更历史，候选确认前可修改内容，拒绝与删除二次确认。
+ * 个人记忆区块（AI 设置页内）：展示已生效与已停用的个人记忆列表。
+ * 支持新增、编辑、启停、删除、查看变更历史，删除二次确认。
  */
 const loading = ref(true)
 const errorMessage = ref('')
 const memories = ref<UserMemory[]>([])
-const candidates = ref<MemoryCandidate[]>([])
 const projects = ref<MemoryProjectOption[]>([])
 const typeFilter = ref<MemoryType | ''>('')
 const busyId = ref<number | null>(null)
-const candidateBusyId = ref<number | null>(null)
 
 const dialogVisible = ref(false)
 const editingMemory = ref<UserMemory | null>(null)
@@ -62,12 +56,6 @@ const SOURCE_LABELS: Record<MemorySourceType, string> = {
   MANUAL: '手动新增',
   CANDIDATE: '候选确认',
   FEEDBACK: '反馈提炼',
-}
-
-const CANDIDATE_SOURCE_LABELS: Record<string, string> = {
-  CHAT: '对话',
-  FEEDBACK: '回答反馈',
-  CORRECTION: '知识纠错',
 }
 
 const TASK_TYPE_LABELS: Record<string, string> = {
@@ -139,12 +127,7 @@ async function loadAll(): Promise<void> {
   loading.value = true
   errorMessage.value = ''
   try {
-    const [memoryList, candidateList] = await Promise.all([
-      fetchMemories(),
-      fetchMemoryCandidates(),
-    ])
-    memories.value = memoryList
-    candidates.value = candidateList
+    memories.value = await fetchMemories()
   } catch (error) {
     errorMessage.value = messageOf(error, '个人记忆加载失败')
   } finally {
@@ -229,63 +212,6 @@ async function openHistory(row: UserMemory): Promise<void> {
   }
 }
 
-async function handleAccept(candidate: MemoryCandidate): Promise<void> {
-  let content = ''
-  try {
-    const result = await ElMessageBox.prompt(
-      '确认后该候选将转为正式记忆，可在生效前修改内容。',
-      '确认候选记忆',
-      {
-        inputType: 'textarea',
-        inputValue: candidate.content,
-        confirmButtonText: '确认生效',
-        cancelButtonText: '取消',
-        inputValidator: (value: string) => {
-          const trimmed = (value ?? '').trim()
-          if (!trimmed) return '记忆内容不能为空'
-          if (trimmed.length > 1000) return '记忆内容不能超过 1000 字'
-          return true
-        },
-      },
-    )
-    content = String(result.value ?? '').trim()
-  } catch {
-    return
-  }
-  candidateBusyId.value = candidate.id
-  try {
-    await acceptMemoryCandidate(candidate.id, { content })
-    ElMessage.success('候选记忆已确认生效')
-    await loadAll()
-  } catch (error) {
-    ElMessage.error(messageOf(error, '候选确认失败'))
-  } finally {
-    candidateBusyId.value = null
-  }
-}
-
-async function handleReject(candidate: MemoryCandidate): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      `拒绝后该候选不会生效，确认拒绝「${candidate.content}」？`,
-      '拒绝候选记忆',
-      { type: 'warning', confirmButtonText: '拒绝', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  candidateBusyId.value = candidate.id
-  try {
-    await rejectMemoryCandidate(candidate.id)
-    ElMessage.success('候选记忆已拒绝')
-    await loadAll()
-  } catch (error) {
-    ElMessage.error(messageOf(error, '候选拒绝失败'))
-  } finally {
-    candidateBusyId.value = null
-  }
-}
-
 onMounted(() => {
   void loadAll()
   void loadProjects()
@@ -322,61 +248,6 @@ onMounted(() => {
       <template #error>
         <ErrorState :message="errorMessage" @retry="loadAll" />
       </template>
-
-      <section class="memory-block">
-        <div class="block-head">
-          <h4>待确认候选（{{ candidates.length }}）</h4>
-          <span class="block-desc">
-            来自对话、回答反馈与知识纠错的长期偏好，30 天未处理自动过期
-          </span>
-        </div>
-        <el-table :data="candidates" size="small" row-key="id" class="memory-table">
-          <el-table-column prop="content" label="候选内容" min-width="200" show-overflow-tooltip />
-          <el-table-column label="类型" width="100">
-            <template #default="{ row }">{{ typeLabel(row.memoryType) }}</template>
-          </el-table-column>
-          <el-table-column label="作用范围" width="130">
-            <template #default="{ row }">
-              {{ scopeLabel(row.scope, row.projectId, row.taskType) }}
-            </template>
-          </el-table-column>
-          <el-table-column label="来源" width="96">
-            <template #default="{ row }">
-              {{ CANDIDATE_SOURCE_LABELS[row.sourceType] ?? row.sourceType }}
-            </template>
-          </el-table-column>
-          <el-table-column label="触发原文" min-width="180" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.evidenceText || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="150" fixed="right">
-            <template #default="{ row }">
-              <el-button
-                link
-                size="small"
-                type="primary"
-                :loading="candidateBusyId === row.id"
-                :data-feature="AGENT_FEATURES.memoryAccept"
-                @click="handleAccept(row)"
-              >
-                确认
-              </el-button>
-              <el-button
-                link
-                size="small"
-                type="danger"
-                :loading="candidateBusyId === row.id"
-                :data-feature="AGENT_FEATURES.memoryReject"
-                @click="handleReject(row)"
-              >
-                拒绝
-              </el-button>
-            </template>
-          </el-table-column>
-          <template #empty>
-            <el-empty description="暂无待确认候选记忆" :image-size="48" />
-          </template>
-        </el-table>
-      </section>
 
       <section class="memory-block">
         <div class="block-head">

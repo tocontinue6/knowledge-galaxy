@@ -219,27 +219,31 @@ async function copyAnswer(): Promise<void> {
 
 <style scoped>
 .message {
+  display: flex;
+  flex-direction: column;
   padding: 0;
 }
 
 .message--assistant {
+  align-items: flex-start;
   width: 100%;
   background: transparent;
 }
 
 .message--user {
+  align-items: flex-end;
   align-self: flex-end;
   max-width: min(78%, 680px);
-  padding: 10px 14px;
-  background-color: var(--color-bg-subtle);
-  border-radius: var(--radius-xl) var(--radius-xl) var(--radius-sm) var(--radius-xl);
+  padding: 0;
+  background: transparent;
 }
 
 .message-header {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-2xs);
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 11px;
   color: var(--color-text-tertiary);
 }
 
@@ -248,22 +252,21 @@ async function copyAnswer(): Promise<void> {
 }
 
 .message-role {
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text-secondary);
+  display: none;
 }
 
 .message-status {
-  padding: 0 4px;
+  padding: 0;
   color: var(--color-warning);
-  background-color: var(--color-bg-subtle);
-  border-radius: var(--radius-sm);
+  background: transparent;
 }
 
 .message-mode {
-  padding: 0 4px;
+  padding: 0 6px;
+  font-size: 10px;
   color: var(--color-text-tertiary);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
 }
 
 .message-mode.is-offline {
@@ -272,24 +275,40 @@ async function copyAnswer(): Promise<void> {
 }
 
 .message-time {
-  margin-left: auto;
-}
-
-.message--user .message-time {
   margin-left: 0;
+  opacity: 0.85;
 }
 
 .message-body {
-  margin-top: 6px;
+  margin-top: 0;
+}
+
+.message--assistant .message-body {
+  width: 100%;
+}
+
+.message--user .message-body {
+  padding: 12px 18px;
+  background-color: var(--color-primary-soft);
+  border-radius: 22px;
 }
 
 .message-text {
   margin: 0;
   font-size: var(--font-size-base);
-  line-height: var(--line-height-base);
+  line-height: 1.65;
   color: var(--color-text-primary);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.message--user .message-text {
+  color: var(--color-text-primary);
+}
+
+.message--assistant .message-text {
+  font-size: 16px;
+  line-height: 1.7;
 }
 
 .message-hint {
@@ -304,7 +323,7 @@ async function copyAnswer(): Promise<void> {
 
 /* ---------- Markdown 正文 ---------- */
 .message-markdown {
-  font-size: var(--font-size-base);
+  font-size: 16px;
   line-height: 1.8;
   color: var(--color-text-primary);
   word-break: break-word;
@@ -330,16 +349,16 @@ async function copyAnswer(): Promise<void> {
 }
 
 .message-markdown :deep(.md-heading-1) {
-  font-size: 19px;
+  font-size: 21px;
 }
 
 .message-markdown :deep(.md-heading-2) {
-  font-size: 17px;
+  font-size: 19px;
 }
 
 .message-markdown :deep(.md-heading-3),
 .message-markdown :deep(.md-heading-4) {
-  font-size: 15px;
+  font-size: 17px;
 }
 
 .message-markdown :deep(.md-list) {
@@ -502,9 +521,9 @@ async function copyAnswer(): Promise<void> {
 .message-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   margin-top: 8px;
-  opacity: 0.55;
+  opacity: 0.68;
   transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
@@ -516,8 +535,7 @@ async function copyAnswer(): Promise<void> {
 .message-feedback {
   display: flex;
   align-items: center;
-  gap: 2px;
-  margin-left: auto;
+  gap: 4px;
 }
 
 .action-icon-btn {

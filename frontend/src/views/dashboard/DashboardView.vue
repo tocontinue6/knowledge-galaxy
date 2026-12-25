@@ -12,7 +12,6 @@ import type {
   DashboardSummary,
 } from '@/types/dashboard'
 import { formatDateTime } from '@/utils/format'
-import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import ProjectStatusTag from '@/components/project/ProjectStatusTag.vue'
@@ -236,19 +235,6 @@ function openLastReading(item: DashboardReadingItem): void {
   })
 }
 
-function goImportLiterature(): void {
-  const target = summary.value?.recentProjectDetails[0]
-  if (target) {
-    void router.push({
-      name: 'project-literature',
-      params: { id: target.id },
-      query: { import: '1' },
-    })
-    return
-  }
-  void router.push('/projects')
-}
-
 onMounted(() => loadSummary())
 </script>
 
@@ -428,53 +414,6 @@ onMounted(() => loadSummary())
           </div>
         </button>
       </section>
-
-      <!-- 快捷操作：复用现有路由与业务入口 -->
-      <section class="quick-bar" aria-label="快捷操作">
-        <span class="quick-label">快捷操作</span>
-        <div class="quick-grid">
-          <RouterLink to="/projects" class="quick-item" data-feature="dashboard.quick.create-project">
-            <span class="quick-icon"><NavIcon name="plus" :size="16" /></span>
-            <span>新建项目</span>
-          </RouterLink>
-          <button
-            type="button"
-            class="quick-item"
-            data-feature="dashboard.quick.import-literature"
-            @click="goImportLiterature"
-          >
-            <span class="quick-icon"><NavIcon name="import" :size="16" /></span>
-            <span>导入文献</span>
-          </button>
-          <RouterLink to="/graph" class="quick-item" data-feature="dashboard.quick.graph">
-            <span class="quick-icon"><NavIcon name="graph" :size="16" /></span>
-            <span>查看知识图谱</span>
-          </RouterLink>
-          <RouterLink to="/assistant" class="quick-item" data-feature="dashboard.quick.assistant">
-            <span class="quick-icon"><NavIcon name="assistant" :size="16" /></span>
-            <span>打开科研助手</span>
-          </RouterLink>
-        </div>
-      </section>
-
-      <div
-        v-if="
-          summary.activeProjectCount === 0 &&
-          summary.archivedProjectCount === 0 &&
-          summary.paperCount === 0 &&
-          summary.knowledgeCount === 0
-        "
-        class="empty-banner"
-      >
-        <EmptyState
-          title="从第一个项目开始"
-          description="创建项目并导入文献后，科研资源、阅读进度与待办事项会在这里自动汇总"
-        />
-        <RouterLink to="/projects" class="primary-btn">
-          <NavIcon name="plus" :size="15" />
-          <span>创建项目</span>
-        </RouterLink>
-      </div>
 
       <div class="main-grid">
         <!-- 最近访问的项目 -->
@@ -669,54 +608,6 @@ onMounted(() => loadSummary())
             </template>
             <p v-else class="group-empty">当前没有需要处理的用户待办</p>
 
-            <div class="dist-block">
-              <div class="dist-head">
-                <span>知识审核分布</span>
-                <span class="dist-total">共 {{ summary.knowledgeReviewStats.total }} 条</span>
-              </div>
-              <div
-                class="dist-bar"
-                role="img"
-                :aria-label="`知识审核分布：待审核 ${summary.knowledgeReviewStats.pending}，已通过 ${summary.knowledgeReviewStats.approved}，已驳回 ${summary.knowledgeReviewStats.rejected}`"
-              >
-                <span
-                  v-if="summary.knowledgeReviewStats.pending > 0"
-                  class="dist-seg is-warning"
-                  :style="{
-                    width: `${percent(summary.knowledgeReviewStats.pending, summary.knowledgeReviewStats.total)}%`,
-                  }"
-                  :title="`待审核 ${summary.knowledgeReviewStats.pending} 条`"
-                ></span>
-                <span
-                  v-if="summary.knowledgeReviewStats.approved > 0"
-                  class="dist-seg is-success"
-                  :style="{
-                    width: `${percent(summary.knowledgeReviewStats.approved, summary.knowledgeReviewStats.total)}%`,
-                  }"
-                  :title="`已通过 ${summary.knowledgeReviewStats.approved} 条`"
-                ></span>
-                <span
-                  v-if="summary.knowledgeReviewStats.rejected > 0"
-                  class="dist-seg is-danger"
-                  :style="{
-                    width: `${percent(summary.knowledgeReviewStats.rejected, summary.knowledgeReviewStats.total)}%`,
-                  }"
-                  :title="`已驳回 ${summary.knowledgeReviewStats.rejected} 条`"
-                ></span>
-                <span v-if="summary.knowledgeReviewStats.total === 0" class="dist-empty"></span>
-              </div>
-              <div class="dist-legend">
-                <span class="legend-item">
-                  <i class="dot is-warning"></i>待审核 {{ summary.knowledgeReviewStats.pending }}
-                </span>
-                <span class="legend-item">
-                  <i class="dot is-success"></i>已通过 {{ summary.knowledgeReviewStats.approved }}
-                </span>
-                <span class="legend-item">
-                  <i class="dot is-danger"></i>已驳回 {{ summary.knowledgeReviewStats.rejected }}
-                </span>
-              </div>
-            </div>
           </div>
 
           <div class="todo-group">
@@ -1182,76 +1073,6 @@ onMounted(() => loadSummary())
   width: 7px;
   height: 7px;
   border-radius: 50%;
-}
-
-/* ---------- 快捷操作 ---------- */
-.quick-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  margin-bottom: var(--space-6);
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-}
-
-.quick-label {
-  flex: none;
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text-tertiary);
-}
-
-.quick-grid {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.quick-item {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 6px var(--space-3);
-  font-family: inherit;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-primary);
-  cursor: pointer;
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  transition:
-    border-color var(--duration-fast) var(--ease-standard),
-    background-color var(--duration-fast) var(--ease-standard),
-    color var(--duration-fast) var(--ease-standard);
-}
-
-.quick-item:hover {
-  color: var(--color-primary);
-  background-color: var(--color-primary-soft);
-  border-color: var(--color-primary-light-5);
-}
-
-.quick-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-primary);
-}
-
-.empty-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-5);
-  margin-bottom: var(--space-4);
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
 }
 
 /* ---------- 主体双栏 ---------- */
@@ -1879,11 +1700,6 @@ onMounted(() => loadSummary())
 
 @media (max-width: 760px) {
   .workbench-head {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .empty-banner {
     flex-direction: column;
     align-items: flex-start;
   }

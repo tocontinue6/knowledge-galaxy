@@ -3989,7 +3989,6 @@ onBeforeUnmount(() => {
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  box-shadow: inset 3px 0 0 var(--color-border-strong, var(--color-border));
 }
 
 .picker-field {

@@ -41,14 +41,11 @@ import { useAssistantStore } from '@/stores/assistant'
 import { AGENT_FEATURES } from '@/config/features'
 import type {
   AgentRunDetail,
-  AgentPlanView,
   ChatMessage,
   CitationItem,
   ConversationItem,
   EvidenceSummary,
   GlossaryHit,
-  GraphRelationEvidence,
-  ToolCallView,
 } from '@/types/assistant'
 import type { FeedbackRating } from '@/types/feedback'
 import type { ModelProfile } from '@/types/modelProfile'
@@ -59,10 +56,6 @@ import type { Project } from '@/types/project'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import MessageBubble from './MessageBubble.vue'
 import ConversationListItem from './ConversationListItem.vue'
-import CitationPanel from './CitationPanel.vue'
-import AgentTracePanel from './AgentTracePanel.vue'
-import GlossaryPanel from './GlossaryPanel.vue'
-import GraphEvidencePanel from './GraphEvidencePanel.vue'
 
 interface Props {
   /** 项目工作台传入；为空表示全局助手 */
@@ -149,22 +142,10 @@ const input = ref(assistant.draft)
 watch(input, (value) => {
   assistant.draft = value
 })
-type SideSectionKey = 'citations' | 'evidence' | 'agent' | 'glossary' | 'run'
-const sideSections = ref<Record<SideSectionKey, boolean>>({
-  citations: true,
-  evidence: false,
-  agent: false,
-  glossary: false,
-  run: false,
-})
 const sidebarCollapsed = ref(false)
-/** 右侧信息面板默认折叠，把横向空间让给 AI 对话；可在头部按钮或各折叠框展开 */
-const sideCollapsed = ref(true)
 /** 科研助手页面：左侧会话/资料抽屉默认关闭，按需覆盖展开 */
 const internalSidebarOpen = ref(false)
 const sidebarTab = ref<'conversations' | 'materials'>('conversations')
-/** 科研助手页面：右侧引用/证据/运行详情抽屉默认关闭 */
-const sideDrawerOpen = ref(false)
 /** 是否吸附在消息底部：用户向上查看历史时不强制打断阅读位置 */
 const stickToBottom = ref(true)
 const inputRef = ref<{ focus: () => void } | null>(null)
@@ -470,16 +451,6 @@ function openMaterialsDrawer(): void {
   internalSidebarOpen.value = true
 }
 
-function openSideDrawer(section: SideSectionKey): void {
-  sideDrawerOpen.value = true
-  sideSections.value[section] = true
-}
-
-function closePageDrawers(): void {
-  internalSidebarOpen.value = false
-  sideDrawerOpen.value = false
-}
-
 /** 科研助手页面顶部更多操作菜单 */
 function handlePageMoreCommand(command: unknown): void {
   if (command === 'rename') {
@@ -492,8 +463,6 @@ function handlePageMoreCommand(command: unknown): void {
     }
   } else if (command === 'delete') {
     handleDeleteActive()
-  } else if (command === 'run-details') {
-    openSideDrawer('run')
   } else if (command === 'scope') {
     openMaterialsDrawer()
   }
@@ -522,58 +491,17 @@ const lastAssistantId = computed(() => {
   const assistant = [...messages.value].reverse().find((item) => item.role === 'ASSISTANT')
   return assistant?.id ?? null
 })
-const latestAssistant = computed(
-  () => [...messages.value].reverse().find((item) => item.role === 'ASSISTANT') ?? null,
-)
-const sideCitations = computed(() =>
-  latestAssistant.value ? displayCitations(latestAssistant.value) : [],
-)
-/** 术语表按当前选择项目隔离 */
-const glossaryProjectId = computed<number | null>(() => selectedProjectId.value)
-/** 本次回答被重述的术语：流式中用事件数据，结束后用运行详情 */
+/** 本次回答被重述的术语：流式中用事件数据，结束后用运行记录 */
 const restatedHits = computed<GlossaryHit[]>(() => {
   if (running.value && chatRun.glossaryHits.value.length > 0) {
     return chatRun.glossaryHits.value
   }
   return currentRun.value?.glossaryHits ?? []
 })
-/** 工具计划：流式中用事件数据，结束后用运行详情 */
-const planView = computed<AgentPlanView | null>(
-  () => chatRun.plan.value ?? currentRun.value?.plan ?? null,
-)
-/** 证据融合摘要：流式中用事件数据，结束后用运行详情 */
+/** 证据融合摘要：流式中用事件数据，结束后用运行记录 */
 const evidenceView = computed<EvidenceSummary | null>(
   () => chatRun.evidence.value ?? currentRun.value?.evidence ?? null,
 )
-const evidenceCount = computed<number>(() => {
-  const item = evidenceView.value
-  return item
-    ? item.chunkCount + item.knowledgeCount + item.relationCount + item.relationEvidenceCount
-    : 0
-})
-const traceTools = computed<ToolCallView[]>(() => {
-  if (chatRun.runId.value !== null && chatRun.toolCalls.value.length > 0) {
-    return chatRun.toolCalls.value
-  }
-  return (currentRun.value?.toolCalls ?? []).map((call) => ({
-    toolCallId: String(call.id),
-    toolName: call.toolName,
-    status: normalizeToolStatus(call.status),
-    durationMs: call.durationMs,
-  }))
-})
-const traceStatus = computed(() => {
-  if (running.value) {
-    return 'RUNNING'
-  }
-  return currentRun.value?.status ?? ''
-})
-const traceStage = computed(() => {
-  if (running.value) {
-    return stageLabel.value
-  }
-  return currentRun.value?.currentStage ?? ''
-})
 /** 输入非空即可发送：无会话时自动创建；未选项目按通用对话处理 */
 const canSend = computed(
   () => input.value.trim().length > 0 && !sending.value && !running.value,
@@ -612,14 +540,6 @@ const usageText = computed(() => {
   }
   return parts.join(' · ')
 })
-/** 当前选择模型名称：顶部精简栏与运行详情展示 */
-const currentModelName = computed(() => {
-  if (!selectedProfileId.value) {
-    return '平台默认模型'
-  }
-  const profile = modelProfiles.value.find((item) => item.id === selectedProfileId.value)
-  return profile ? `${profile.name} · ${profile.modelName}` : '平台默认模型'
-})
 /** 当前运行的可读错误与建议，用于失败回答气泡 */
 const runErrorText = computed(() => {
   if (!chatRun.errorMessage.value) {
@@ -647,12 +567,6 @@ const estimateText = computed(() => {
   return parts.join(' · ')
 })
 
-function normalizeToolStatus(status: string): ToolCallView['status'] {
-  if (status === 'RUNNING' || status === 'FAILED' || status === 'WAITING_CONFIRMATION') {
-    return status
-  }
-  return 'COMPLETED'
-}
 
 function messageOf(error: unknown, fallback: string): string {
   return isApiError(error) && error.message ? error.message : fallback
@@ -1234,23 +1148,6 @@ function handleJump(citation: CitationItem): void {
   }
 }
 
-/** 图谱证据卡片跳转：打开该关系来源论文的单篇知识图谱工作区 */
-function handleEvidenceOpen(relation: GraphRelationEvidence): void {
-  if (!relation.paperId) {
-    ElMessage.info('该关系暂无可定位的论文')
-    return
-  }
-  void router.push({
-    name: 'knowledge-graph',
-    query: {
-      paperId: String(relation.paperId),
-      ...(currentRun.value?.projectId
-        ? { projectId: String(currentRun.value.projectId) }
-        : {}),
-    },
-  })
-}
-
 /** 根据当前侧栏选择生成会话归属参数 */
 function conversationBinding(): { projectId?: number | null; paperId?: number | null } {
   if (props.mode === 'drawer') {
@@ -1717,11 +1614,6 @@ function handleProjectCommand(project: Project, command: unknown): void {
   }
 }
 
-/** 右侧折叠框：引用 / 证据 / Agent / 术语可分别展开与收起 */
-function toggleSideSection(key: SideSectionKey): void {
-  sideSections.value[key] = !sideSections.value[key]
-}
-
 /** 抽屉展开为主窗口（不改变 URL、不卸载底层页面） */
 function handleExpandWindow(): void {
   assistant.expand()
@@ -1733,16 +1625,6 @@ function handleCollapseWindow(): void {
 
 function handleCloseOverlay(): void {
   assistant.close()
-}
-
-/** 在科研助手页面打开当前会话；无会话时打开科研助手首页 */
-function handleOpenInAssistant(): void {
-  const target =
-    activeId.value !== null
-      ? { name: 'assistant-conversation', params: { conversationId: activeId.value } }
-      : { name: 'assistant' }
-  assistant.close()
-  void router.push(target)
 }
 
 /** 点击选区提示条：把选中原文填入输入框，便于继续追问 */
@@ -2024,15 +1906,13 @@ onMounted(async () => {
       'is-window': mode === 'window',
       'is-page': mode === 'page',
       'is-sidebar-collapsed': !isPage && sidebarCollapsed,
-      'is-side-collapsed': !isPage && sideCollapsed,
       'is-left-open': isPage && internalSidebarOpen,
-      'is-right-open': isPage && sideDrawerOpen,
     }"
   >
     <div
-      v-if="isPage && (internalSidebarOpen || sideDrawerOpen)"
+      v-if="isPage && internalSidebarOpen"
       class="page-drawer-backdrop"
-      @click="closePageDrawers"
+      @click="internalSidebarOpen = false"
     ></div>
     <aside v-if="!isDrawer" class="conversation-pane">
       <template v-if="isPage">
@@ -2343,6 +2223,9 @@ onMounted(async () => {
         </div>
         <div class="topbar-center">
           <div class="topbar-title-block">
+            <svg class="topbar-folder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            </svg>
             <span class="topbar-owner">
               <template v-if="activeProjectName">
                 <button
@@ -2355,44 +2238,16 @@ onMounted(async () => {
                 </button>
               </template>
               <template v-else>
-                <span>普通对话</span>
+                <span class="topbar-owner-plain">普通对话</span>
               </template>
-              <span class="topbar-owner-sep">/</span>
             </span>
+            <span class="topbar-owner-sep">/</span>
             <span class="topbar-title" :title="activeTitle || '科研助手'">
               {{ activeTitle || '科研助手' }}
             </span>
           </div>
-          <div class="topbar-model">
-            <ModelPicker
-              :model-value="selectedProfileId"
-              :profiles="modelProfiles"
-              :loading="loadingProfiles"
-              :demo-mode="demoMode"
-              :catalog="modelCatalog"
-              :status="modelStatus"
-              :error="modelStoreError"
-              placement="bottom-end"
-              @update:model-value="selectProfile"
-              @update:demo-mode="handleDemoModeChange"
-              @add="openProfileAdd"
-              @manage="router.push('/settings/ai')"
-              @set-default="handleSetDefaultModel"
-              @retry="loadModelProfiles"
-              @test="handleProfileTest"
-              @edit="handleProfileEdit"
-            />
-          </div>
         </div>
         <div class="topbar-right">
-          <button
-            type="button"
-            class="topbar-pill-btn"
-            title="查看引用、证据与运行详情"
-            @click="openSideDrawer('citations')"
-          >
-            资料与引用
-          </button>
           <el-dropdown trigger="click" placement="bottom-end" @command="handlePageMoreCommand">
             <button type="button" class="topbar-icon-btn" title="更多操作" aria-label="更多操作">
               ⋯
@@ -2404,9 +2259,6 @@ onMounted(async () => {
                 </el-dropdown-item>
                 <el-dropdown-item command="favorite" :disabled="activeId === null">
                   {{ activeConversation?.isFavorite === 1 ? '取消收藏' : '收藏会话' }}
-                </el-dropdown-item>
-                <el-dropdown-item command="run-details" :disabled="activeId === null">
-                  查看运行详情
                 </el-dropdown-item>
                 <el-dropdown-item command="scope">查看资料范围</el-dropdown-item>
                 <el-dropdown-item command="delete" divided :disabled="activeId === null">
@@ -2472,7 +2324,6 @@ onMounted(async () => {
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
-            <el-button size="small" @click="handleOpenInAssistant">在科研助手中打开</el-button>
             <el-button size="small" type="primary" plain @click="handleExpandWindow">
               展开为主窗口
             </el-button>
@@ -2482,20 +2333,10 @@ onMounted(async () => {
           </template>
           <template v-else-if="mode === 'window'">
             <el-button size="small" @click="handleCollapseWindow">收起回抽屉</el-button>
-            <el-button size="small" @click="sideCollapsed = !sideCollapsed">
-              {{ sideCollapsed ? '展开右侧' : '收起右侧' }}
-            </el-button>
             <button type="button" class="header-close-button" title="关闭" @click="handleCloseOverlay">
               ×
             </button>
           </template>
-          <el-button
-            v-else-if="mode === 'page'"
-            size="small"
-            @click="sideCollapsed = !sideCollapsed"
-          >
-            {{ sideCollapsed ? '展开右侧' : '收起右侧' }}
-          </el-button>
           <el-tooltip
             v-if="selectedProfileId !== 0"
             content="自有 Key 不扣平台积分，只记录 token 与预估费用"
@@ -2596,6 +2437,12 @@ onMounted(async () => {
       </div>
 
       <div class="chat-input" :class="{ 'is-page-input': isPage }">
+        <div v-if="isPage" class="context-hint">
+          <span class="context-hint-text" :title="contextHintText">{{ contextHintText }}</span>
+          <button type="button" class="context-hint-action" @click="openMaterialsDrawer">
+            调整范围
+          </button>
+        </div>
         <div class="input-inner">
         <div v-if="contextAttachments.length > 0" class="context-attachments">
           <span
@@ -2616,12 +2463,6 @@ onMounted(async () => {
               ×
             </button>
           </span>
-        </div>
-        <div v-if="isPage" class="context-hint">
-          <span class="context-hint-text" :title="contextHintText">{{ contextHintText }}</span>
-          <button type="button" class="context-hint-action" @click="openMaterialsDrawer">
-            调整范围
-          </button>
         </div>
         <button
           v-if="isDrawer && selectionChipText"
@@ -2812,131 +2653,6 @@ onMounted(async () => {
       </div>
     </main>
 
-    <aside v-if="!isDrawer" class="side-pane">
-      <div v-if="isPage" class="drawer-head">
-        <span class="drawer-head-title">资料与运行详情</span>
-        <button
-          type="button"
-          class="header-icon-button"
-          title="关闭资料抽屉"
-          aria-label="关闭资料抽屉"
-          @click="sideDrawerOpen = false"
-        >
-          ×
-        </button>
-      </div>
-      <div class="side-sections">
-        <section class="side-section" :class="{ 'is-open': sideSections.citations }">
-          <button
-            type="button"
-            class="side-section-header"
-            :aria-expanded="sideSections.citations"
-            @click="toggleSideSection('citations')"
-          >
-            <span class="side-section-title">引用</span>
-            <span class="side-section-meta">{{ sideCitations.length }}</span>
-            <span class="side-section-arrow" aria-hidden="true">⌄</span>
-          </button>
-          <div v-show="sideSections.citations" class="side-section-body">
-            <CitationPanel :citations="sideCitations" @jump="handleJump" />
-          </div>
-        </section>
-        <section class="side-section" :class="{ 'is-open': sideSections.evidence }">
-          <button
-            type="button"
-            class="side-section-header"
-            data-feature="agent.graph-evidence"
-            :aria-expanded="sideSections.evidence"
-            @click="toggleSideSection('evidence')"
-          >
-            <span class="side-section-title">证据</span>
-            <span class="side-section-meta">{{ evidenceCount }}</span>
-            <span class="side-section-arrow" aria-hidden="true">⌄</span>
-          </button>
-          <div v-show="sideSections.evidence" class="side-section-body">
-            <GraphEvidencePanel :evidence="evidenceView" @open="handleEvidenceOpen" />
-          </div>
-        </section>
-        <section class="side-section" :class="{ 'is-open': sideSections.agent }">
-          <button
-            type="button"
-            class="side-section-header"
-            :aria-expanded="sideSections.agent"
-            @click="toggleSideSection('agent')"
-          >
-            <span class="side-section-title">Agent</span>
-            <span class="side-section-meta">{{ traceStatus ? traceStatus : '—' }}</span>
-            <span class="side-section-arrow" aria-hidden="true">⌄</span>
-          </button>
-          <div v-show="sideSections.agent" class="side-section-body">
-            <AgentTracePanel
-              :status="traceStatus"
-              :stage="traceStage"
-              :tools="traceTools"
-              :planner="planView?.planner ?? ''"
-              :degraded="planView?.degraded ?? false"
-              :steps="planView?.steps ?? []"
-            />
-          </div>
-        </section>
-        <section class="side-section" :class="{ 'is-open': sideSections.glossary }">
-          <button
-            type="button"
-            class="side-section-header"
-            :aria-expanded="sideSections.glossary"
-            @click="toggleSideSection('glossary')"
-          >
-            <span class="side-section-title">术语</span>
-            <span class="side-section-meta">{{ restatedHits.length }}</span>
-            <span class="side-section-arrow" aria-hidden="true">⌄</span>
-          </button>
-          <div v-show="sideSections.glossary" class="side-section-body">
-            <GlossaryPanel :project-id="glossaryProjectId" :restated="restatedHits" />
-          </div>
-        </section>
-        <section class="side-section" :class="{ 'is-open': sideSections.run }">
-          <button
-            type="button"
-            class="side-section-header"
-            :aria-expanded="sideSections.run"
-            @click="toggleSideSection('run')"
-          >
-            <span class="side-section-title">运行详情</span>
-            <span class="side-section-meta">{{ usageText ? '模型与用量' : '—' }}</span>
-            <span class="side-section-arrow" aria-hidden="true">⌄</span>
-          </button>
-          <div v-show="sideSections.run" class="side-section-body">
-            <dl class="run-detail">
-              <div class="run-row">
-                <dt>当前模型</dt>
-                <dd>{{ currentModelName }}</dd>
-              </div>
-              <div class="run-row">
-                <dt>调用模式</dt>
-                <dd>{{ demoMode ? '离线演示（不调用真实模型）' : '真实调用' }}</dd>
-              </div>
-              <div class="run-row">
-                <dt>用量与费用</dt>
-                <dd>{{ usageText || '暂无运行记录' }}</dd>
-              </div>
-              <div class="run-row">
-                <dt>运行耗时</dt>
-                <dd>{{ runDurationSeconds !== null ? `${runDurationSeconds} 秒` : '—' }}</dd>
-              </div>
-              <div class="run-row">
-                <dt>运行状态</dt>
-                <dd>{{ traceStatus || '—' }}</dd>
-              </div>
-              <div class="run-row">
-                <dt>资料范围</dt>
-                <dd>{{ contextHintText }}</dd>
-              </div>
-            </dl>
-          </div>
-        </section>
-      </div>
-    </aside>
-
     <el-dialog v-model="lockDialogVisible" title="会话锁定模型" width="440px">
       <p class="lock-desc">
         锁定后该会话的所有提问都使用所选模型；输入区切换会二次确认并同步更新锁定。
@@ -2997,7 +2713,7 @@ onMounted(async () => {
 <style scoped>
 .chat-workspace {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr) 300px;
+  grid-template-columns: 260px minmax(0, 1fr);
   height: calc(100vh - var(--layout-header-height) - var(--space-6) * 2);
   overflow: hidden;
   background-color: var(--color-bg-surface);
@@ -3025,27 +2741,12 @@ onMounted(async () => {
 }
 
 .chat-workspace.is-sidebar-collapsed {
-  grid-template-columns: 0 minmax(0, 1fr) 300px;
+  grid-template-columns: 0 minmax(0, 1fr);
 }
 
 .chat-workspace.is-sidebar-collapsed .conversation-pane {
   overflow: hidden;
   border-right: none;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.chat-workspace.is-side-collapsed {
-  grid-template-columns: 260px minmax(0, 1fr) 0;
-}
-
-.chat-workspace.is-sidebar-collapsed.is-side-collapsed {
-  grid-template-columns: 0 minmax(0, 1fr) 0;
-}
-
-.chat-workspace.is-side-collapsed .side-pane {
-  overflow: hidden;
-  border-left: none;
   opacity: 0;
   pointer-events: none;
 }
@@ -3394,10 +3095,42 @@ onMounted(async () => {
   display: flex;
   flex: none;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
   gap: var(--space-2);
   max-width: 55%;
+}
+
+.chat-workspace.is-drawer .chat-header {
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.chat-workspace.is-drawer .chat-header-title {
+  align-items: center;
+}
+
+.chat-workspace.is-drawer .chat-header-actions {
+  flex-wrap: nowrap;
+  gap: 6px;
+  max-width: none;
+}
+
+.chat-workspace.is-drawer .chat-header-actions :deep(.el-button) {
+  height: 26px;
+  padding: 0 8px;
+  margin-left: 0;
+  font-size: var(--font-size-xs);
+}
+
+.chat-workspace.is-drawer .chat-header-actions :deep(.el-dropdown) {
+  margin-left: 0;
+}
+
+.chat-workspace.is-drawer .chat-header-actions .header-close-button {
+  width: 26px;
+  height: 26px;
 }
 
 .selection-chip {
@@ -3548,7 +3281,8 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  margin-top: var(--space-2);
+  padding-top: 6px;
+  margin-top: 4px;
 }
 
 .input-actions-left {
@@ -3562,77 +3296,6 @@ onMounted(async () => {
 .input-hint {
   font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
-}
-
-.side-pane {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border-left: 1px solid var(--color-border);
-}
-
-.side-sections {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.side-section {
-  border-bottom: 1px solid var(--color-border);
-}
-
-.side-section-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-  text-align: left;
-  cursor: pointer;
-  background: none;
-  border: none;
-}
-
-.side-section-header:hover {
-  background-color: var(--color-bg-page);
-}
-
-.side-section.is-open .side-section-header {
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text-primary);
-}
-
-.side-section-title {
-  flex: none;
-}
-
-.side-section-meta {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.side-section-arrow {
-  flex: none;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-  transition: transform var(--duration-fast) var(--ease-standard);
-}
-
-.side-section.is-open .side-section-arrow {
-  transform: rotate(180deg);
-}
-
-.side-section-body {
-  max-height: 50vh;
-  overflow-y: auto;
-  border-top: 1px solid var(--color-border);
 }
 
 /* ---------- 科研助手页面：参考 ChatGPT 的沉浸式居中对话布局 ---------- */
@@ -3683,11 +3346,11 @@ onMounted(async () => {
 }
 
 .topbar-title {
-  max-width: 320px;
+  max-width: 240px;
   min-width: 0;
   overflow: hidden;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-bold);
+  font-size: 14px;
+  font-weight: 600;
   color: var(--color-text-primary);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3730,35 +3393,6 @@ onMounted(async () => {
   height: 17px;
 }
 
-.topbar-pill-btn {
-  padding: 4px 10px;
-  font-family: inherit;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  transition:
-    color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard),
-    background-color var(--duration-fast) var(--ease-standard);
-}
-
-.topbar-pill-btn:hover {
-  color: var(--color-primary);
-  background-color: var(--color-primary-soft);
-  border-color: var(--color-primary-light-5);
-}
-
-.topbar-model :deep(.model-trigger) {
-  max-width: 190px;
-  height: 28px;
-  padding: 0 8px;
-  font-size: var(--font-size-xs);
-  border-color: var(--color-border);
-}
-
 /* 覆盖式抽屉：默认关闭，不挤压对话区 */
 .page-drawer-backdrop {
   position: absolute;
@@ -3784,28 +3418,6 @@ onMounted(async () => {
 }
 
 .is-page.is-left-open .conversation-pane {
-  pointer-events: auto;
-  transform: translateX(0);
-}
-
-.is-page .side-pane {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 20;
-  width: 360px;
-  max-width: 92vw;
-  overflow: hidden;
-  background-color: var(--color-bg-surface);
-  border-left: 1px solid var(--color-border);
-  box-shadow: var(--shadow-lg);
-  transform: translateX(102%);
-  pointer-events: none;
-  transition: transform var(--duration-base) var(--ease-out);
-}
-
-.is-page.is-right-open .side-pane {
   pointer-events: auto;
   transform: translateX(0);
 }
@@ -4134,33 +3746,61 @@ onMounted(async () => {
 }
 
 .topbar-title-block {
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
+  flex-direction: row;
   align-items: center;
-  gap: 1px;
+  gap: 7px;
+  height: 34px;
+  max-width: min(520px, 100%);
   min-width: 0;
+  padding: 0 11px;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(41, 53, 72, 0.05);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.topbar-title-block:hover {
+  background-color: var(--color-bg-sidebar);
+  border-color: var(--color-border-strong);
+}
+
+.topbar-folder-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-secondary);
 }
 
 .topbar-owner {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 4px;
-  max-width: 100%;
-  font-size: 10px;
+  min-width: 0;
+  max-width: 160px;
+  font-size: 13px;
   line-height: 1.2;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.topbar-owner-link,
+.topbar-owner-plain {
+  max-width: 140px;
+  padding: 0;
+  overflow: hidden;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .topbar-owner-link {
-  max-width: 160px;
-  padding: 0;
-  overflow: hidden;
-  font-family: inherit;
-  font-size: 10px;
-  color: var(--color-text-tertiary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
   cursor: pointer;
   background: transparent;
   border: none;
@@ -4168,11 +3808,12 @@ onMounted(async () => {
 
 .topbar-owner-link:hover {
   color: var(--color-primary);
-  text-decoration: underline;
 }
 
 .topbar-owner-sep {
-  color: var(--color-border);
+  flex: none;
+  font-size: 13px;
+  color: var(--color-text-tertiary);
 }
 
 .move-dialog-tip {
@@ -4188,7 +3829,7 @@ onMounted(async () => {
 
 /* 中央消息区：居中限制宽度，仅消息列表滚动 */
 .is-page .chat-body {
-  padding: 20px var(--space-6) 12px;
+  padding: 20px 28px 12px;
 }
 
 .is-page .chat-body.is-page-body {
@@ -4198,15 +3839,15 @@ onMounted(async () => {
 
 .message-list.is-page-column {
   width: 100%;
-  max-width: 820px;
-  gap: 22px;
+  max-width: 1040px;
+  gap: 24px;
   margin: 0 auto;
 }
 
 /* 新会话欢迎页 */
 .welcome {
   width: 100%;
-  max-width: 820px;
+  max-width: 1040px;
   padding: var(--space-4) 0;
   margin: auto;
   text-align: center;
@@ -4267,31 +3908,44 @@ onMounted(async () => {
 
 /* 底部输入区：与消息列同宽居中 */
 .is-page .chat-input {
-  padding: 10px var(--space-6) 16px;
+  padding: 10px 28px 18px;
   background-color: var(--color-bg-surface);
   border-top: none;
 }
 
 .is-page .input-inner {
   width: 100%;
-  max-width: 820px;
+  max-width: 1040px;
+  padding: 10px 12px;
   margin: 0 auto;
-}
-
-.is-page .chat-input :deep(.el-textarea__inner) {
-  min-height: 76px !important;
-  padding: 12px 14px;
-  font-size: var(--font-size-base);
-  line-height: 1.6;
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   border-radius: 16px;
   box-shadow: var(--shadow-xs);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.is-page .input-inner:focus-within {
+  border-color: var(--color-primary-light-5);
+  box-shadow: 0 0 0 3px var(--color-primary-soft);
+}
+
+.is-page .chat-input :deep(.el-textarea__inner) {
+  min-height: 72px !important;
+  padding: 8px 4px 20px;
+  font-size: var(--font-size-base);
+  line-height: 1.6;
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .is-page .chat-input :deep(.el-textarea__inner:focus) {
-  border-color: var(--color-primary-light-5);
-  box-shadow: 0 0 0 2px var(--color-primary-soft);
+  border: none;
+  box-shadow: none;
 }
 
 .context-hint {
@@ -4299,7 +3953,10 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  margin-bottom: 8px;
+  width: 100%;
+  max-width: 1040px;
+  padding: 0 4px;
+  margin: 0 auto 8px;
   font-size: var(--font-size-2xs);
   color: var(--color-text-tertiary);
 }
@@ -4360,27 +4017,31 @@ onMounted(async () => {
 .context-attachments {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 8px;
+  gap: 8px;
+  margin-bottom: 6px;
 }
 
 .context-attachment-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  max-width: 260px;
-  padding: 2px 6px 2px 8px;
-  font-size: var(--font-size-2xs);
-  color: var(--color-text-secondary);
-  background-color: var(--color-primary-soft);
-  border: 1px solid var(--color-primary-light-7);
-  border-radius: var(--radius-pill);
+  gap: 6px;
+  max-width: 280px;
+  padding: 5px 8px 5px 10px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
 }
 
 .context-attachment-type {
   flex: none;
+  padding: 1px 6px;
   color: var(--color-primary);
+  font-size: var(--font-size-2xs);
   font-weight: var(--font-weight-medium);
+  background-color: var(--color-primary-soft);
+  border-radius: var(--radius-sm);
 }
 
 .context-attachment-label {
@@ -4562,50 +4223,13 @@ onMounted(async () => {
   color: var(--color-primary);
 }
 
-/* 右侧运行详情 */
-.run-detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  margin: 0;
-}
-
-.run-row {
-  display: flex;
-  gap: var(--space-3);
-  font-size: var(--font-size-xs);
-  line-height: 1.6;
-}
-
-.run-row dt {
-  flex: none;
-  width: 72px;
-  color: var(--color-text-tertiary);
-}
-
-.run-row dd {
-  min-width: 0;
-  margin: 0;
-  color: var(--color-text-primary);
-  word-break: break-word;
-}
-
 @media (max-width: 1080px) {
   .chat-workspace:not(.is-drawer) {
-    grid-template-columns: 210px minmax(0, 1fr) 250px;
+    grid-template-columns: 210px minmax(0, 1fr);
   }
 
   .chat-workspace:not(.is-drawer).is-sidebar-collapsed {
-    grid-template-columns: 0 minmax(0, 1fr) 250px;
-  }
-
-  .chat-workspace:not(.is-drawer).is-side-collapsed {
-    grid-template-columns: 210px minmax(0, 1fr) 0;
-  }
-
-  .chat-workspace:not(.is-drawer).is-sidebar-collapsed.is-side-collapsed {
-    grid-template-columns: 0 minmax(0, 1fr) 0;
+    grid-template-columns: 0 minmax(0, 1fr);
   }
 }
 
@@ -4624,14 +4248,6 @@ onMounted(async () => {
 
   .is-page .conversation-pane {
     width: min(300px, 88vw);
-  }
-
-  .is-page .side-pane {
-    width: min(360px, 92vw);
-  }
-
-  .topbar-model {
-    display: none;
   }
 }
 

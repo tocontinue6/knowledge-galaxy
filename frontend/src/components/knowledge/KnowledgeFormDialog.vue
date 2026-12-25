@@ -13,6 +13,8 @@ interface Props {
   projectId: number
   /** 待编辑的知识，null 表示新建 */
   item: KnowledgeItem | null
+  /** 所属项目名称，用于编辑弹窗展示来源信息 */
+  projectName?: string
 }
 
 const props = defineProps<Props>()
@@ -57,6 +59,16 @@ const dialogVisible = computed({
 })
 
 const isEdit = computed(() => props.item !== null)
+
+const projectDisplayName = computed(() => {
+  const name = props.projectName?.trim()
+  if (name) {
+    return name
+  }
+  return props.projectId > 0 ? `项目 #${props.projectId}` : '—'
+})
+
+const sourcePaperDisplay = computed(() => props.item?.sourcePaperTitle?.trim() || '—')
 
 /** 只有解析完成的文献才能作为来源证据 */
 async function loadPapers(): Promise<void> {
@@ -198,6 +210,24 @@ function buildCreatePayload(base: {
       <el-form-item label="标题" required>
         <el-input v-model="title" :maxlength="MAX_TITLE_LENGTH" show-word-limit placeholder="一句话概括这条知识" />
       </el-form-item>
+      <el-form-item label="类型">
+        <el-select v-model="knowledgeType" class="full-width">
+          <el-option
+            v-for="option in KNOWLEDGE_TYPE_OPTIONS"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
+          />
+        </el-select>
+      </el-form-item>
+      <template v-if="isEdit">
+        <el-form-item label="来源论文">
+          <div class="readonly-field" :title="sourcePaperDisplay">{{ sourcePaperDisplay }}</div>
+        </el-form-item>
+        <el-form-item label="所属项目">
+          <div class="readonly-field" :title="projectDisplayName">{{ projectDisplayName }}</div>
+        </el-form-item>
+      </template>
       <el-form-item label="内容" required>
         <el-input
           v-model="content"
@@ -207,16 +237,6 @@ function buildCreatePayload(base: {
           show-word-limit
           placeholder="完整描述这条知识，便于审核与后续检索使用"
         />
-      </el-form-item>
-      <el-form-item label="知识类型">
-        <el-select v-model="knowledgeType" class="full-width">
-          <el-option
-            v-for="option in KNOWLEDGE_TYPE_OPTIONS"
-            :key="option.value"
-            :label="option.label"
-            :value="option.value"
-          />
-        </el-select>
       </el-form-item>
       <el-form-item label="研究领域">
         <el-input v-model="researchField" :maxlength="MAX_FIELD_LENGTH" placeholder="可选，例如：知识工程" />
@@ -287,6 +307,20 @@ function buildCreatePayload(base: {
 
 .full-width {
   width: 100%;
+}
+
+.readonly-field {
+  width: 100%;
+  padding: 8px 12px;
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
 }
 
 .form-hint {

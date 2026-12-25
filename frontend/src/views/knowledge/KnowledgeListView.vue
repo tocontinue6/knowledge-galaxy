@@ -223,6 +223,7 @@ async function handleRemove(item: KnowledgeItem): Promise<void> {
     <KnowledgeFormDialog
       v-model:visible="formVisible"
       :project-id="editingItem ? editingItem.projectId : 0"
+      :project-name="editingItem ? projectNames[editingItem.projectId] : ''"
       :item="editingItem"
       @saved="handleSaved"
     />

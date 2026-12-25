@@ -14,7 +14,6 @@ import {
   requestCandidateScreening,
   retryReferenceDownloadItem,
   searchByKnowledgeNodes,
-  searchCitingPapers,
   searchReferencePapers,
   startReferenceDownloadBatch,
 } from '@/api/referencePaper'
@@ -239,12 +238,10 @@ const loading = ref(false)
 const listError = ref('')
 const extracting = ref(false)
 const searching = ref(false)
-const searchingCiting = ref(false)
 const searchingKnowledge = ref(false)
 const searchingCombined = ref(false)
 const unifiedSearchNotice = ref<Notice | null>(null)
 const knowledgeNotice = ref<Notice | null>(null)
-const citingNotice = ref<Notice | null>(null)
 const showLowRelevance = ref(false)
 const startingScreening = ref(false)
 const screeningTask = ref<TaskItem | null>(null)
@@ -297,7 +294,6 @@ const busy = computed(
   () =>
     extracting.value ||
     searching.value ||
-    searchingCiting.value ||
     searchingKnowledge.value ||
     searchingCombined.value ||
     startingScreening.value ||
@@ -548,7 +544,6 @@ async function openDialog(): Promise<void> {
   loading.value = false
   listError.value = ''
   searchNotice.value = null
-  citingNotice.value = null
   knowledgeNotice.value = null
   unifiedSearchNotice.value = null
   screeningNotice.value = null
@@ -647,7 +642,6 @@ async function handleExtract(): Promise<void> {
   }
   extracting.value = true
   searchNotice.value = null
-  citingNotice.value = null
   knowledgeNotice.value = null
   unifiedSearchNotice.value = null
   screeningNotice.value = null
@@ -685,7 +679,7 @@ async function handleSearch(): Promise<void> {
       type: result.errorCount > 0 ? 'warning' : 'success',
       text:
         result.errorCount > 0
-          ? `${noticeText}部分文献的数据源暂时不可用，可稍后点击「重新检索」补全。`
+          ? `${noticeText}部分文献的数据源暂时不可用，可稍后点击「核对文献」补全。`
           : noticeText,
     }
     applyDefaultSelection()
@@ -698,62 +692,6 @@ async function handleSearch(): Promise<void> {
     ElMessage.error(errorMessage(error, '学术检索失败，请稍后重试'))
   } finally {
     searching.value = false
-  }
-}
-
-const CITING_SERVICE_ERROR_STATUSES = new Set([
-  'OPENALEX_RATE_LIMIT',
-  'OPENALEX_NETWORK_ERROR',
-  'OPENALEX_SERVER_ERROR',
-  'OPENALEX_UNKNOWN_ERROR',
-])
-const CITING_FAILURE_MESSAGES: Record<string, string> = {
-  OPENALEX_RATE_LIMIT: 'OpenAlex 请求受到限流，请稍后重试',
-  OPENALEX_NOT_FOUND: '未找到与当前核心论文可靠匹配的 OpenAlex 记录',
-  OPENALEX_NETWORK_ERROR: '暂时无法连接 OpenAlex，请检查网络后重试',
-  OPENALEX_SERVER_ERROR: 'OpenAlex 服务暂时不可用，请稍后重试',
-  OPENALEX_METADATA_INSUFFICIENT: '论文缺少 DOI 和标题，无法定位 OpenAlex 记录',
-  OPENALEX_MATCH_AMBIGUOUS: '找到多个相似论文，无法确认当前论文对应的 OpenAlex 记录',
-  OPENALEX_UNKNOWN_ERROR: '定位 OpenAlex 记录失败，请稍后重试',
-}
-
-async function handleCitingSearch(): Promise<void> {
-  if (busy.value) {
-    return
-  }
-  searchingCiting.value = true
-  citingNotice.value = null
-  unifiedSearchNotice.value = null
-  includeNotice.value = null
-  try {
-    const result = await searchCitingPapers(props.projectId, props.paperId)
-    await loadReferences(true, false)
-    const failureStatus = result.status && result.status !== 'SUCCESS' ? result.status : ''
-    if (failureStatus) {
-      const text = result.message || CITING_FAILURE_MESSAGES[failureStatus] || '向后追踪失败，请稍后重试'
-      const isServiceError = CITING_SERVICE_ERROR_STATUSES.has(failureStatus)
-      citingNotice.value = { type: isServiceError ? 'error' : 'warning', text }
-      if (isServiceError) {
-        ElMessage.error(text)
-      } else {
-        ElMessage.warning(text)
-      }
-    } else if (result.message) {
-      // 兼容旧后端：缺少 status 时按原逻辑展示 message
-      citingNotice.value = { type: 'warning', text: result.message }
-      ElMessage.warning(result.message)
-    } else {
-      const text = `向后追踪完成：获取 ${result.totalFetched} 篇被引文献，新增 ${result.createdCount} 篇，更新 ${result.updatedCount} 篇，跳过重复或无效 ${result.skippedCount} 篇。`
-      citingNotice.value = { type: 'success', text }
-      ElMessage.success('向后追踪完成')
-    }
-    applyDefaultSelection()
-  } catch (error) {
-    const message = errorMessage(error, '向后追踪失败，请稍后重试')
-    citingNotice.value = { type: 'error', text: message }
-    ElMessage.error(message)
-  } finally {
-    searchingCiting.value = false
   }
 }
 
@@ -812,7 +750,6 @@ async function handleUnifiedSearch(): Promise<void> {
   searchingCombined.value = true
   unifiedSearchNotice.value = null
   searchNotice.value = null
-  citingNotice.value = null
   knowledgeNotice.value = null
   screeningNotice.value = null
   includeNotice.value = null
@@ -856,7 +793,7 @@ async function handleScreening(): Promise<void> {
     return
   }
   if (references.value.length === 0) {
-    ElMessage.info('请先提取参考文献、向后追踪或执行知识节点检索获取候选论文')
+    ElMessage.info('请先提取参考文献或执行知识节点检索获取候选论文')
     return
   }
   startingScreening.value = true
@@ -900,7 +837,9 @@ async function pollScreeningTask(): Promise<void> {
     } else if (task.status === 'FAILED' || task.status === 'CANCELLED') {
       clearStoredScreeningTask()
       screeningTask.value = null
-      const reason = task.errorMessage || (task.status === 'CANCELLED' ? '任务已取消' : '模型调用失败')
+      const reason =
+        cleanFailureReason(task.errorMessage) ||
+        (task.status === 'CANCELLED' ? '任务已取消' : '模型调用失败')
       screeningNotice.value = {
         type: 'error',
         text: `候选 AI 精筛失败：${reason}。已检索的候选论文与元数据仍可查看和选择。`,
@@ -1139,7 +1078,7 @@ async function handleDownloadFinished(task: ReferenceDownloadTask): Promise<void
       ElMessage.success('批量下载完成')
     }
   } else if (task.taskStatus === 'FAILED') {
-    const reason = task.errorMessage || '后台任务执行失败'
+    const reason = cleanFailureReason(task.errorMessage) || '后台任务执行失败'
     downloadNotice.value = { type: 'error', text: `批量下载任务失败：${reason}。失败条目可单篇重试。` }
     ElMessage.error('批量下载任务失败，可对失败条目单篇重试')
   }
@@ -1758,12 +1697,24 @@ function formatScore(score: number | null): string {
   return Number(score).toFixed(1)
 }
 
+/** 去掉面向用户的错误文案里的 HTTP 状态码，例如「（HTTP 502）」 */
+function cleanFailureReason(text: string | null | undefined): string {
+  if (!text) {
+    return ''
+  }
+  return text
+    .replace(/[（(]\s*HTTP\s*\d{3}\s*[）)]/gi, '')
+    .replace(/\s*HTTP\s*\d{3}\b/gi, '')
+    .replace(/[（(]\s*[）)]/g, '')
+    .trim()
+}
+
 function errorMessage(error: unknown, fallback: string): string {
   if (isApiError(error) && error.message) {
-    return error.message
+    return cleanFailureReason(error.message) || fallback
   }
   if (error instanceof Error && error.message) {
-    return error.message
+    return cleanFailureReason(error.message) || fallback
   }
   return fallback
 }
@@ -1942,14 +1893,7 @@ function clearStoredScreeningTask(): void {
                 :disabled="busy && !searching"
                 @click="handleSearch"
               >
-                {{ searchedCount > 0 ? '重新检索' : '学术检索' }}
-              </el-button>
-              <el-button
-                :loading="searchingCiting"
-                :disabled="busy && !searchingCiting"
-                @click="handleCitingSearch"
-              >
-                向后追踪（被引文献）
+                {{ searchedCount > 0 ? '核对文献' : '学术检索' }}
               </el-button>
               <el-button
                 :loading="searchingKnowledge"
@@ -2008,14 +1952,11 @@ function clearStoredScreeningTask(): void {
           <p v-else-if="searching" class="flow-hint">
             正在检索外部学术数据库，受数据源限流影响可能需要较长时间，请保持弹窗打开并耐心等待。
           </p>
-          <p v-else-if="searchingCiting" class="flow-hint">
-            正在向后追踪引用核心论文的后续研究，受数据源限流影响可能需要较长时间，请耐心等待。
-          </p>
           <p v-else-if="searchingKnowledge" class="flow-hint">
             正在围绕核心论文正式知识节点执行 A/B/C/D 多路检索（相同实体、知识体系、版本变体、相同研究问题），受数据源限流影响可能需要较长时间，请耐心等待。
           </p>
           <p v-else-if="searchedCount === 0" class="flow-hint">
-            下一步：点击「学术检索」补全参考文献元数据、「向后追踪」获取被引文献，或点击「知识节点检索」围绕核心论文正式知识图谱节点发现跨论文候选。
+            下一步：点击「学术检索」补全参考文献元数据，或点击「知识节点检索」围绕核心论文正式知识图谱节点发现跨论文候选。
           </p>
           <p v-else-if="screenedCount === 0" class="flow-hint">
             下一步：点击「AI 精筛（知识关联 A/B/C/D）」判断候选与核心知识节点的关联类型、技术异同、评分与推荐等级，再勾选确认纳入。
@@ -2032,15 +1973,6 @@ function clearStoredScreeningTask(): void {
             :closable="true"
             show-icon
             @close="searchNotice = null"
-          />
-          <el-alert
-            v-if="citingNotice"
-            class="inline-alert"
-            :title="citingNotice.text"
-            :type="citingNotice.type"
-            :closable="true"
-            show-icon
-            @close="citingNotice = null"
           />
           <el-alert
             v-if="knowledgeNotice"
@@ -2125,7 +2057,7 @@ function clearStoredScreeningTask(): void {
               </template>
             </p>
             <p v-if="downloadTask.errorMessage" class="progress-error">
-              {{ downloadTask.errorMessage }}
+              {{ cleanFailureReason(downloadTask.errorMessage) }}
             </p>
             <p v-if="downloadPollError" class="progress-error">{{ downloadPollError }}</p>
             <div v-if="failedDownloadItems.length > 0" class="download-failures">
@@ -2141,7 +2073,9 @@ function clearStoredScreeningTask(): void {
                     {{ item.title || `引用文献 #${item.referencePaperId}` }}
                   </span>
                   <span class="download-failure-reason">
-                    {{ downloadStatusLabel(item.status) }}：{{ item.failureReason || '未提供失败原因' }}
+                    {{ downloadStatusLabel(item.status) }}：{{
+                      cleanFailureReason(item.failureReason) || '未提供失败原因'
+                    }}
                   </span>
                 </div>
                 <el-button
@@ -2302,7 +2236,9 @@ function clearStoredScreeningTask(): void {
                   </div>
 
                   <p v-if="isDownloadFailure(item) && item.failureReason" class="ref-download-failure">
-                    {{ downloadStatusLabel(item.downloadStatus) }}：{{ item.failureReason }}
+                    {{ downloadStatusLabel(item.downloadStatus) }}：{{
+                      cleanFailureReason(item.failureReason)
+                    }}
                   </p>
 
                   <div v-if="hasAssociationDetail(item)" class="association-panel">
@@ -2386,7 +2322,7 @@ function clearStoredScreeningTask(): void {
                         v-if="extractionCache[item.id]?.data?.errorMessage"
                         class="basic-extraction-error"
                       >
-                        {{ extractionCache[item.id]?.data?.errorMessage }}
+                        {{ cleanFailureReason(extractionCache[item.id]?.data?.errorMessage) }}
                       </p>
                       <div
                         v-if="(extractionCache[item.id]?.data?.items?.length || 0) > 0"
@@ -2508,7 +2444,10 @@ function clearStoredScreeningTask(): void {
                         v-if="relationCache[item.id]?.data?.status === 'FAILED'"
                         class="basic-extraction-error"
                       >
-                        分析失败：{{ relationCache[item.id]?.data?.errorMessage || '模型调用或结构校验失败' }}
+                        分析失败：{{
+                          cleanFailureReason(relationCache[item.id]?.data?.errorMessage) ||
+                          '模型调用或结构校验失败'
+                        }}
                         <el-button
                           size="small"
                           type="primary"
@@ -2658,7 +2597,7 @@ function clearStoredScreeningTask(): void {
                     <span class="confirm-hint">尚未学术检索，请先执行「学术检索」确定匹配关系。</span>
                   </div>
                   <div v-else-if="matchState(item) === 'failed'" class="confirm-row">
-                    <span class="confirm-hint">无可靠候选，暂不可选择；可稍后重新检索。</span>
+                    <span class="confirm-hint">无可靠候选，暂不可选择；可稍后核对文献。</span>
                   </div>
 
                 </div>
@@ -2678,7 +2617,7 @@ function clearStoredScreeningTask(): void {
             <EmptyState
               v-if="visibleItems.length === 0"
               title="暂无候选论文"
-              description="请先点击「重新提取」提取参考文献、「向后追踪」获取被引文献，或点击「知识节点检索」围绕核心论文正式知识图谱节点发现候选论文。"
+              description="请先点击「重新提取」提取参考文献，或点击「知识节点检索」围绕核心论文正式知识图谱节点发现候选论文。"
             />
           </div>
         </template>
@@ -2748,6 +2687,10 @@ function clearStoredScreeningTask(): void {
   padding-right: 4px;
 }
 
+.dialog-body > * {
+  flex-shrink: 0;
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -2815,7 +2758,22 @@ function clearStoredScreeningTask(): void {
 }
 
 .inline-alert {
+  flex-shrink: 0;
   border-radius: var(--radius-md);
+}
+
+.inline-alert :deep(.el-alert__content) {
+  min-width: 0;
+}
+
+.inline-alert :deep(.el-alert__title) {
+  max-height: 6.4em;
+  overflow-y: auto;
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .progress-panel {

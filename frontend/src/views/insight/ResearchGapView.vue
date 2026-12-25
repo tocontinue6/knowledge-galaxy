@@ -346,7 +346,7 @@ onMounted(async () => {
         </el-select>
         <el-button @click="openCreateDialog">手工记录</el-button>
         <el-button type="primary" :loading="analyzing" @click="handleAnalyze">
-          <NavIcon name="spark" :size="15" />
+          <NavIcon v-if="!analyzing" name="spark" :size="15" />
           <span class="button-text">分析科研空白</span>
         </el-button>
       </div>

@@ -571,19 +571,34 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
 
         <div v-if="readingFilter" class="reading-filter-panel" data-feature="project.files.reading-filter">
           <div class="reading-filter-head">
-            <span class="reading-filter-title">{{ readingFilterLabel }}（{{ filteredPapers.length }} 篇）</span>
-            <button type="button" class="reading-filter-clear" @click="clearReadingFilter">清除筛选</button>
+            <div class="reading-filter-heading">
+              <span class="reading-filter-title">{{ readingFilterLabel }}</span>
+              <span class="reading-filter-count">{{ filteredPapers.length }} 篇</span>
+            </div>
+            <button type="button" class="reading-filter-clear" @click="clearReadingFilter">
+              清除筛选
+            </button>
           </div>
           <p v-if="filteredPapers.length === 0" class="reading-filter-empty">当前筛选条件下暂无文献</p>
           <ul v-else class="reading-filter-list">
-            <li v-for="paper in filteredPapers" :key="paper.paperId">
+            <li v-for="(paper, index) in filteredPapers" :key="paper.paperId">
               <button type="button" class="reading-filter-item" @click="openFilteredPaper(paper)">
-                <span class="reading-filter-item-title">{{ paper.title }}</span>
-                <span class="reading-filter-item-meta">
-                  {{ paper.authors.length ? paper.authors.slice(0, 3).join('、') : '未知作者' }}
-                  <template v-if="paper.publicationYear"> · {{ paper.publicationYear }}</template>
+                <span class="reading-filter-index">{{ String(index + 1).padStart(2, '0') }}</span>
+                <span class="reading-filter-content">
+                  <span class="reading-filter-item-title">{{ paper.title }}</span>
+                  <span class="reading-filter-item-meta">
+                    <span class="reading-filter-author">
+                      {{ paper.authors.length ? paper.authors.slice(0, 3).join('、') : '未知作者' }}
+                    </span>
+                    <span v-if="paper.publicationYear" class="reading-filter-year">
+                      {{ paper.publicationYear }}
+                    </span>
+                  </span>
                 </span>
-                <span class="reading-filter-item-action">阅读 →</span>
+                <span class="reading-filter-item-action">
+                  阅读
+                  <span class="reading-filter-arrow" aria-hidden="true">→</span>
+                </span>
               </button>
             </li>
           </ul>
@@ -1062,103 +1077,202 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
 }
 
 .reading-filter-panel {
-  padding: var(--space-3);
-  margin-bottom: var(--space-4);
-  background-color: var(--color-primary-soft);
+  padding: 18px;
+  margin-bottom: var(--space-5);
+  background-color: var(--color-primary-light-9);
   border: 1px solid var(--color-primary-light-7);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-card);
 }
 
 .reading-filter-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
+  gap: var(--space-3);
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px dashed var(--color-primary-light-7);
+}
+
+.reading-filter-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
 .reading-filter-title {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
+  font-size: 15px;
+  font-weight: var(--font-weight-semibold);
   color: var(--color-text-primary);
 }
 
+.reading-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 10px;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-primary-light-5);
+  border-radius: 999px;
+}
+
 .reading-filter-clear {
-  padding: 2px var(--space-2);
+  flex: none;
+  padding: 6px 12px;
   font-family: inherit;
   font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
   cursor: pointer;
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
 }
 
 .reading-filter-clear:hover {
   color: var(--color-primary);
+  background-color: var(--color-primary-soft);
   border-color: var(--color-primary-light-5);
 }
 
 .reading-filter-empty {
   margin: 0;
-  font-size: var(--font-size-xs);
+  padding: 20px 0;
+  font-size: var(--font-size-sm);
   color: var(--color-text-tertiary);
+  text-align: center;
 }
 
 .reading-filter-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  max-height: 220px;
-  padding: 0;
+  gap: 8px;
+  max-height: clamp(340px, 50vh, 520px);
+  padding: 0 4px 0 0;
   margin: 0;
   overflow-y: auto;
   list-style: none;
+  scrollbar-width: thin;
 }
 
 .reading-filter-item {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 14px;
   width: 100%;
-  padding: var(--space-2);
+  padding: 14px 16px;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  transition: border-color var(--duration-fast) var(--ease-standard);
+  border-radius: 10px;
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
 }
 
 .reading-filter-item:hover {
   border-color: var(--color-primary-light-5);
+  box-shadow: 0 8px 20px rgba(41, 53, 72, 0.07);
+  transform: translateY(-1px);
+}
+
+.reading-filter-index {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border-radius: var(--radius-md);
+}
+
+.reading-filter-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 
 .reading-filter-item-title {
-  flex: 1;
-  min-width: 0;
+  display: -webkit-box;
   overflow: hidden;
-  font-size: var(--font-size-sm);
+  font-size: 14px;
+  font-weight: var(--font-weight-medium);
+  line-height: 1.45;
   color: var(--color-text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .reading-filter-item-meta {
-  flex: none;
-  max-width: 220px;
-  overflow: hidden;
-  font-size: var(--font-size-2xs);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
+}
+
+.reading-filter-author {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.reading-filter-item-action {
+.reading-filter-year {
   flex: none;
+  padding: 1px 7px;
+  color: var(--color-secondary);
+  background-color: var(--color-secondary-soft);
+  border-radius: 999px;
+}
+
+.reading-filter-item-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 12px;
   font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
   color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border-radius: var(--radius-md);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.reading-filter-item:hover .reading-filter-item-action {
+  color: #ffffff;
+  background-color: var(--color-primary);
+}
+
+.reading-filter-arrow {
+  font-size: 13px;
+  line-height: 1;
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.reading-filter-item:hover .reading-filter-arrow {
+  transform: translateX(2px);
 }
 
 .metadata-panel {

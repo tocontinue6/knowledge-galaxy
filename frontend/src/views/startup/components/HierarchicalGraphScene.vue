@@ -131,7 +131,10 @@ withDefaults(defineProps<{ mode?: 'structure' | 'gap' }>(), { mode: 'structure' 
   width: 188px;
   padding: 14px 16px;
   text-align: center;
-  border-color: #afc4bc;
+  border-color: var(--ros-border-strong);
+  box-shadow:
+    0 0 0 3px rgba(113, 142, 175, 0.1),
+    var(--ros-card-shadow);
   transform: translate(-50%, -50%);
   animation-delay: 60ms;
 }
@@ -139,38 +142,52 @@ withDefaults(defineProps<{ mode?: 'structure' | 'gap' }>(), { mode: 'structure' 
 .node-bg {
   top: 4%;
   left: 50%;
+  border-color: var(--ros-node-background);
+  box-shadow:
+    0 0 0 3px rgba(102, 133, 165, 0.13),
+    var(--ros-card-shadow);
   transform: translateX(-50%);
-  border-top: 3px solid var(--ros-node-background);
   animation-delay: 180ms;
 }
 
 .node-method {
   top: 50%;
   left: 8%;
+  border-color: var(--ros-node-method);
+  box-shadow:
+    0 0 0 3px rgba(91, 140, 120, 0.13),
+    var(--ros-card-shadow);
   transform: translateY(-50%);
-  border-top: 3px solid var(--ros-node-method);
   animation-delay: 280ms;
 }
 
 .node-result {
   top: 50%;
   right: 8%;
+  border-color: var(--ros-node-result);
+  box-shadow:
+    0 0 0 3px rgba(177, 138, 91, 0.14),
+    var(--ros-card-shadow);
   transform: translateY(-50%);
-  border-top: 3px solid var(--ros-node-result);
   animation-delay: 360ms;
 }
 
 .node-gap {
   bottom: 3%;
   left: 50%;
+  border-color: var(--ros-node-gap);
+  box-shadow:
+    0 0 0 3px rgba(130, 118, 166, 0.13),
+    var(--ros-card-shadow);
   transform: translateX(-50%);
-  border-top: 3px solid var(--ros-node-gap);
   animation-delay: 440ms;
 }
 
 .node-gap.is-emphasized {
   border-color: var(--ros-node-gap);
-  box-shadow: 0 0 0 3px rgba(130, 118, 166, 0.14);
+  box-shadow:
+    0 0 0 3px rgba(130, 118, 166, 0.2),
+    var(--ros-card-shadow);
 }
 
 .node-kicker {
@@ -206,6 +223,26 @@ withDefaults(defineProps<{ mode?: 'structure' | 'gap' }>(), { mode: 'structure' 
   animation: fade-only 320ms 520ms ease both;
 }
 
+.node-bg .evidence-tag {
+  color: #5b7997;
+  background-color: rgba(102, 133, 165, 0.12);
+}
+
+.node-method .evidence-tag {
+  color: #4f7d6b;
+  background-color: rgba(91, 140, 120, 0.12);
+}
+
+.node-result .evidence-tag {
+  color: #96744b;
+  background-color: rgba(177, 138, 91, 0.14);
+}
+
+.node-gap .evidence-tag {
+  color: #75689b;
+  background-color: rgba(130, 118, 166, 0.14);
+}
+
 .sub-node {
   position: absolute;
   padding: 5px 10px;
@@ -218,9 +255,29 @@ withDefaults(defineProps<{ mode?: 'structure' | 'gap' }>(), { mode: 'structure' 
   animation: fade-only 300ms 560ms ease both;
 }
 
-.sub-a { top: 18%; left: 8%; }
-.sub-b { top: 18%; right: 8%; }
-.sub-c { bottom: 18%; right: 8%; }
+.sub-a {
+  top: 18%;
+  left: 8%;
+  color: #55728f;
+  background-color: rgba(102, 133, 165, 0.08);
+  border-color: rgba(102, 133, 165, 0.45);
+}
+
+.sub-b {
+  top: 18%;
+  right: 8%;
+  color: #8a6a42;
+  background-color: rgba(177, 138, 91, 0.09);
+  border-color: rgba(177, 138, 91, 0.45);
+}
+
+.sub-c {
+  right: 8%;
+  bottom: 18%;
+  color: #4f7a68;
+  background-color: rgba(91, 140, 120, 0.08);
+  border-color: rgba(91, 140, 120, 0.45);
+}
 
 .candidate-card {
   position: absolute;
@@ -228,9 +285,10 @@ withDefaults(defineProps<{ mode?: 'structure' | 'gap' }>(), { mode: 'structure' 
   bottom: 1%;
   width: 220px;
   padding: 12px 14px;
-  background-color: var(--ros-surface);
+  background-color: rgba(130, 118, 166, 0.05);
   border: 1px dashed var(--ros-node-gap);
   border-radius: 12px;
+  box-shadow: 0 0 0 3px rgba(130, 118, 166, 0.1);
   opacity: 0;
   animation: node-in 420ms 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

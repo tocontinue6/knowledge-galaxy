@@ -455,7 +455,10 @@ onBeforeUnmount(() => {
                   v-for="paper in projectPapers"
                   :key="paper.paperId"
                   class="paper-check-item"
-                  :class="{ 'is-disabled': paper.parseStatus !== 'COMPLETED' }"
+                  :class="{
+                    'is-disabled': paper.parseStatus !== 'COMPLETED',
+                    'is-checked': selectedCompareIds.includes(paper.paperId),
+                  }"
                 >
                   <el-checkbox
                     :model-value="selectedCompareIds.includes(paper.paperId)"
@@ -698,17 +701,17 @@ onBeforeUnmount(() => {
 }
 
 .generate-card {
-  padding: 20px 24px;
+  padding: 18px 22px;
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
-  border-radius: 16px;
-  box-shadow: 0 2px 10px rgba(31, 41, 55, 0.03);
+  border-radius: var(--radius-lg, 12px);
+  box-shadow: 0 2px 10px rgba(41, 53, 72, 0.04);
 }
 
 .generate-top {
   display: flex;
   align-items: flex-end;
-  gap: 28px;
+  gap: 18px 22px;
   flex-wrap: wrap;
 }
 
@@ -771,7 +774,7 @@ onBeforeUnmount(() => {
   color: #fff;
   background-color: var(--color-primary);
   border-color: var(--color-primary);
-  box-shadow: 0 4px 10px rgba(63, 111, 102, 0.2);
+  box-shadow: 0 4px 10px rgba(113, 142, 175, 0.22);
 }
 
 .pill-icon {
@@ -781,7 +784,7 @@ onBeforeUnmount(() => {
 }
 
 .project-block {
-  flex: 0 1 270px;
+  flex: 0 1 280px;
   min-width: 220px;
 }
 
@@ -817,7 +820,7 @@ onBeforeUnmount(() => {
   background-color: var(--color-primary);
   border: 1px solid var(--color-primary);
   border-radius: 10px;
-  box-shadow: 0 4px 10px rgba(63, 111, 102, 0.18);
+  box-shadow: 0 4px 10px rgba(113, 142, 175, 0.2);
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     border-color var(--duration-fast) var(--ease-standard),
@@ -844,7 +847,7 @@ onBeforeUnmount(() => {
 .generate-papers {
   margin-top: 16px;
   padding-top: 14px;
-  border-top: 1px dashed var(--color-border);
+  border-top: 1px solid var(--color-border);
 }
 
 .generate-field {
@@ -866,7 +869,7 @@ onBeforeUnmount(() => {
 
 .generate-select {
   width: 100%;
-  max-width: 480px;
+  max-width: 560px;
 }
 
 .generate-hint {
@@ -897,12 +900,12 @@ onBeforeUnmount(() => {
 .paper-checklist {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  max-width: 560px;
-  padding: var(--space-2);
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px 14px;
   background-color: var(--color-bg-subtle);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg, 12px);
 }
 
 .paper-checklist-head {
@@ -910,40 +913,73 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.paper-checklist-head > span:last-child {
+  padding: 2px 9px;
   font-size: var(--font-size-2xs);
-  color: var(--color-text-tertiary);
+  font-weight: var(--font-weight-medium, 500);
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border-radius: 999px;
 }
 
 .paper-checklist-state {
-  padding: var(--space-2) 0;
+  padding: var(--space-3) 0;
   font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
+  text-align: center;
 }
 
 .paper-check-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  max-height: 240px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 268px;
+  padding-right: 2px;
   overflow-y: auto;
 }
 
 .paper-check-item {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: 4px 6px;
+  gap: 9px;
+  min-height: 52px;
+  padding: 8px 11px;
+  margin: 0;
   cursor: pointer;
-  border-radius: var(--radius-sm);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  transition:
+    border-color var(--duration-fast, 150ms) var(--ease-standard, ease),
+    background-color var(--duration-fast, 150ms) var(--ease-standard, ease),
+    box-shadow var(--duration-fast, 150ms) var(--ease-standard, ease);
 }
 
-.paper-check-item:hover {
+.paper-check-item :deep(.el-checkbox) {
+  flex-shrink: 0;
+  height: auto;
+  margin-right: 0;
+}
+
+.paper-check-item:hover:not(.is-disabled) {
   background-color: var(--color-bg-surface);
+  border-color: var(--color-border-strong);
+}
+
+.paper-check-item.is-checked {
+  background-color: var(--color-primary-light-9);
+  border-color: var(--color-primary-light-5);
+  box-shadow: 0 0 0 2px rgba(113, 142, 175, 0.1);
 }
 
 .paper-check-item.is-disabled {
   cursor: not-allowed;
-  opacity: 0.6;
+  background-color: var(--color-bg-surface);
+  opacity: 0.58;
 }
 
 .paper-check-title {
@@ -951,15 +987,20 @@ onBeforeUnmount(() => {
   min-width: 0;
   overflow: hidden;
   font-size: var(--font-size-xs);
+  line-height: 1.45;
   color: var(--color-text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 
 .paper-check-meta {
   flex-shrink: 0;
+  align-self: flex-start;
+  padding-top: 1px;
   font-size: var(--font-size-2xs);
   color: var(--color-text-tertiary);
+  white-space: nowrap;
 }
 
 .generate-error {
@@ -1333,6 +1374,16 @@ onBeforeUnmount(() => {
 
   .search-input {
     width: 160px;
+  }
+}
+
+@media (max-width: 720px) {
+  .generate-card {
+    padding: 16px;
+  }
+
+  .paper-check-list {
+    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -20,6 +20,10 @@ database/storage/
 deploy/grobid/images/
 deploy/grobid/data/
 deploy/grobid/logs/
+deploy/grobid/.env
+# 生产环境真实配置文件（只提交 *.example）
+deploy/prod/*.env
+deploy/prod/*.local
 # Neo4j 运行数据与凭据（不入库）
 deploy/neo4j/data/
 deploy/neo4j/logs/

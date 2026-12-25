@@ -1,0 +1,24 @@
+# /etc/systemd/system/research-os.service
+# 部署后执行：
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now research-os
+#   sudo systemctl status research-os
+[Unit]
+Description=Knowledge Galaxy Research OS
+After=network.target mysql.service redis-server.service
+Wants=mysql.service redis-server.service
+
+[Service]
+Type=simple
+User=researchos
+Group=researchos
+WorkingDirectory=/opt/research-os
+EnvironmentFile=/etc/research-os/research-os.env
+ExecStart=/usr/bin/java -Xms512m -Xmx1536m -jar /opt/research-os/backend/research-os-0.1.0-SNAPSHOT.jar
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

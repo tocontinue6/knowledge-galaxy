@@ -1,0 +1,19 @@
+# /etc/cloudflared/config.yml
+# 使用前：
+#   1. 域名接入 Cloudflare（修改 NS）并完成实名；
+#   2. 服务器安装 cloudflared 后执行：
+#        cloudflared tunnel login
+#        cloudflared tunnel create research-os
+#        cloudflared tunnel route dns research-os YOUR_DOMAIN
+#   3. 把 <TUNNEL_UUID> 替换为实际 UUID，并确认 credentials-file 路径存在。
+#
+# 启动：cloudflared tunnel run research-os
+# 常驻：cloudflared service install（或按 cloudflared 官方 systemd 方式注册）
+
+tunnel: <TUNNEL_UUID>
+credentials-file: /etc/cloudflared/<TUNNEL_UUID>.json
+
+ingress:
+  - hostname: YOUR_DOMAIN
+    service: http://127.0.0.1:8088
+  - service: http_status:404

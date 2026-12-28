@@ -42,12 +42,11 @@ defineProps<{
   font-family: Georgia, 'Times New Roman', serif;
   color: #2f3a4c;
   background-color: rgba(255, 255, 255, 0.96);
-  border: 1px solid rgba(199, 212, 227, 0.9);
-  border-top: 2px solid var(--paper-accent, #718eaf);
-  border-radius: 5px;
+  border: 1px solid var(--paper-accent, #718eaf);
+  border-radius: 12px;
   box-shadow:
-    0 12px 30px rgba(41, 53, 72, 0.12),
-    0 2px 6px rgba(41, 53, 72, 0.06);
+    0 0 0 3px color-mix(in srgb, var(--paper-accent, #718eaf) 13%, transparent),
+    var(--ros-card-shadow, 0 2px 12px rgba(39, 55, 75, 0.04));
 }
 
 .paper-head {

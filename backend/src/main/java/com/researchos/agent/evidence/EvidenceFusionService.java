@@ -1,5 +1,7 @@
 package com.researchos.agent.evidence;
 
+import com.researchos.agent.task.EvidenceBudgetProfile;
+import com.researchos.agent.task.TaskPolicy;
 import com.researchos.agent.tool.ToolContext;
 import com.researchos.knowledge.KnowledgeItem;
 import com.researchos.retrieval.dto.RetrievalItem;
@@ -15,7 +17,8 @@ import java.util.Set;
 
 /**
  * 证据融合：合并原文分块、已审核知识、知识关系与关系证据，统一去重、排序、预算分配，
- * 并给出证据充分性判定与冲突信号。关系类型不做枚举判断，只按"是否可回溯原文"排序。
+ * 并通过 EvidenceAssessor 给出任务相关的充分性评估与冲突信号。
+ * 关系类型不做枚举判断，只按"是否可回溯原文"排序；预算只读取 EvidenceBudgetProfile，不复制第二套融合算法。
  */
 @Service
 public class EvidenceFusionService {
@@ -27,15 +30,23 @@ public class EvidenceFusionService {
     private static final String KIND_RELATION_EVIDENCE = "relationEvidence";
 
     private final EvidenceProperties properties;
+    private final EvidenceAssessor assessor;
 
-    public EvidenceFusionService(EvidenceProperties properties) {
+    public EvidenceFusionService(EvidenceProperties properties, EvidenceAssessor assessor) {
         this.properties = properties;
+        this.assessor = assessor;
     }
 
+    /** 兼容入口：使用现网 QA 默认档案与默认策略（预算值来自 EvidenceProperties） */
     public EvidenceBundle fuse(ToolContext context) {
+        return fuse(context, defaultProfile(), TaskPolicy.QA_DEFAULT);
+    }
+
+    public EvidenceBundle fuse(ToolContext context, EvidenceBudgetProfile profile, TaskPolicy policy) {
         if (context == null) {
             return EvidenceBundle.empty();
         }
+        EvidenceBudgetProfile budget = profile == null ? defaultProfile() : profile;
         Map<String, EvidenceItem> unique = new LinkedHashMap<>();
         for (RetrievalItem item : context.getRetrievalItems()) {
             EvidenceItem evidence = fromRetrieval(item);
@@ -66,24 +77,33 @@ public class EvidenceFusionService {
                 Comparator.comparingDouble(EvidenceItem::score).reversed()
                         .thenComparing(EvidenceItem::refId, Comparator.nullsLast(Long::compareTo)));
 
-        RenderState state = new RenderState(properties.getTotalChars());
-        renderChunks(state, chunks);
-        renderRelations(state, relations);
-        renderKnowledge(state, knowledge);
-        renderRelationEvidence(state, relationEvidence);
+        RenderState state = new RenderState(budget.maxTotalChars());
+        renderChunks(state, chunks, budget.maxChunkChars());
+        renderRelations(state, relations, budget.maxRelationChars());
+        renderKnowledge(state, knowledge, budget.maxKnowledgeChars());
+        renderRelationEvidence(state, relationEvidence, budget.maxRelationEvidenceChars());
 
-        // 充分性按"实际进入上下文"的分块判断：被预算截掉的分块不能算作可用证据
-        boolean insufficient = state.countChunk < Math.max(1, properties.getMinHits())
-                || topIncludedChunkScore(state) < properties.getMinScore();
         List<EvidenceBundle.Conflict> conflicts = detectConflicts(relations);
+        boolean budgetExhausted = state.budgetExhausted || context.isToolBudgetExhausted();
+        EvidenceFacts facts = new EvidenceFacts(
+                state.included.size(), state.countChunk, state.countKnowledge, state.countRelation,
+                state.countRelationEvidence, unique.size(), topIncludedChunkScore(state),
+                state.truncated, budgetExhausted, !conflicts.isEmpty(),
+                context.getUserOverview(), context.getQuery());
+        EvidenceAssessment assessment = assessor.assess(facts, policy, budget);
         Map<String, Integer> counts = Map.of(
                 KIND_CHUNK, state.countChunk,
                 KIND_KNOWLEDGE, state.countKnowledge,
                 KIND_RELATION, state.countRelation,
                 KIND_RELATION_EVIDENCE, state.countRelationEvidence);
         return new EvidenceBundle(state.included, counts, state.refKinds, state.truncated,
-                state.budgetExhausted || context.isToolBudgetExhausted(), insufficient, conflicts,
-                state.builder.toString().trim());
+                budgetExhausted, assessment, conflicts, state.builder.toString().trim());
+    }
+
+    private EvidenceBudgetProfile defaultProfile() {
+        return new EvidenceBudgetProfile("QA", properties.getTotalChars(), properties.getChunkChars(),
+                properties.getRelationChars(), properties.getKnowledgeChars(),
+                properties.getRelationEvidenceChars(), properties.getMinHits(), properties.getMinScore());
     }
 
     private EvidenceItem fromRetrieval(RetrievalItem item) {
@@ -123,13 +143,13 @@ public class EvidenceFusionService {
                 .toList();
     }
 
-    private void renderChunks(RenderState state, List<EvidenceItem> chunks) {
+    private void renderChunks(RenderState state, List<EvidenceItem> chunks, int kindBudget) {
         int used = 0;
         for (EvidenceItem chunk : chunks) {
             String block = "[" + (state.nextRef) + "] 原文｜文献#" + safe(chunk.paperId())
                     + " 第" + safe(chunk.pageNumber()) + "页\n"
                     + truncate(chunk.text()) + "\n\n";
-            if (!state.canAppend(block, used, properties.getChunkChars())) {
+            if (!state.canAppend(block, used, kindBudget)) {
                 state.truncated = true;
                 return;
             }
@@ -139,11 +159,11 @@ public class EvidenceFusionService {
         }
     }
 
-    private void renderRelations(RenderState state, List<EvidenceItem> relations) {
+    private void renderRelations(RenderState state, List<EvidenceItem> relations, int kindBudget) {
         int used = 0;
         for (EvidenceItem relation : relations) {
             String block = relationBlock(state.nextRelationRef, relation);
-            if (!state.canAppend(block, used, properties.getRelationChars())) {
+            if (!state.canAppend(block, used, kindBudget)) {
                 state.truncated = true;
                 return;
             }
@@ -153,14 +173,14 @@ public class EvidenceFusionService {
         }
     }
 
-    private void renderKnowledge(RenderState state, List<EvidenceItem> knowledge) {
+    private void renderKnowledge(RenderState state, List<EvidenceItem> knowledge, int kindBudget) {
         int used = 0;
         for (EvidenceItem item : knowledge) {
             String type = String.valueOf(item.meta().getOrDefault("knowledgeType", ""));
             String block = "[" + (state.nextRef) + "] 知识｜知识#" + item.refId() + " " + item.title()
                     + (type.isBlank() ? "" : "（" + type + "）") + "\n"
                     + truncate(item.text()) + "\n\n";
-            if (!state.canAppend(block, used, properties.getKnowledgeChars())) {
+            if (!state.canAppend(block, used, kindBudget)) {
                 state.truncated = true;
                 return;
             }
@@ -170,13 +190,14 @@ public class EvidenceFusionService {
         }
     }
 
-    private void renderRelationEvidence(RenderState state, List<EvidenceItem> evidences) {
+    private void renderRelationEvidence(RenderState state, List<EvidenceItem> evidences,
+                                        int kindBudget) {
         int used = 0;
         for (EvidenceItem evidence : evidences) {
             String block = "[E" + (state.nextEvidenceRef) + "] 关系证据｜文献#"
                     + safe(evidence.paperId()) + " 第" + safe(evidence.pageNumber()) + "页\n"
                     + truncate(evidence.text()) + "\n\n";
-            if (!state.canAppend(block, used, properties.getRelationEvidenceChars())) {
+            if (!state.canAppend(block, used, kindBudget)) {
                 state.truncated = true;
                 return;
             }

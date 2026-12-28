@@ -40,8 +40,8 @@ export interface CitationItem {
   evidenceType?: 'CHUNK' | 'RELATION'
 }
 
-/** 结论依据：每条实质结论的来源属性 */
-export type ClaimKind = 'FACT' | 'SYNTHESIS' | 'INFERENCE'
+/** 结论依据：每条实质结论的来源属性（HYPOTHESIS 仅探索类任务策略允许） */
+export type ClaimKind = 'FACT' | 'SYNTHESIS' | 'INFERENCE' | 'HYPOTHESIS'
 
 export interface ClaimItem {
   text: string
@@ -81,6 +81,23 @@ export interface GraphRelationEvidence {
 }
 
 /** 证据融合摘要 */
+/** 证据充分性评估（v1）：任务相关的可回答性判断，不展示未经校准的置信度 */
+export interface EvidenceAssessment {
+  status: 'SUFFICIENT' | 'PARTIAL' | 'INSUFFICIENT'
+  evidenceCount: number
+  originalChunkCount: number
+  knowledgeCount: number
+  relationCount: number
+  relationEvidenceCount: number
+  retrievalSucceeded: boolean
+  citationAvailable: boolean
+  conflictDetected: boolean
+  budgetTruncated: boolean
+  insufficientReasons: string[]
+  missingEvidenceTypes: string[]
+  assessmentVersion: string
+}
+
 export interface EvidenceSummary {
   chunkCount: number
   knowledgeCount: number
@@ -91,6 +108,8 @@ export interface EvidenceSummary {
   insufficient: boolean
   conflicts: Array<Record<string, unknown>>
   relations: GraphRelationEvidence[]
+  /** 证据评估（可选字段：旧事件无该字段时照常工作） */
+  assessment?: EvidenceAssessment | null
 }
 
 export type MessageRole = 'USER' | 'ASSISTANT'

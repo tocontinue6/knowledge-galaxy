@@ -22,6 +22,7 @@ public class PromptTemplates {
     private final String citationIntentTemplate;
     private final String translateTemplate;
     private final String plannerTemplate;
+    private final String taskClassifierTemplate;
     private final String paperGraphUnderstandTemplate;
     private final String paperGraphBackgroundTemplate;
     private final String paperGraphMethodTemplate;
@@ -51,6 +52,7 @@ public class PromptTemplates {
         this.citationIntentTemplate = load("prompts/citation-intent.md");
         this.translateTemplate = load("prompts/paper-translate.md");
         this.plannerTemplate = load("prompts/agent-planner.md");
+        this.taskClassifierTemplate = load("prompts/agent-task-classifier.md");
         this.paperGraphUnderstandTemplate = load("prompts/paper-graph-understand.md");
         this.paperGraphBackgroundTemplate = load("prompts/paper-graph-background.md");
         this.paperGraphMethodTemplate = load("prompts/paper-graph-method.md");
@@ -114,6 +116,11 @@ public class PromptTemplates {
     /** 工具计划器，输出严格 JSON 计划 */
     public String planner() {
         return plannerTemplate;
+    }
+
+    /** 任务分类器，只输出任务类型与目标，不决定权限与工具 */
+    public String taskClassifier() {
+        return taskClassifierTemplate;
     }
 
     // ---- 单篇论文知识图谱新版 prompt 组（阶段 3） ----

@@ -58,6 +58,32 @@ export interface PlanReadyPayload {
   }>
 }
 
+/** 任务分类：只暴露对前端有意义的分类信息，不含风险/确认等服务端策略字段 */
+export interface TaskClassifiedPayload {
+  taskType: string
+  objective: string
+  complexity: string
+  source: string
+  status: string
+}
+
+/** 证据充分性评估（v1） */
+export interface EvidenceAssessmentPayload {
+  status: 'SUFFICIENT' | 'PARTIAL' | 'INSUFFICIENT'
+  evidenceCount: number
+  originalChunkCount: number
+  knowledgeCount: number
+  relationCount: number
+  relationEvidenceCount: number
+  retrievalSucceeded: boolean
+  citationAvailable: boolean
+  conflictDetected: boolean
+  budgetTruncated: boolean
+  insufficientReasons: string[]
+  missingEvidenceTypes: string[]
+  assessmentVersion: string
+}
+
 /** 证据融合摘要：四类证据计数、冲突与截断标记 */
 export interface EvidenceReadyPayload {
   chunkCount: number
@@ -81,6 +107,8 @@ export interface EvidenceReadyPayload {
     paperId: number | null
     pageNumber: number | null
   }>
+  /** 证据评估（可选字段：旧事件无该字段时照常工作） */
+  assessment?: EvidenceAssessmentPayload | null
 }
 
 /** 结论依据：每条实质结论的来源属性 */
@@ -128,6 +156,7 @@ export interface RunFailedPayload {
 export interface AgentEventMap {
   run_started: RunStartedPayload
   agent_status: AgentStatusPayload
+  task_classified: TaskClassifiedPayload
   plan_ready: PlanReadyPayload
   tool_started: ToolStartedPayload
   tool_completed: ToolCompletedPayload
@@ -166,6 +195,7 @@ export interface SseHandle {
 const EVENT_TYPES: readonly AgentEventType[] = [
   'run_started',
   'agent_status',
+  'task_classified',
   'plan_ready',
   'tool_started',
   'tool_completed',

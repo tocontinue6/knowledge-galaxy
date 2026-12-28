@@ -33,8 +33,21 @@ public record RunContext(
         /** 本轮输入框「+」附加的论文编号（结构化，供检索与工具规划聚焦） */
         List<Long> contextPaperIds,
         /** 本轮附加参考资料说明文本，仅进入回答提示词，不参与检索词 */
-        String contextNote
+        String contextNote,
+        /** 任务分类快照 JSON（可选，历史数据缺字段按 null 处理） */
+        String taskClassification
 ) {
+
+    /** 兼容旧调用方的 19 参数构造器（新增任务分类快照前） */
+    public RunContext(List<GlossaryHitResponse> glossary, Long paperId, Integer pageFrom, Integer pageTo,
+                      String selectionText, Long taskId, Long summaryId, Integer glossaryVersion,
+                      String summaryStatus, String artifactType, Long artifactId, String artifactStatus,
+                      Integer paragraphIndex, Integer charOffset, String titlePath, String agentTrace,
+                      List<Long> memoryIds, List<Long> contextPaperIds, String contextNote) {
+        this(glossary, paperId, pageFrom, pageTo, selectionText, taskId, summaryId, glossaryVersion,
+                summaryStatus, artifactType, artifactId, artifactStatus, paragraphIndex, charOffset,
+                titlePath, agentTrace, memoryIds, contextPaperIds, contextNote, null);
+    }
 
     /** 兼容旧调用方的 17 参数构造器 */
     public RunContext(List<GlossaryHitResponse> glossary, Long paperId, Integer pageFrom, Integer pageTo,
@@ -44,7 +57,7 @@ public record RunContext(
                       List<Long> memoryIds) {
         this(glossary, paperId, pageFrom, pageTo, selectionText, taskId, summaryId, glossaryVersion,
                 summaryStatus, artifactType, artifactId, artifactStatus, paragraphIndex, charOffset,
-                titlePath, agentTrace, memoryIds, null, null);
+                titlePath, agentTrace, memoryIds, null, null, null);
     }
 
     public static final RunContext EMPTY = new RunContext(null, null, null, null, null, null, null,
@@ -55,14 +68,14 @@ public record RunContext(
         return new RunContext(hits, paperId, pageFrom, pageTo, selectionText, taskId, summaryId,
                 glossaryVersion, summaryStatus, artifactType, artifactId, artifactStatus,
                 paragraphIndex, charOffset, titlePath, agentTrace, memoryIds, contextPaperIds,
-                contextNote);
+                contextNote, taskClassification);
     }
 
     /** 合并后台任务产物，保留其余上下文；type 取值 SUMMARY / TRANSLATION / LINKS */
     public RunContext withArtifact(String type, Long id, String status) {
         return new RunContext(glossary, paperId, pageFrom, pageTo, selectionText, taskId, summaryId,
                 glossaryVersion, summaryStatus, type, id, status, paragraphIndex, charOffset,
-                titlePath, agentTrace, memoryIds, contextPaperIds, contextNote);
+                titlePath, agentTrace, memoryIds, contextPaperIds, contextNote, taskClassification);
     }
 
     /** 合并运行轨迹快照，保留其余上下文 */
@@ -70,7 +83,7 @@ public record RunContext(
         return new RunContext(glossary, paperId, pageFrom, pageTo, selectionText, taskId, summaryId,
                 glossaryVersion, summaryStatus, artifactType, artifactId, artifactStatus,
                 paragraphIndex, charOffset, titlePath, trace, memoryIds, contextPaperIds,
-                contextNote);
+                contextNote, taskClassification);
     }
 
     /** 合并本次使用的记忆编号列表，保留其余上下文 */
@@ -78,7 +91,15 @@ public record RunContext(
         return new RunContext(glossary, paperId, pageFrom, pageTo, selectionText, taskId, summaryId,
                 glossaryVersion, summaryStatus, artifactType, artifactId, artifactStatus,
                 paragraphIndex, charOffset, titlePath, agentTrace, ids, contextPaperIds,
-                contextNote);
+                contextNote, taskClassification);
+    }
+
+    /** 合并任务分类快照，保留其余上下文 */
+    public RunContext withTaskClassification(String classificationJson) {
+        return new RunContext(glossary, paperId, pageFrom, pageTo, selectionText, taskId, summaryId,
+                glossaryVersion, summaryStatus, artifactType, artifactId, artifactStatus,
+                paragraphIndex, charOffset, titlePath, agentTrace, memoryIds, contextPaperIds,
+                contextNote, classificationJson);
     }
 
     /** 是否为 DOCX 段落级选区 */

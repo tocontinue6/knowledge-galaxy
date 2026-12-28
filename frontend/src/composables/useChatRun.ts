@@ -33,10 +33,12 @@ export function useChatRun() {
   const glossaryHits = ref<GlossaryHit[]>([])
   /** 本次运行的工具计划（模型编排或规则兜底） */
   const plan = ref<AgentPlanView | null>(null)
-  /** 证据融合摘要：四类证据计数与冲突信号 */
+  /** 证据融合摘要：四类证据计数、冲突信号与可选评估 */
   const evidence = ref<EvidenceSummary | null>(null)
-  /** 结论依据：FACT / SYNTHESIS / INFERENCE */
+  /** 结论依据：FACT / SYNTHESIS / INFERENCE / HYPOTHESIS */
   const claims = ref<ClaimItem[]>([])
+  /** 本次运行的任务类型（仅记录，不改变主要交互） */
+  const taskType = ref('')
   let handle: SseHandle | null = null
 
   function start(id: number): void {
@@ -55,6 +57,7 @@ export function useChatRun() {
     errorRetryable.value = false
     stage.value = ''
     stageKey.value = ''
+    taskType.value = ''
     running.value = true
     handle = openSseStream({
       path: `/v1/agent/runs/${id}/events`,
@@ -80,6 +83,10 @@ export function useChatRun() {
       case 'agent_status':
         stageKey.value = event.data.stage
         stage.value = event.data.label
+        break
+      case 'task_classified':
+        // 先只记录任务类型，不改变主要交互
+        taskType.value = event.data.taskType
         break
       case 'plan_ready':
         plan.value = {
@@ -120,12 +127,16 @@ export function useChatRun() {
           insufficient: event.data.insufficient,
           conflicts: event.data.conflicts,
           relations: event.data.relations,
+          assessment: event.data.assessment ?? null,
         }
         break
       case 'answer_claims':
         claims.value = event.data.claims.map((claim) => ({
           text: claim.text,
-          kind: claim.kind === 'FACT' || claim.kind === 'INFERENCE' ? claim.kind : 'SYNTHESIS',
+          kind:
+            claim.kind === 'FACT' || claim.kind === 'INFERENCE' || claim.kind === 'HYPOTHESIS'
+              ? claim.kind
+              : 'SYNTHESIS',
           evidenceRefs: claim.evidenceRefs ?? [],
           downgraded: claim.downgraded,
         }))
@@ -222,6 +233,7 @@ export function useChatRun() {
     claims.value = []
     stage.value = ''
     stageKey.value = ''
+    taskType.value = ''
     errorMessage.value = ''
     errorSuggestion.value = ''
     errorRetryable.value = false
@@ -285,6 +297,7 @@ export function useChatRun() {
     plan,
     evidence,
     claims,
+    taskType,
     start,
     hydrate,
     stop,

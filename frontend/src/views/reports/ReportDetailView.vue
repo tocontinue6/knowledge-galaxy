@@ -15,7 +15,10 @@ import type { AnalysisReport, ReportExportFormat, ReportVersion } from '@/types/
 import { REPORT_EXPORT_OPTIONS, REPORT_TYPE_LABELS } from '@/types/report'
 import { formatDateTime } from '@/utils/format'
 import ReportContentView from '@/components/report/ReportContentView.vue'
+import CompareReportView from '@/components/report/CompareReportView.vue'
+import SingleReportView from '@/components/report/SingleReportView.vue'
 import { normalizeCompareReportContent } from '@/components/report/compareReportFormat'
+import { normalizeSingleReportContent } from '@/components/report/singleReportFormat'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
@@ -53,6 +56,21 @@ const displayContent = computed<Record<string, unknown>>(() => {
     ? normalizeCompareReportContent(content)
     : content
 })
+
+/** 单篇文献分析报告的易读渲染内容：结合知识图谱与阅读批注解释四个方面 */
+const singleReportContent = computed(() => normalizeSingleReportContent(report.value?.content))
+
+/** 编辑时以当前展示的可读结构为草稿，旧的图谱数据报告保存后转为可读结构 */
+function editableSource(): Record<string, unknown> {
+  const source = report.value?.content ?? {}
+  if (report.value?.reportType === 'PAPER_COMPARE') {
+    return normalizeCompareReportContent(source)
+  }
+  if (report.value?.reportType === 'PAPER_ANALYSIS') {
+    return normalizeSingleReportContent(source) as unknown as Record<string, unknown>
+  }
+  return source
+}
 
 const sourceLabel = '文献'
 
@@ -103,11 +121,7 @@ function openEdit(): void {
     return
   }
   editTitle.value = report.value.title
-  const source =
-    report.value.reportType === 'PAPER_COMPARE'
-      ? normalizeCompareReportContent(report.value.content ?? {})
-      : (report.value.content ?? {})
-  editContent.value = JSON.parse(JSON.stringify(source)) as Record<string, unknown>
+  editContent.value = JSON.parse(JSON.stringify(editableSource())) as Record<string, unknown>
   editChangeNote.value = ''
   emptyContentText.value =
     Object.keys(editContent.value).length === 0
@@ -309,20 +323,47 @@ onMounted(loadReport)
         </p>
       </div>
       <div v-if="report && editMode" class="header-actions">
-        <el-button size="small" :disabled="savingEdit" @click="cancelEdit">取消编辑</el-button>
+        <el-button size="small" :disabled="savingEdit" @click="cancelEdit">
+          <svg class="action-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="m4.5 4.5 7 7m0-7-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+          取消编辑
+        </el-button>
         <el-button size="small" type="primary" :loading="savingEdit" @click="submitEdit">
+          <svg v-if="!savingEdit" class="action-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="m3.5 8.2 3 3 6-6.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
           保存修改
         </el-button>
       </div>
       <div v-else-if="report" class="header-actions">
-        <el-button size="small" @click="openEdit">编辑正文</el-button>
-        <el-button size="small" @click="openVersions">历史版本</el-button>
+        <el-button size="small" @click="openEdit">
+          <svg class="action-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M10.9 2.9 13.1 5.1 5.5 12.7l-2.8.4.4-2.8 7.8-7.4Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+          </svg>
+          编辑正文
+        </el-button>
+        <el-button size="small" @click="openVersions">
+          <svg class="action-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.3" stroke="currentColor" stroke-width="1.3" />
+            <path d="M8 5.2V8l2 1.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          历史版本
+        </el-button>
         <el-dropdown
           trigger="click"
           :disabled="exporting"
           @command="handleExportCommand"
         >
-          <el-button size="small" :loading="exporting">导出</el-button>
+          <el-button size="small" :loading="exporting">
+            <svg v-if="!exporting" class="action-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 2.8v7.2m0 0 2.5-2.5M8 10 5.5 7.5M3.2 12.6h9.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            导出
+            <svg class="action-caret" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="m4.8 6.6 3.2 3.2 3.2-3.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </el-button>
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item
@@ -335,7 +376,13 @@ onMounted(loadReport)
             </el-dropdown-menu>
           </template>
         </el-dropdown>
-        <el-button size="small" type="danger" plain @click="handleDelete">删除</el-button>
+        <span class="action-divider" aria-hidden="true"></span>
+        <el-button size="small" type="danger" plain @click="handleDelete">
+          <svg class="action-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3.5 4.5h9M6.2 4.5V3.2h3.6v1.3M5 4.5l.5 8.3h5L11 4.5M6.8 7v3.4M9.2 7v3.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          删除
+        </el-button>
       </div>
     </header>
 
@@ -417,7 +464,11 @@ onMounted(loadReport)
               title="暂无报告内容"
               description="报告内容为空，可点击「编辑正文」补充"
             />
-            <ReportContentView v-else :content="displayContent" />
+            <SingleReportView
+              v-else-if="report.reportType === 'PAPER_ANALYSIS'"
+              :content="singleReportContent"
+            />
+            <CompareReportView v-else :content="displayContent" />
           </template>
         </el-card>
 
@@ -478,12 +529,14 @@ onMounted(loadReport)
 
 .page-header {
   display: flex;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
+  gap: var(--space-4);
 }
 
 .header-main {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
@@ -492,7 +545,10 @@ onMounted(loadReport)
 .page-title {
   margin: 0;
   font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.45;
   color: var(--color-text-primary);
+  word-break: break-word;
 }
 
 .page-desc {
@@ -503,6 +559,7 @@ onMounted(loadReport)
 
 .title-editor {
   width: min(560px, 70vw);
+  max-width: 100%;
 }
 
 .title-editor :deep(.el-input__wrapper) {
@@ -557,10 +614,107 @@ onMounted(loadReport)
 }
 
 .header-actions {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  flex-wrap: wrap;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: -2px;
+}
+
+.header-actions :deep(.el-button) {
+  height: 30px;
+  margin-left: 0;
+  padding: 0 10px;
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  box-shadow: none;
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.header-actions :deep(.el-button:hover),
+.header-actions :deep(.el-button:focus-visible) {
+  color: var(--color-secondary);
+  background-color: rgba(113, 142, 175, 0.09);
+  border-color: rgba(113, 142, 175, 0.16);
+}
+
+.header-actions :deep(.el-button:active) {
+  background-color: var(--color-primary-soft);
+}
+
+.header-actions :deep(.el-button--primary) {
+  color: #fff;
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+  box-shadow: 0 2px 6px rgba(113, 142, 175, 0.22);
+}
+
+.header-actions :deep(.el-button--primary:hover),
+.header-actions :deep(.el-button--primary:focus-visible) {
+  color: #fff;
+  background-color: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+}
+
+.header-actions :deep(.el-button--danger) {
+  color: var(--color-danger);
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.header-actions :deep(.el-button--danger:hover),
+.header-actions :deep(.el-button--danger:focus-visible) {
+  color: #a5665e;
+  background-color: var(--color-danger-soft);
+  border-color: var(--color-danger-light-5);
+}
+
+.header-actions :deep(.el-dropdown) {
+  display: inline-flex;
+}
+
+.header-actions :deep(.action-icon) {
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  flex-shrink: 0;
+  vertical-align: -2px;
+}
+
+.header-actions :deep(.action-caret) {
+  width: 12px;
+  height: 12px;
+  margin-left: 2px;
+  vertical-align: -1px;
+  opacity: 0.65;
+}
+
+.action-divider {
+  width: 1px;
+  height: 15px;
+  margin: 0 5px;
+  background-color: var(--color-border-strong);
+  opacity: 0.7;
+}
+
+@media (max-width: 760px) {
+  .page-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .header-actions {
+    align-self: flex-end;
+    margin-top: 0;
+  }
 }
 
 .detail-grid {

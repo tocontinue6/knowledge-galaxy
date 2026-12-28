@@ -30,6 +30,8 @@ public class NotificationService {
     public static final String TYPE_GROUP_ANNOUNCEMENT = "GROUP_ANNOUNCEMENT";
     public static final String TYPE_GROUP_EXIT = "GROUP_EXIT";
     public static final String TYPE_RESOURCE_SHARED = "RESOURCE_SHARED";
+    public static final String TYPE_PAPER_GRAPH = "PAPER_GRAPH";
+    public static final String TYPE_PAPER_MAINLINE = "PAPER_MAINLINE";
     public static final String TYPE_SYSTEM = "SYSTEM";
 
     /** 业务对象类型：小组与申请 */
@@ -37,6 +39,8 @@ public class NotificationService {
     public static final String BUSINESS_APPLICATION = "GROUP_APPLICATION";
     public static final String BUSINESS_SHARE = "SHARE";
     public static final String BUSINESS_FILE = "FILE";
+    public static final String BUSINESS_PAPER_GRAPH = "PAPER_GRAPH";
+    public static final String BUSINESS_PAPER_MAINLINE = "PAPER_MAINLINE";
 
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_TITLE_LENGTH = 255;

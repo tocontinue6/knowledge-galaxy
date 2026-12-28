@@ -704,8 +704,8 @@ onBeforeUnmount(() => {
   padding: 18px 22px;
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg, 12px);
-  box-shadow: 0 2px 10px rgba(41, 53, 72, 0.04);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
 }
 
 .generate-top {
@@ -1012,8 +1012,8 @@ onBeforeUnmount(() => {
   overflow: hidden;
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
-  border-radius: 16px;
-  box-shadow: 0 2px 10px rgba(31, 41, 55, 0.03);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
 }
 
 .list-toolbar {

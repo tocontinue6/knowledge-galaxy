@@ -152,6 +152,7 @@ public class TaskWorker {
                     log.warn("标记研究关系可能过期失败 paperId={} cause={}",
                             task.getBusinessId(), ex.getMessage());
                 }
+                notifyPaperMainlineCompleted(task);
                 log.info("研究主线生成任务完成 taskId={} projectId={} paperId={}",
                         task.getId(), task.getProjectId(), task.getBusinessId());
             } else if ("CROSS_PAPER_MATCH".equals(task.getTaskType())) {
@@ -269,6 +270,7 @@ public class TaskWorker {
      */
     private void buildPaperGraph(TaskRecord task) {
         paperGraphDraftService.execute(task);
+        notifyPaperGraphCompleted(task);
     }
 
     /**
@@ -361,6 +363,51 @@ public class TaskWorker {
         } catch (RuntimeException ex) {
             log.warn("解析完成通知写入失败 fileId={} cause={}", file.getId(), ex.getMessage());
         }
+    }
+
+    /** 单篇图谱生成完成通知：通知写入失败只告警，不影响图谱结果 */
+    private void notifyPaperGraphCompleted(TaskRecord task) {
+        notifyTaskCompleted(task, NotificationService.TYPE_PAPER_GRAPH,
+                NotificationService.BUSINESS_PAPER_GRAPH, "知识图谱生成完成",
+                "的知识图谱草稿已生成，请前往知识图谱查看并审核。");
+    }
+
+    /** 研究主线生成完成通知：通知写入失败只告警，不影响研究主线结果 */
+    private void notifyPaperMainlineCompleted(TaskRecord task) {
+        notifyTaskCompleted(task, NotificationService.TYPE_PAPER_MAINLINE,
+                NotificationService.BUSINESS_PAPER_MAINLINE, "研究主线生成完成",
+                "的研究主线已生成，请前往研究主线查看。");
+    }
+
+    private void notifyTaskCompleted(TaskRecord task, String notifyType, String businessType,
+                                     String title, String suffix) {
+        Long userId = task.getUserId() == null ? task.getCreatedBy() : task.getUserId();
+        if (userId == null) {
+            return;
+        }
+        try {
+            notificationService.notify(userId, notifyType, title,
+                    paperNoticeName(task.getBusinessId()) + suffix,
+                    businessType, task.getBusinessId());
+        } catch (RuntimeException ex) {
+            log.warn("任务完成通知写入失败 taskId={} type={} cause={}",
+                    task.getId(), notifyType, ex.getMessage());
+        }
+    }
+
+    private String paperNoticeName(Long paperId) {
+        if (paperId == null) {
+            return "论文";
+        }
+        try {
+            Paper paper = paperMapper.selectById(paperId);
+            if (paper != null && paper.getTitle() != null && !paper.getTitle().isBlank()) {
+                return "「" + paper.getTitle() + "」";
+            }
+        } catch (RuntimeException ex) {
+            log.warn("读取通知论文标题失败 paperId={} cause={}", paperId, ex.getMessage());
+        }
+        return "论文";
     }
 
     private void markFileFailed(Long fileId, String message) {

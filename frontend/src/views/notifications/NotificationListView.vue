@@ -38,6 +38,8 @@ const TYPE_LABELS: Record<NotificationType, string> = {
   GROUP_EXIT: '退出小组',
   RESOURCE_SHARED: '资源分享',
   QUOTA_ALERT: '额度提醒',
+  PAPER_GRAPH: '知识图谱',
+  PAPER_MAINLINE: '研究主线',
   SYSTEM: '系统通知',
 }
 

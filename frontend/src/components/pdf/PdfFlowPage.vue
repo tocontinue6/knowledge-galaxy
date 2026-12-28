@@ -10,7 +10,7 @@ import type {
   PdfEvidenceFocus,
   PdfTextSelection,
 } from '@/types/annotation'
-import { ANNOTATION_TYPE_LABELS, annotationColorOf } from '@/types/annotation'
+import { ANNOTATION_TYPE_LABELS, annotationColorOf, annotationTintAlpha } from '@/types/annotation'
 import { assistPaperSelection } from '@/api/annotation'
 import { isApiError } from '@/request/error'
 import PdfSelectionPanel from './PdfSelectionPanel.vue'
@@ -338,13 +338,17 @@ function retryTranslation(): void {
 }
 
 /** 页内批注几何：按类型渲染高亮/下划线/文字批注/区域框选；便签无页内几何，墨迹单独用 SVG 渲染 */
-const highlightRects = computed(() => {
-  const result: Array<{
+const highlightGroups = computed(() => {
+  const groups: Array<{
     key: string
-    annotation: PaperAnnotation
-    style: Record<string, string>
-    kind: string
-    isFallback: boolean
+    opacity: number
+    items: Array<{
+      key: string
+      annotation: PaperAnnotation
+      style: Record<string, string>
+      kind: string
+      isFallback: boolean
+    }>
   }> = []
   for (const annotation of props.annotations) {
     if (annotation.pageNumber !== props.pageNumber) {
@@ -362,6 +366,13 @@ const highlightRects = computed(() => {
     }
     const isFallback = ownRects.length === 0
     const color = annotationColorOf(annotation.color)
+    const items: Array<{
+      key: string
+      annotation: PaperAnnotation
+      style: Record<string, string>
+      kind: string
+      isFallback: boolean
+    }> = []
     rects.forEach((rect, index) => {
       const style: Record<string, string> = {
         left: `${rect.x * 100}%`,
@@ -376,9 +387,9 @@ const highlightRects = computed(() => {
         style.backgroundColor = color.tint
         style.boxShadow = `inset 0 0 0 1.5px ${color.solid}`
       } else {
-        style.backgroundColor = color.tint
+        style.backgroundColor = color.solid
       }
-      result.push({
+      items.push({
         key: `${annotation.id}-${index}`,
         annotation,
         style,
@@ -386,8 +397,15 @@ const highlightRects = computed(() => {
         isFallback,
       })
     })
+    // 高亮类批注统一按批注整体设置透明度，同一批注的重叠矩形不会叠加变深
+    const layered = type !== 'UNDERLINE' && type !== 'AREA'
+    groups.push({
+      key: `annotation-${annotation.id}`,
+      opacity: layered ? annotationTintAlpha(annotation.color) : 1,
+      items,
+    })
   }
-  return result
+  return groups
 })
 
 /** 页内批注编号角标：与侧栏标注编号一致，取每条批注首个文本矩形的左上角定位 */
@@ -1222,16 +1240,23 @@ defineExpose({ rootElement: rootRef })
     >
       <canvas ref="canvasRef" class="pdf-canvas-layer" />
       <div class="pdf-annotation-layer">
-        <button
-          v-for="item in highlightRects"
-          :key="item.key"
-          type="button"
-          class="pdf-highlight"
-          :class="[`is-${item.kind}`, { 'is-fallback': item.isFallback }]"
-          :style="item.style"
-          :title="annotationTitle(item.annotation)"
-          @click="handleSelectAnnotation(item.annotation)"
-        />
+        <div
+          v-for="group in highlightGroups"
+          :key="group.key"
+          class="pdf-annotation-group"
+          :style="{ opacity: group.opacity }"
+        >
+          <button
+            v-for="item in group.items"
+            :key="item.key"
+            type="button"
+            class="pdf-highlight"
+            :class="[`is-${item.kind}`, { 'is-fallback': item.isFallback }]"
+            :style="item.style"
+            :title="annotationTitle(item.annotation)"
+            @click="handleSelectAnnotation(item.annotation)"
+          />
+        </div>
         <button
           v-for="badge in annotationBadges"
           :key="badge.key"
@@ -1351,6 +1376,12 @@ defineExpose({ rootElement: rootRef })
   pointer-events: none;
 }
 
+.pdf-annotation-group {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 .pdf-highlight {
   position: absolute;
   padding: 0;
@@ -1442,13 +1473,14 @@ defineExpose({ rootElement: rootRef })
   inset: 0;
   z-index: 3;
   pointer-events: none;
+  /* 统一在图层维度设置透明度，重叠矩形不会二次叠加变深 */
+  opacity: 0.34;
 }
 
 .pdf-evidence-highlight {
   position: absolute;
-  background-color: rgba(250, 204, 21, 0.34);
+  background-color: rgb(250, 204, 21);
   border-radius: 2px;
-  box-shadow: 0 0 0 1px rgba(202, 138, 4, 0.55);
 }
 
 .pdf-text-layer {

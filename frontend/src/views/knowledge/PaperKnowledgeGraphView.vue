@@ -33,6 +33,12 @@ import {
 } from '@/api/paperMainline'
 import { isApiError } from '@/request/error'
 import { usePreferredProject } from '@/composables/usePreferredProject'
+import {
+  formatShortcutKeys,
+  isEditableTarget,
+  matchesShortcut,
+  shortcutSettings,
+} from '@/composables/useShortcuts'
 import type { Paper, PaperDirectoryItem, PaperParseStatus, ProjectPaperItem } from '@/types/paper'
 import type { Project } from '@/types/project'
 import type {
@@ -208,12 +214,16 @@ const CROSS_PAPER_KNOWLEDGE_TYPES = new Set([
 // 画布交互状态
 const viewMode = ref<'hierarchy' | 'mainline'>('hierarchy')
 const graphFullscreen = ref(false)
+/** 右侧详情面板显示状态，可通过快捷键 P 切换 */
+const detailPanelVisible = ref(true)
 const selectedNodeId = ref<number | null>(null)
 const expandedIds = ref<Set<number>>(new Set())
 const childLimits = ref<Map<number, number>>(new Map())
 const stageRef = ref<HTMLDivElement | null>(null)
 const detailPanelRef = ref<HTMLElement | null>(null)
 const floatingPanelPos = ref<{ left: number; top: number } | null>(null)
+/** 常规研究主线视图下详情面板相对初始位置的拖动偏移 */
+const panelOffset = ref<{ x: number; y: number } | null>(null)
 const panX = ref(0)
 const panY = ref(0)
 const zoom = ref(1)
@@ -233,10 +243,17 @@ let panelDragState: {
   pointerId: number
   startX: number
   startY: number
+  mode: 'fixed' | 'offset'
   originLeft: number
   originTop: number
   currentLeft: number
   currentTop: number
+  originOffsetX: number
+  originOffsetY: number
+  naturalLeft: number
+  naturalTop: number
+  currentOffsetX: number
+  currentOffsetY: number
 } | null = null
 let suppressStageClick = false
 let hierarchyCamera: { panX: number; panY: number; zoom: number } | null = null
@@ -593,6 +610,39 @@ const selectedNode = computed<PaperGraphNodeItem | null>(() =>
   selectedNodeId.value === null ? null : (nodeById.value.get(selectedNodeId.value) ?? null),
 )
 
+const detailPanelShown = computed(
+  () =>
+    detailPanelVisible.value &&
+    (!graphFullscreen.value || selectedNode.value !== null || viewMode.value === 'mainline'),
+)
+
+const detailPanelToggleTitle = computed(() => {
+  const binding = shortcutSettings.bindings['graph.toggleDetailPanel']
+  const suffix =
+    shortcutSettings.enabled && binding?.enabled ? `（${formatShortcutKeys(binding.keys)}）` : ''
+  return detailPanelShown.value ? `收起详情面板${suffix}` : `展开详情面板${suffix}`
+})
+
+const detailPanelToggleLabel = computed(() =>
+  detailPanelShown.value ? '收起详情面板' : '展开详情面板',
+)
+
+function toggleDetailPanel(): void {
+  if (detailPanelShown.value) {
+    detailPanelVisible.value = false
+    return
+  }
+  detailPanelVisible.value = true
+  // 整页模式下若无选中节点，重新展开时选回中心论文，确保面板有内容可显示
+  if (graphFullscreen.value && viewMode.value === 'hierarchy' && selectedNode.value === null) {
+    const root =
+      layout.value.nodes.find((item) => item.node.knowledgeType === 'PAPER') ?? layout.value.nodes[0]
+    if (root) {
+      selectedNodeId.value = root.node.id
+    }
+  }
+}
+
 // ------------------------------------------------------------------ 研究主线派生数据
 
 const mainlineLayout = computed(() => buildPaperMainlineLayout(mainline.value))
@@ -617,6 +667,32 @@ const selectedMainlineEdge = computed<PaperMainlineEdgeItem | null>(() => {
   }
   return (mainline.value?.edges ?? []).find((edge) => edge.id === selectedMainlineEdgeId.value) ?? null
 })
+
+/**
+ * 画布精简连线：默认只保留跨阶段的流程主干连接，隐藏阶段内连线与验证关联；
+ * 选中节点后聚焦展示它的全部直接连接，选中连接时仅突出该连接。
+ */
+const mainlineVisibleEdges = computed<PaperMainlineLayoutEdge[]>(() => {
+  const edges = mainlineLayout.value.edges
+  if (selectedMainlineEdgeId.value !== null) {
+    return edges.filter((edge) => edge.edge.id === selectedMainlineEdgeId.value)
+  }
+  const nodeId = selectedMainlineNodeId.value
+  if (nodeId !== null) {
+    return edges.filter(
+      (edge) => edge.edge.sourceNodeId === nodeId || edge.edge.targetNodeId === nodeId,
+    )
+  }
+  return edges.filter((edge) => {
+    if (edge.edge.edgeType === 'VERIFY') {
+      return false
+    }
+    const source = mainlineNodeById.value.get(edge.edge.sourceNodeId)
+    const target = mainlineNodeById.value.get(edge.edge.targetNodeId)
+    return Boolean(source && target && source.stage !== target.stage)
+  })
+})
+
 
 const mainlineRelatedMap = computed<Record<number, MainlineRelatedNode>>(() => {
   const map: Record<number, MainlineRelatedNode> = {}
@@ -1949,6 +2025,7 @@ function toggleGraphFullscreen(): void {
   previousBodyOverflow = document.body.style.overflow
   document.body.style.overflow = 'hidden'
   floatingPanelPos.value = null
+  panelOffset.value = null
   graphFullscreen.value = true
   void nextTick(() => fitGraph())
 }
@@ -1960,6 +2037,7 @@ function exitGraphFullscreen(): void {
   stopPanelDragListeners()
   graphFullscreen.value = false
   floatingPanelPos.value = null
+  panelOffset.value = null
   panelDragState = null
   document.body.style.overflow = previousBodyOverflow ?? ''
   previousBodyOverflow = null
@@ -2016,8 +2094,28 @@ function stopPanelDragListeners(): void {
   window.removeEventListener('pointercancel', endPanelDrag)
 }
 
+const panelDraggable = computed(() => graphFullscreen.value || viewMode.value === 'mainline')
+
+const panelDragStyle = computed(() => {
+  if (graphFullscreen.value) {
+    return floatingPanelStyle.value
+  }
+  if (!panelOffset.value) {
+    return undefined
+  }
+  return {
+    transform: `translate(${panelOffset.value.x}px, ${panelOffset.value.y}px)`,
+  }
+})
+
+watch(viewMode, () => {
+  stopPanelDragListeners()
+  panelDragState = null
+  panelOffset.value = null
+})
+
 function startPanelDrag(event: PointerEvent): void {
-  if (!graphFullscreen.value || event.button !== 0) {
+  if (!panelDraggable.value || event.button !== 0) {
     return
   }
   if (event.target instanceof Element && event.target.closest('.panel-close')) {
@@ -2028,19 +2126,31 @@ function startPanelDrag(event: PointerEvent): void {
     return
   }
   const rect = panel.getBoundingClientRect()
+  const useFixed = graphFullscreen.value
+  const originOffsetX = panelOffset.value?.x ?? 0
+  const originOffsetY = panelOffset.value?.y ?? 0
   panelDragState = {
     pointerId: event.pointerId,
     startX: event.clientX,
     startY: event.clientY,
+    mode: useFixed ? 'fixed' : 'offset',
     originLeft: rect.left,
     originTop: rect.top,
     currentLeft: rect.left,
     currentTop: rect.top,
+    originOffsetX,
+    originOffsetY,
+    naturalLeft: rect.left - originOffsetX,
+    naturalTop: rect.top - originOffsetY,
+    currentOffsetX: originOffsetX,
+    currentOffsetY: originOffsetY,
   }
-  floatingPanelPos.value = { left: rect.left, top: rect.top }
-  panel.style.left = `${rect.left}px`
-  panel.style.top = `${rect.top}px`
-  panel.style.right = 'auto'
+  if (useFixed) {
+    floatingPanelPos.value = { left: rect.left, top: rect.top }
+    panel.style.left = `${rect.left}px`
+    panel.style.top = `${rect.top}px`
+    panel.style.right = 'auto'
+  }
   // 使用 window 级监听，确保指针移出标题栏后仍持续跟随鼠标
   stopPanelDragListeners()
   window.addEventListener('pointermove', movePanelDrag)
@@ -2057,32 +2167,57 @@ function movePanelDrag(event: PointerEvent): void {
   if (!panel) {
     return
   }
+  if (panelDragState.mode === 'fixed') {
+    const next = clampPanelPosition(
+      panel,
+      panelDragState.originLeft + event.clientX - panelDragState.startX,
+      panelDragState.originTop + event.clientY - panelDragState.startY,
+    )
+    panelDragState.currentLeft = next.left
+    panelDragState.currentTop = next.top
+    // 拖动中直接写入样式，避免每次指针移动触发整页重渲染导致跟手延迟
+    panel.style.left = `${next.left}px`
+    panel.style.top = `${next.top}px`
+    return
+  }
   const next = clampPanelPosition(
     panel,
-    panelDragState.originLeft + event.clientX - panelDragState.startX,
-    panelDragState.originTop + event.clientY - panelDragState.startY,
+    panelDragState.naturalLeft + panelDragState.originOffsetX + event.clientX - panelDragState.startX,
+    panelDragState.naturalTop + panelDragState.originOffsetY + event.clientY - panelDragState.startY,
   )
-  panelDragState.currentLeft = next.left
-  panelDragState.currentTop = next.top
-  // 拖动中直接写入样式，避免每次指针移动触发整页重渲染导致跟手延迟
-  panel.style.left = `${next.left}px`
-  panel.style.top = `${next.top}px`
+  const nextOffsetX = next.left - panelDragState.naturalLeft
+  const nextOffsetY = next.top - panelDragState.naturalTop
+  panelDragState.currentOffsetX = nextOffsetX
+  panelDragState.currentOffsetY = nextOffsetY
+  panel.style.transform = `translate(${nextOffsetX}px, ${nextOffsetY}px)`
 }
 
 function endPanelDrag(event: PointerEvent): void {
   if (!panelDragState || event.pointerId !== panelDragState.pointerId) {
     return
   }
-  const { currentLeft, currentTop } = panelDragState
+  const state = panelDragState
   panelDragState = null
   stopPanelDragListeners()
-  floatingPanelPos.value = { left: currentLeft, top: currentTop }
+  if (state.mode === 'fixed') {
+    floatingPanelPos.value = { left: state.currentLeft, top: state.currentTop }
+  } else {
+    panelOffset.value = { x: state.currentOffsetX, y: state.currentOffsetY }
+  }
 }
 
 function handleFullscreenKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape' && graphFullscreen.value) {
     event.preventDefault()
     exitGraphFullscreen()
+    return
+  }
+  if (event.defaultPrevented || event.repeat || isEditableTarget(event.target)) {
+    return
+  }
+  if (matchesShortcut(event, 'graph.toggleDetailPanel') && showWorkspace.value) {
+    event.preventDefault()
+    toggleDetailPanel()
   }
 }
 
@@ -2622,6 +2757,7 @@ onBeforeUnmount(() => {
             class="picker-select"
             placeholder="选择项目"
             filterable
+            fit-input-width
             :loading="projectsLoading"
             @change="handleProjectSelectChange"
           >
@@ -2640,6 +2776,7 @@ onBeforeUnmount(() => {
             class="picker-select"
             placeholder="选择用户上传的 PDF"
             filterable
+            fit-input-width
             :loading="papersLoading"
             :disabled="corePaperOptions.length === 0"
             @change="handleCorePaperChange"
@@ -2659,6 +2796,7 @@ onBeforeUnmount(() => {
             class="picker-select"
             placeholder="选择本论文或关联文献"
             filterable
+            fit-input-width
             :disabled="!selectedCorePaperId"
           >
             <el-option
@@ -2999,7 +3137,7 @@ onBeforeUnmount(() => {
                       <path d="M 0 1 L 9 5 L 0 9 z" class="mainline-arrow-head is-verify" />
                     </marker>
                   </defs>
-                  <g v-for="edge in mainlineLayout.edges" :key="`mainline-edge-${edge.edge.id}`">
+                  <g v-for="edge in mainlineVisibleEdges" :key="`mainline-edge-${edge.edge.id}`">
                     <path
                       class="mainline-edge-hit"
                       :d="edge.path"
@@ -3023,26 +3161,26 @@ onBeforeUnmount(() => {
                   </g>
                 </svg>
 
-                <button
-                  v-for="edge in mainlineLayout.edges"
-                  :key="`mainline-edge-label-${edge.edge.id}`"
-                  type="button"
-                  class="mainline-edge-label"
-                  :class="[
-                    {
-                      'is-active': selectedMainlineEdgeId === edge.edge.id,
-                      'is-verify': edge.edge.edgeType === 'VERIFY',
-                      'is-empty': !mainlineEdgeLabelText(edge),
-                    },
-                  ]"
-                  :style="mainlineEdgeLabelStyle(edge)"
-                  :title="edge.edge.description || mainlineEdgeLabelText(edge) || paperMainlineEdgeLabel(edge.edge.edgeType)"
-                  data-mainline-edge
-                  @pointerdown.stop
-                  @click.stop="selectMainlineEdge(edge.edge.id)"
-                >
-                  {{ mainlineEdgeLabelText(edge) }}
-                </button>
+                <template v-for="edge in mainlineVisibleEdges" :key="`mainline-edge-label-${edge.edge.id}`">
+                  <button
+                    v-if="selectedMainlineEdgeId === edge.edge.id && mainlineEdgeLabelText(edge)"
+                    type="button"
+                    class="mainline-edge-label"
+                    :class="[
+                      {
+                        'is-active': selectedMainlineEdgeId === edge.edge.id,
+                        'is-verify': edge.edge.edgeType === 'VERIFY',
+                      },
+                    ]"
+                    :style="mainlineEdgeLabelStyle(edge)"
+                    :title="edge.edge.description || mainlineEdgeLabelText(edge) || paperMainlineEdgeLabel(edge.edge.edgeType)"
+                    data-mainline-edge
+                    @pointerdown.stop
+                    @click.stop="selectMainlineEdge(edge.edge.id)"
+                  >
+                    {{ mainlineEdgeLabelText(edge) }}
+                  </button>
+                </template>
 
                 <div
                   v-for="item in mainlineLayout.nodes"
@@ -3131,6 +3269,20 @@ onBeforeUnmount(() => {
                       stroke-linecap="round"
                       stroke-linejoin="round"
                     />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="toolbar-btn"
+                  :class="{ 'is-active': detailPanelShown }"
+                  :title="detailPanelToggleTitle"
+                  :aria-label="detailPanelToggleLabel"
+                  :aria-pressed="detailPanelShown"
+                  @click="toggleDetailPanel"
+                >
+                  <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.4" />
+                    <path d="M9.5 2.5v11" stroke="currentColor" stroke-width="1.4" />
                   </svg>
                 </button>
                 <span class="toolbar-divider" aria-hidden="true"></span>
@@ -3445,6 +3597,20 @@ onBeforeUnmount(() => {
                   />
                 </svg>
               </button>
+              <button
+                type="button"
+                class="toolbar-btn"
+                :class="{ 'is-active': detailPanelShown }"
+                :title="detailPanelToggleTitle"
+                :aria-label="detailPanelToggleLabel"
+                :aria-pressed="detailPanelShown"
+                @click="toggleDetailPanel"
+              >
+                <svg class="toolbar-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.4" />
+                  <path d="M9.5 2.5v11" stroke="currentColor" stroke-width="1.4" />
+                </svg>
+              </button>
               <span class="toolbar-divider" aria-hidden="true"></span>
               <button
                 type="button"
@@ -3558,35 +3724,47 @@ onBeforeUnmount(() => {
       </div>
 
       <aside
-        v-show="!graphFullscreen || selectedNode || viewMode === 'mainline'"
+        v-show="detailPanelShown"
         ref="detailPanelRef"
         class="detail-panel"
-        :class="{ 'is-floating': graphFullscreen }"
-        :style="floatingPanelStyle"
+        :class="{ 'is-floating': graphFullscreen, 'is-dragged': !graphFullscreen && panelOffset !== null }"
+        :style="panelDragStyle"
       >
-        <PaperMainlinePanel
-          v-if="viewMode === 'mainline'"
-          :mainline="mainline"
-          :selected-node="selectedMainlineNode"
-          :selected-edge="selectedMainlineEdge"
-          :node-evidences="mainlineNodeEvidences"
-          :edge-evidences="mainlineEdgeEvidences"
-          :editable="mainlineEditable"
-          :saving="mainlineSavingNode"
-          :deleting="mainlineDeletingNode || mainlineDeletingEdge"
-          :related-group="selectedMainlineRelatedGroup"
-          :related-loading="mainlineRelatedLoading"
-          :related-error="mainlineRelatedError"
-          @locate-related-evidence="openMainlineRelatedEvidence"
-          @reload-related="loadMainlineRelatedNodes(projectId, selectedPaperId ?? 0)"
-          @open-related-joint-reading="openMainlineRelatedJointReading"
-          @locate-evidence="openMainlineEvidenceLocation"
-          @edit-node="openEditMainlineNode"
-          @delete-node="handleDeleteMainlineNode"
-          @delete-edge="handleDeleteMainlineEdge"
-          @select-node="selectMainlineNode"
-          @clear-edge="selectedMainlineEdgeId = null"
-        />
+        <template v-if="viewMode === 'mainline'">
+          <div
+            class="panel-head mainline-panel-head"
+            :class="{ 'is-draggable': panelDraggable }"
+            :title="panelDraggable ? '按住拖动窗口' : undefined"
+            @pointerdown="startPanelDrag"
+          >
+            <span class="panel-eyebrow">研究主线</span>
+            <span class="panel-drag-hint" aria-hidden="true">⋮⋮ 拖动</span>
+          </div>
+          <div class="mainline-panel-scroll">
+            <PaperMainlinePanel
+              :mainline="mainline"
+              :selected-node="selectedMainlineNode"
+              :selected-edge="selectedMainlineEdge"
+              :node-evidences="mainlineNodeEvidences"
+              :edge-evidences="mainlineEdgeEvidences"
+              :editable="mainlineEditable"
+              :saving="mainlineSavingNode"
+              :deleting="mainlineDeletingNode || mainlineDeletingEdge"
+              :related-group="selectedMainlineRelatedGroup"
+              :related-loading="mainlineRelatedLoading"
+              :related-error="mainlineRelatedError"
+              @locate-related-evidence="openMainlineRelatedEvidence"
+              @reload-related="loadMainlineRelatedNodes(projectId, selectedPaperId ?? 0)"
+              @open-related-joint-reading="openMainlineRelatedJointReading"
+              @locate-evidence="openMainlineEvidenceLocation"
+              @edit-node="openEditMainlineNode"
+              @delete-node="handleDeleteMainlineNode"
+              @delete-edge="handleDeleteMainlineEdge"
+              @select-node="selectMainlineNode"
+              @clear-edge="selectedMainlineEdgeId = null"
+            />
+          </div>
+        </template>
 
         <template v-else>
           <div
@@ -3616,7 +3794,6 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="panel-body">
-        />
 
           <template v-if="selectedNode && selectedNode.knowledgeType === 'PAPER'">
           <h3 class="panel-title">{{ selectedNode.title }}</h3>
@@ -4387,17 +4564,26 @@ onBeforeUnmount(() => {
 .mainline-edge {
   fill: none;
   stroke: var(--color-border-strong);
-  stroke-width: 1.3;
+  stroke-width: 1.15;
+  opacity: 0.85;
   pointer-events: none;
   vector-effect: non-scaling-stroke;
   transition:
     stroke var(--duration-fast) var(--ease-standard),
-    stroke-width var(--duration-fast) var(--ease-standard);
+    stroke-width var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard);
+}
+
+.mainline-edge-hit:hover + .mainline-edge {
+  stroke: var(--color-primary);
+  stroke-width: 1.6;
+  opacity: 1;
 }
 
 .mainline-edge.is-active {
   stroke: var(--color-primary);
   stroke-width: 1.8;
+  opacity: 1;
 }
 
 .mainline-edge.is-verify {
@@ -4437,7 +4623,7 @@ onBeforeUnmount(() => {
 
 .mainline-edge-label {
   position: absolute;
-  z-index: 3;
+  z-index: 5;
   padding: 1px 6px;
   font-family: inherit;
   font-size: var(--font-size-2xs);
@@ -5179,10 +5365,45 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
 }
 
-.detail-panel.is-floating .panel-head.is-draggable {
+.detail-panel.is-dragged {
+  position: relative;
+  z-index: 20;
+  box-shadow: var(--shadow-lg);
+}
+
+.detail-panel .panel-head.is-draggable {
   cursor: move;
   touch-action: none;
   user-select: none;
+}
+
+.mainline-panel-head {
+  flex: none;
+}
+
+/* 研究主线详情内容独立滚动，避免内容超出面板被裁切 */
+.mainline-panel-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.mainline-panel-scroll :deep(.mainline-panel) {
+  flex: none;
+}
+
+.panel-drag-hint {
+  flex: none;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-tertiary);
+  letter-spacing: 0.04em;
+}
+
+.mainline-panel-head.is-draggable:hover .panel-drag-hint {
+  color: var(--color-primary);
 }
 
 .panel-close {

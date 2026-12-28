@@ -219,6 +219,9 @@ export function normalizeCompareReportContent(content: Dict): Dict {
   if (basis) {
     result.analysisBasis = basis
   }
+  if (isDict(content.researchRelations)) {
+    result.researchRelations = content.researchRelations
+  }
   const notice = asText(content.graphNotice)
   if (notice) {
     result.graphNotice = notice

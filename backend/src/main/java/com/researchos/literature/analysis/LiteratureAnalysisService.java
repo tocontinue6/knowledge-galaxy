@@ -38,6 +38,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -62,6 +63,77 @@ public class LiteratureAnalysisService {
     private static final List<String> REQUIRED_SUMMARY_FIELDS = List.of(
             "researchProblem", "method", "dataAndMaterials", "experiments", "results",
             "innovations", "limitations", "conclusions", "keywords", "sources");
+
+    /** 单篇报告节点补充信息的字段中文名；未知技术字段不展示，避免内部键名污染正文 */
+    private static final Map<String, String> ATTRIBUTE_LABELS = Map.ofEntries(
+            Map.entry("category", "类别"),
+            Map.entry("analysisBasis", "分析依据"),
+            Map.entry("evidenceLevel", "证据程度"),
+            Map.entry("scale", "数据规模"),
+            Map.entry("dataScale", "数据规模"),
+            Map.entry("source", "数据来源"),
+            Map.entry("dataSource", "数据来源"),
+            Map.entry("annotation", "标注方式"),
+            Map.entry("annotationLevel", "标注级别"),
+            Map.entry("realOrSynth", "真实/合成"),
+            Map.entry("realOrSynthetic", "真实/合成"),
+            Map.entry("modality", "数据模态"),
+            Map.entry("domain", "应用领域"),
+            Map.entry("role", "作用"),
+            Map.entry("function", "作用"),
+            Map.entry("purpose", "目的"),
+            Map.entry("objective", "实验目的"),
+            Map.entry("inputs", "输入"),
+            Map.entry("input", "输入"),
+            Map.entry("outputs", "输出"),
+            Map.entry("output", "输出"),
+            Map.entry("upstream", "上游模块"),
+            Map.entry("downstream", "下游模块"),
+            Map.entry("experimentRole", "在实验中的作用"),
+            Map.entry("experimentRoles", "在实验中的作用"),
+            Map.entry("experimentUsage", "在实验中的作用"),
+            Map.entry("experimentType", "实验类型"),
+            Map.entry("setup", "实验设置"),
+            Map.entry("settings", "实验设置"),
+            Map.entry("environment", "实验设置"),
+            Map.entry("findings", "实验发现"),
+            Map.entry("experimentFindings", "实验发现"),
+            Map.entry("derivation", "推导依据"),
+            Map.entry("derivations", "推导依据"),
+            Map.entry("application", "论文中的应用"),
+            Map.entry("applications", "论文中的应用"),
+            Map.entry("parameters", "参数"),
+            Map.entry("params", "参数"),
+            Map.entry("dataChanges", "数据变化"),
+            Map.entry("dataChange", "数据变化"),
+            Map.entry("formula", "公式"),
+            Map.entry("formulas", "公式"),
+            Map.entry("pseudocode", "伪代码"),
+            Map.entry("pseudoCode", "伪代码"),
+            Map.entry("complexity", "复杂度"),
+            Map.entry("steps", "核心步骤"),
+            Map.entry("algorithmSteps", "核心步骤"),
+            Map.entry("mechanisms", "关键机制"),
+            Map.entry("keyMechanisms", "关键机制"),
+            Map.entry("concepts", "核心概念"),
+            Map.entry("coreConcepts", "核心概念"),
+            Map.entry("pipeline", "处理流程"),
+            Map.entry("process", "处理流程"));
+
+    /** 这些属性属于内部引用或已由子节点承载，不直接写入报告补充信息 */
+    private static final Set<String> SKIPPED_ATTRIBUTE_KEYS = Set.of(
+            "datasetKeys", "metricKeys", "methodKeys", "upstreamKeys", "downstreamKeys",
+            "moduleKey", "moduleKeys", "key", "nodeKey", "parentKey",
+            "composition", "workflow", "modules", "components");
+
+    /** 批注归属板块匹配时忽略的高频通用词 */
+    private static final Set<String> ANNOTATION_STOP_WORDS = Set.of(
+            "研究", "方法", "实验", "结果", "分析", "论文", "模型", "数据", "提出", "进行",
+            "通过", "以及", "我们", "本文", "问题", "相关", "基于", "一种", "可以", "用于",
+            "采用", "使用", "其中", "不同", "主要", "这个", "那个", "说明", "表明", "发现",
+            "结论", "背景", "设计", "内容", "过程", "方面", "具有", "一个", "the", "and",
+            "for", "with", "that", "this", "from", "are", "was", "were", "has", "have",
+            "been", "into", "using");
 
     private final PaperMapper paperMapper;
     private final PaperChunkMapper paperChunkMapper;
@@ -307,41 +379,26 @@ public class LiteratureAnalysisService {
     }
 
     /**
-     * 将单篇论文的知识图谱（四大板块、节点层级、证据、语义关联）与阅读批注整理为结构化报告内容。
+     * 将单篇论文的知识图谱与阅读批注整理为可直接阅读的报告正文：
+     * 研究背景（研究问题）、研究方法、实验设计、论文结论四个部分，
+     * 每部分由概述、要点和与内容相关的阅读批注组成。
      */
     private Map<String, Object> buildGraphAndAnnotationContent(Paper paper,
                                                                PaperGraphDetailResponse graph,
                                                                List<AnnotationResponse> annotations) {
         Map<String, Object> content = new LinkedHashMap<>();
         content.put("paperTitle", safe(paper.getTitle()));
-
-        Map<String, Object> graphInfo = new LinkedHashMap<>();
-        boolean formal = "FORMAL".equalsIgnoreCase(graph.scope());
-        graphInfo.put("graphScope", formal ? "正式图谱" : "草稿图谱");
-        graphInfo.put("graphRevision", graph.revision());
-        if (graph.updatedAt() != null) {
-            graphInfo.put("graphUpdatedAt", graph.updatedAt().toString());
+        if (!"FORMAL".equalsIgnoreCase(graph.scope())) {
+            content.put("graphNotice", "当前正式图谱尚未生成，本报告基于最新草稿图谱生成");
         }
-        graphInfo.put("nodeCount", graph.nodeCount());
-        graphInfo.put("relationCount", graph.relationCount());
-        graphInfo.put("evidenceCount", graph.evidenceCount());
-        graphInfo.put("annotationCount", annotations.size());
-        if (!formal) {
-            graphInfo.put("graphNotice", "当前正式图谱尚未生成，本报告基于最新草稿图谱生成");
-        }
-        content.put("graphInfo", graphInfo);
 
         List<PaperGraphDetailResponse.NodeItem> nodes =
                 graph.nodes() == null ? List.of() : graph.nodes();
-        List<PaperGraphDetailResponse.RelationItem> relations =
-                graph.relations() == null ? List.of() : graph.relations();
         List<PaperGraphDetailResponse.EvidenceItem> evidenceList =
                 graph.evidence() == null ? List.of() : graph.evidence();
 
-        Map<Long, PaperGraphDetailResponse.NodeItem> nodeById = new LinkedHashMap<>();
         Map<Long, List<PaperGraphDetailResponse.NodeItem>> childrenByParent = new LinkedHashMap<>();
         for (PaperGraphDetailResponse.NodeItem node : nodes) {
-            nodeById.put(node.id(), node);
             if (node.parentId() != null) {
                 childrenByParent.computeIfAbsent(node.parentId(), key -> new ArrayList<>()).add(node);
             }
@@ -352,83 +409,213 @@ public class LiteratureAnalysisService {
         childrenByParent.values().forEach(list -> list.sort(nodeOrder));
 
         Map<Long, List<PaperGraphDetailResponse.EvidenceItem>> evidenceByNode = new LinkedHashMap<>();
-        Map<Long, List<PaperGraphDetailResponse.EvidenceItem>> evidenceByRelation = new LinkedHashMap<>();
         for (PaperGraphDetailResponse.EvidenceItem evidence : evidenceList) {
             if (evidence.nodeId() != null) {
                 evidenceByNode.computeIfAbsent(evidence.nodeId(), key -> new ArrayList<>())
                         .add(evidence);
             }
-            if (evidence.relationId() != null) {
-                evidenceByRelation.computeIfAbsent(evidence.relationId(), key -> new ArrayList<>())
-                        .add(evidence);
-            }
         }
 
-        Map<String, String> boardSections = new LinkedHashMap<>();
-        boardSections.put(PaperGraphSchema.BOARD_BACKGROUND, "researchBackground");
-        boardSections.put(PaperGraphSchema.BOARD_METHOD, "researchMethods");
-        boardSections.put(PaperGraphSchema.BOARD_EXPERIMENT, "experimentalResults");
-        boardSections.put(PaperGraphSchema.BOARD_LIMITATION, "limitationsAndFuture");
-        for (Map.Entry<String, String> entry : boardSections.entrySet()) {
-            String boardCode = entry.getKey();
-            PaperGraphDetailResponse.NodeItem boardNode = nodes.stream()
-                    .filter(node -> PaperGraphSchema.TYPE_BOARD.equalsIgnoreCase(node.knowledgeType())
-                            && boardCode.equalsIgnoreCase(node.board()))
-                    .findFirst()
-                    .orElse(null);
-            Map<String, Object> section = new LinkedHashMap<>();
-            PaperGraphSchema.BoardDefinition definition = PaperGraphSchema.board(boardCode);
-            section.put("boardTitle", boardNode != null && notBlank(boardNode.title())
-                    ? boardNode.title()
-                    : definition == null ? boardCode : definition.label());
-            if (boardNode != null) {
-                String overview = joinNonBlank(boardNode.summary(), boardNode.content());
-                if (overview != null) {
-                    section.put("boardSummary", overview);
-                }
-                List<Map<String, Object>> items = new ArrayList<>();
-                for (PaperGraphDetailResponse.NodeItem child :
-                        childrenByParent.getOrDefault(boardNode.id(), List.of())) {
-                    items.add(toReportNode(child, childrenByParent, evidenceByNode,
-                            new LinkedHashSet<>()));
-                }
-                section.put("items", items);
-            } else {
-                section.put("items", List.of());
-            }
-            content.put(entry.getValue(), section);
-        }
+        Map<String, Object> background = buildBoardSection(
+                PaperGraphSchema.BOARD_BACKGROUND, "本节梳理的研究背景与问题主要涉及：",
+                nodes, childrenByParent, evidenceByNode);
+        Map<String, Object> methods = buildBoardSection(
+                PaperGraphSchema.BOARD_METHOD, "本节梳理的研究方法主要包括：",
+                nodes, childrenByParent, evidenceByNode);
+        ExperimentSections experimentSections = buildExperimentSections(
+                nodes, childrenByParent, evidenceByNode);
 
-        List<Map<String, Object>> relationItems = new ArrayList<>();
-        for (PaperGraphDetailResponse.RelationItem relation : relations) {
-            if (!"SEMANTIC".equalsIgnoreCase(relation.relationKind())) {
+        List<Map<String, Object>> annotationItems = buildAnnotationItems(annotations);
+        List<Map<String, Object>> moreAnnotations = distributeAnnotations(
+                List.of(background, methods, experimentSections.designSection(),
+                        experimentSections.conclusionSection()),
+                annotationItems);
+
+        content.put("researchBackground", background);
+        content.put("researchMethods", methods);
+        content.put("experimentalDesign", experimentSections.designSection());
+        content.put("paperConclusions", experimentSections.conclusionSection());
+        if (!moreAnnotations.isEmpty()) {
+            content.put("extraAnnotations", moreAnnotations);
+        }
+        return content;
+    }
+
+    /** 实验结果板块拆分出的「实验设计」与「论文结论」两部分 */
+    private record ExperimentSections(Map<String, Object> designSection,
+                                      Map<String, Object> conclusionSection) {
+    }
+
+    private Map<String, Object> buildBoardSection(
+            String boardCode,
+            String fallbackPrefix,
+            List<PaperGraphDetailResponse.NodeItem> nodes,
+            Map<Long, List<PaperGraphDetailResponse.NodeItem>> childrenByParent,
+            Map<Long, List<PaperGraphDetailResponse.EvidenceItem>> evidenceByNode) {
+        PaperGraphDetailResponse.NodeItem boardNode = findBoardNode(nodes, boardCode);
+        List<PaperGraphDetailResponse.NodeItem> children = boardNode != null
+                ? childrenByParent.getOrDefault(boardNode.id(), List.of())
+                : nodes.stream()
+                        .filter(node -> boardCode.equalsIgnoreCase(node.board())
+                                && node.parentId() == null
+                                && !PaperGraphSchema.TYPE_BOARD.equalsIgnoreCase(node.knowledgeType())
+                                && !PaperGraphSchema.TYPE_PAPER.equalsIgnoreCase(node.knowledgeType()))
+                        .toList();
+        List<Map<String, Object>> points = new ArrayList<>();
+        Set<Long> visiting = new LinkedHashSet<>();
+        for (PaperGraphDetailResponse.NodeItem child : children) {
+            points.add(toReportPoint(child, childrenByParent, evidenceByNode, Set.of(), visiting));
+        }
+        Map<String, Object> section = new LinkedHashMap<>();
+        String overview = boardNode == null ? null : joinNonBlank(boardNode.summary(), boardNode.content());
+        if (!notBlank(overview)) {
+            overview = deriveOverview(fallbackPrefix, points);
+        }
+        if (notBlank(overview)) {
+            section.put("overview", overview);
+        }
+        section.put("points", points);
+        return section;
+    }
+
+    /**
+     * 实验设计收集实验、数据集与评价指标；论文结论汇总研究结论、实验发现、局限与未来方向。
+     */
+    private ExperimentSections buildExperimentSections(
+            List<PaperGraphDetailResponse.NodeItem> nodes,
+            Map<Long, List<PaperGraphDetailResponse.NodeItem>> childrenByParent,
+            Map<Long, List<PaperGraphDetailResponse.EvidenceItem>> evidenceByNode) {
+        PaperGraphDetailResponse.NodeItem experimentBoard =
+                findBoardNode(nodes, PaperGraphSchema.BOARD_EXPERIMENT);
+        PaperGraphDetailResponse.NodeItem limitationBoard =
+                findBoardNode(nodes, PaperGraphSchema.BOARD_LIMITATION);
+
+        List<Map<String, Object>> designPoints = new ArrayList<>();
+        List<Map<String, Object>> conclusionPoints = new ArrayList<>();
+        List<Map<String, Object>> findingPoints = new ArrayList<>();
+        Set<Long> visiting = new LinkedHashSet<>();
+        List<PaperGraphDetailResponse.NodeItem> experimentChildren = experimentBoard == null
+                ? List.of() : childrenByParent.getOrDefault(experimentBoard.id(), List.of());
+        for (PaperGraphDetailResponse.NodeItem child : experimentChildren) {
+            String type = upper(child.knowledgeType());
+            if (PaperGraphSchema.TYPE_CONCLUSION.equals(type)) {
+                conclusionPoints.add(toReportPoint(child, childrenByParent, evidenceByNode, Set.of(), visiting));
                 continue;
             }
-            Map<String, Object> item = new LinkedHashMap<>();
-            PaperGraphDetailResponse.NodeItem source = nodeById.get(relation.sourceNodeId());
-            PaperGraphDetailResponse.NodeItem target = nodeById.get(relation.targetNodeId());
-            item.put("sourceNode", source == null
-                    ? "节点 " + relation.sourceNodeId() : safe(source.title()));
-            item.put("targetNode", target == null
-                    ? "节点 " + relation.targetNodeId() : safe(target.title()));
-            item.put("relationType", notBlank(relation.label())
-                    ? relation.label() : relation.relationType());
-            if (notBlank(relation.description())) {
-                item.put("relationDescription", relation.description());
+            if (PaperGraphSchema.TYPE_FINDING.equals(type)) {
+                findingPoints.add(toReportPoint(child, childrenByParent, evidenceByNode, Set.of(), visiting));
+                continue;
             }
-            if (notBlank(relation.evidenceNature())) {
-                item.put("evidenceNature", evidenceNatureLabel(relation.evidenceNature()));
+            if (PaperGraphSchema.TYPE_EXPERIMENT.equals(type)) {
+                for (PaperGraphDetailResponse.NodeItem grand :
+                        childrenByParent.getOrDefault(child.id(), List.of())) {
+                    if (PaperGraphSchema.TYPE_FINDING.equals(upper(grand.knowledgeType()))) {
+                        Map<String, Object> finding = toReportPoint(grand, childrenByParent,
+                                evidenceByNode, Set.of(), visiting);
+                        prependDetail(finding, "所属实验：" + safe(child.title()));
+                        findingPoints.add(finding);
+                    }
+                }
+                designPoints.add(toReportPoint(child, childrenByParent, evidenceByNode,
+                        Set.of(PaperGraphSchema.TYPE_FINDING), visiting));
+                continue;
             }
-            List<Map<String, Object>> relationEvidences = toReportEvidence(
-                    evidenceByRelation.getOrDefault(relation.id(), List.of()));
-            if (!relationEvidences.isEmpty()) {
-                item.put("evidenceItems", relationEvidences);
-            }
-            relationItems.add(item);
+            designPoints.add(toReportPoint(child, childrenByParent, evidenceByNode, Set.of(), visiting));
         }
-        content.put("semanticRelations", relationItems);
 
-        List<Map<String, Object>> annotationItems = new ArrayList<>();
+        List<Map<String, Object>> limitationPoints = new ArrayList<>();
+        if (limitationBoard != null) {
+            for (PaperGraphDetailResponse.NodeItem child :
+                    childrenByParent.getOrDefault(limitationBoard.id(), List.of())) {
+                limitationPoints.add(toReportPoint(child, childrenByParent, evidenceByNode,
+                        Set.of(), visiting));
+            }
+        }
+
+        Map<String, Object> designSection = new LinkedHashMap<>();
+        String designOverview = experimentBoard == null
+                ? null : joinNonBlank(experimentBoard.summary(), experimentBoard.content());
+        if (!notBlank(designOverview)) {
+            designOverview = deriveOverview("论文围绕以下实验设计与验证展开：", designPoints);
+        }
+        if (notBlank(designOverview)) {
+            designSection.put("overview", designOverview);
+        }
+        designSection.put("points", designPoints);
+
+        List<Map<String, Object>> allConclusionPoints = new ArrayList<>();
+        allConclusionPoints.addAll(conclusionPoints);
+        allConclusionPoints.addAll(findingPoints);
+        allConclusionPoints.addAll(limitationPoints);
+        Map<String, Object> conclusionSection = new LinkedHashMap<>();
+        String conclusionOverview = deriveOverview(
+                "论文的主要结论、实验发现与局限展望包括：", allConclusionPoints);
+        if (notBlank(conclusionOverview)) {
+            conclusionSection.put("overview", conclusionOverview);
+        }
+        conclusionSection.put("points", allConclusionPoints);
+        return new ExperimentSections(designSection, conclusionSection);
+    }
+
+    private PaperGraphDetailResponse.NodeItem findBoardNode(
+            List<PaperGraphDetailResponse.NodeItem> nodes, String boardCode) {
+        return nodes.stream()
+                .filter(node -> PaperGraphSchema.TYPE_BOARD.equalsIgnoreCase(node.knowledgeType())
+                        && boardCode.equalsIgnoreCase(node.board()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private Map<String, Object> toReportPoint(
+            PaperGraphDetailResponse.NodeItem node,
+            Map<Long, List<PaperGraphDetailResponse.NodeItem>> childrenByParent,
+            Map<Long, List<PaperGraphDetailResponse.EvidenceItem>> evidenceByNode,
+            Set<String> excludedChildTypes,
+            Set<Long> visiting) {
+        Map<String, Object> point = new LinkedHashMap<>();
+        point.put("title", safe(node.title()));
+        if (notBlank(node.knowledgeType())) {
+            point.put("knowledgeType", knowledgeTypeLabel(node.knowledgeType()));
+        }
+        if (notBlank(node.claimNature())) {
+            point.put("claimNature", claimNatureLabel(node.claimNature()));
+        }
+        if (notBlank(node.methodNature())) {
+            point.put("methodNature", methodNatureLabel(node.methodNature()));
+        }
+        String text = joinDistinctText(node.summary(), node.content());
+        if (text != null) {
+            point.put("text", text);
+        }
+        List<String> details = formatNodeDetails(node.attributes());
+        if (!details.isEmpty()) {
+            point.put("details", details);
+        }
+        List<Map<String, Object>> evidences = toReportEvidence(
+                evidenceByNode.getOrDefault(node.id(), List.of()));
+        if (!evidences.isEmpty()) {
+            point.put("evidenceItems", evidences);
+        }
+        if (visiting.add(node.id())) {
+            List<PaperGraphDetailResponse.NodeItem> children = childrenByParent
+                    .getOrDefault(node.id(), List.of()).stream()
+                    .filter(child -> !excludedChildTypes.contains(upper(child.knowledgeType())))
+                    .toList();
+            if (!children.isEmpty()) {
+                List<Map<String, Object>> childPoints = new ArrayList<>();
+                for (PaperGraphDetailResponse.NodeItem child : children) {
+                    childPoints.add(toReportPoint(child, childrenByParent, evidenceByNode,
+                            excludedChildTypes, visiting));
+                }
+                point.put("children", childPoints);
+            }
+            visiting.remove(node.id());
+        }
+        return point;
+    }
+
+    private List<Map<String, Object>> buildAnnotationItems(List<AnnotationResponse> annotations) {
+        List<Map<String, Object>> items = new ArrayList<>();
         for (AnnotationResponse annotation : annotations) {
             Map<String, Object> item = new LinkedHashMap<>();
             if (annotation.pageNumber() != null) {
@@ -440,61 +627,339 @@ public class LiteratureAnalysisService {
             if (notBlank(annotation.comment())) {
                 item.put("comment", annotation.comment());
             }
-            if (notBlank(annotation.color())) {
-                item.put("color", annotation.color());
+            if (item.containsKey("quote") || item.containsKey("comment")) {
+                items.add(item);
             }
-            annotationItems.add(item);
         }
-        content.put("annotations", annotationItems);
-        return content;
+        return items;
     }
 
-    private Map<String, Object> toReportNode(
-            PaperGraphDetailResponse.NodeItem node,
-            Map<Long, List<PaperGraphDetailResponse.NodeItem>> childrenByParent,
-            Map<Long, List<PaperGraphDetailResponse.EvidenceItem>> evidenceByNode,
-            Set<Long> visiting) {
-        Map<String, Object> item = new LinkedHashMap<>();
-        item.put("title", safe(node.title()));
-        if (notBlank(node.knowledgeType())) {
-            item.put("knowledgeType", knowledgeTypeLabel(node.knowledgeType()));
+    /**
+     * 按批注摘录与批注内容同各部分正文的词语重合度，将阅读批注归入最相关的部分；
+     * 无法判断归属的批注单独保留，避免错误挂载。
+     */
+    private List<Map<String, Object>> distributeAnnotations(
+            List<Map<String, Object>> sections, List<Map<String, Object>> annotationItems) {
+        List<Set<String>> sectionTokens = new ArrayList<>();
+        for (Map<String, Object> section : sections) {
+            sectionTokens.add(tokenize(collectReportText(section)));
         }
-        if (notBlank(node.claimNature())) {
-            item.put("claimNature", claimNatureLabel(node.claimNature()));
-        }
-        if (notBlank(node.methodNature())) {
-            item.put("methodNature", methodNatureLabel(node.methodNature()));
-        }
-        if (notBlank(node.summary())) {
-            item.put("summary", node.summary());
-        }
-        if (notBlank(node.content())) {
-            item.put("content", node.content());
-        }
-        if (node.attributes() != null && !node.attributes().isEmpty()) {
-            item.put("experimentData", node.attributes());
-        }
-        List<Map<String, Object>> evidences = toReportEvidence(
-                evidenceByNode.getOrDefault(node.id(), List.of()));
-        if (!evidences.isEmpty()) {
-            item.put("evidenceItems", evidences);
-        }
-        if (node.needsConfirmation()) {
-            item.put("needsConfirmation", "待确认");
-        }
-        if (visiting.add(node.id())) {
-            List<PaperGraphDetailResponse.NodeItem> children =
-                    childrenByParent.getOrDefault(node.id(), List.of());
-            if (!children.isEmpty()) {
-                List<Map<String, Object>> childItems = new ArrayList<>();
-                for (PaperGraphDetailResponse.NodeItem child : children) {
-                    childItems.add(toReportNode(child, childrenByParent, evidenceByNode, visiting));
+        List<Map<String, Object>> unmatched = new ArrayList<>();
+        for (Map<String, Object> annotation : annotationItems) {
+            Set<String> tokens = tokenize(safe(textOf(annotation, "quote"))
+                    + " " + safe(textOf(annotation, "comment")));
+            int bestIndex = -1;
+            int bestScore = 0;
+            for (int i = 0; i < sectionTokens.size(); i++) {
+                int score = 0;
+                for (String token : tokens) {
+                    if (sectionTokens.get(i).contains(token)) {
+                        score++;
+                    }
                 }
-                item.put("children", childItems);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestIndex = i;
+                }
             }
-            visiting.remove(node.id());
+            if (bestIndex >= 0 && bestScore > 0) {
+                Map<String, Object> target = sections.get(bestIndex);
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> attached = (List<Map<String, Object>>) target
+                        .computeIfAbsent("annotations", key -> new ArrayList<Map<String, Object>>());
+                attached.add(annotation);
+            } else {
+                unmatched.add(annotation);
+            }
         }
-        return item;
+        return unmatched;
+    }
+
+    private String collectReportText(Object value) {
+        StringBuilder builder = new StringBuilder();
+        collectReportText(value, builder);
+        return builder.toString();
+    }
+
+    private void collectReportText(Object value, StringBuilder builder) {
+        if (value == null) {
+            return;
+        }
+        if (value instanceof String text) {
+            builder.append(' ').append(text);
+        } else if (value instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                if ("annotations".equals(key) || "evidenceNature".equals(key)
+                        || "evidenceLevel".equals(key) || "claimNature".equals(key)
+                        || "methodNature".equals(key) || "knowledgeType".equals(key)) {
+                    continue;
+                }
+                collectReportText(entry.getValue(), builder);
+            }
+        } else if (value instanceof List<?> list) {
+            for (Object item : list) {
+                collectReportText(item, builder);
+            }
+        }
+    }
+
+    private Set<String> tokenize(String text) {
+        Set<String> tokens = new HashSet<>();
+        if (!notBlank(text)) {
+            return tokens;
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        StringBuilder word = new StringBuilder();
+        char previousHan = 0;
+        for (int i = 0; i < lower.length(); i++) {
+            char current = lower.charAt(i);
+            if (Character.UnicodeScript.of(current) == Character.UnicodeScript.HAN) {
+                flushWordToken(word, tokens);
+                if (previousHan != 0) {
+                    addToken(tokens, "" + previousHan + current);
+                }
+                previousHan = current;
+            } else if (Character.isLetterOrDigit(current)) {
+                previousHan = 0;
+                word.append(current);
+            } else {
+                previousHan = 0;
+                flushWordToken(word, tokens);
+            }
+        }
+        flushWordToken(word, tokens);
+        return tokens;
+    }
+
+    private void flushWordToken(StringBuilder word, Set<String> tokens) {
+        if (word.length() >= 2) {
+            addToken(tokens, word.toString());
+        }
+        word.setLength(0);
+    }
+
+    private void addToken(Set<String> tokens, String token) {
+        if (!ANNOTATION_STOP_WORDS.contains(token)) {
+            tokens.add(token);
+        }
+    }
+
+    private String deriveOverview(String prefix, List<Map<String, Object>> points) {
+        if (points.isEmpty()) {
+            return null;
+        }
+        List<String> titles = new ArrayList<>();
+        for (Map<String, Object> point : points) {
+            String title = textOf(point, "title");
+            if (notBlank(title)) {
+                titles.add(title.trim());
+            }
+            if (titles.size() >= 4) {
+                break;
+            }
+        }
+        if (titles.isEmpty()) {
+            return null;
+        }
+        String suffix = points.size() > titles.size() ? " 等。" : "。";
+        return prefix + String.join("、", titles) + suffix;
+    }
+
+    private void prependDetail(Map<String, Object> point, String detail) {
+        List<String> details = new ArrayList<>();
+        details.add(detail);
+        Object existing = point.get("details");
+        if (existing instanceof List<?> list) {
+            for (Object item : list) {
+                if (item != null && notBlank(String.valueOf(item))) {
+                    details.add(String.valueOf(item));
+                }
+            }
+        }
+        point.put("details", details);
+    }
+
+    private List<String> formatNodeDetails(Map<String, Object> attributes) {
+        List<String> details = new ArrayList<>();
+        if (attributes == null || attributes.isEmpty()) {
+            return details;
+        }
+        for (Map.Entry<String, Object> entry : attributes.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (key == null || value == null || SKIPPED_ATTRIBUTE_KEYS.contains(key)
+                    || key.endsWith("Keys")) {
+                continue;
+            }
+            if ("results".equals(key)) {
+                appendResultDetails(details, value);
+                continue;
+            }
+            String label = attributeLabel(key);
+            if (label == null) {
+                continue;
+            }
+            String formatted = formatAttributeValue(value);
+            if (notBlank(formatted)) {
+                details.add(label + "：" + formatted);
+            }
+        }
+        return details;
+    }
+
+    private String attributeLabel(String key) {
+        String label = ATTRIBUTE_LABELS.get(key);
+        if (label != null) {
+            return label;
+        }
+        return key.chars().anyMatch(ch -> Character.UnicodeScript.of(ch) == Character.UnicodeScript.HAN)
+                ? key : null;
+    }
+
+    private String formatAttributeValue(Object value) {
+        if (value == null) {
+            return "";
+        }
+        if (value instanceof String || value instanceof Number || value instanceof Boolean) {
+            return String.valueOf(value).trim();
+        }
+        if (value instanceof List<?> list) {
+            List<String> parts = new ArrayList<>();
+            for (Object item : list) {
+                String text = formatAttributeValue(item);
+                if (notBlank(text)) {
+                    parts.add(text);
+                }
+            }
+            return String.join("；", parts);
+        }
+        if (value instanceof Map<?, ?> map) {
+            String title = firstText(map, "title", "name", "step", "label", "concept", "operation");
+            String description = firstText(map, "description", "detail", "content", "note",
+                    "role", "purpose", "application");
+            if (notBlank(title) && notBlank(description)) {
+                return title + "：" + description;
+            }
+            if (notBlank(title)) {
+                return title;
+            }
+            if (notBlank(description)) {
+                return description;
+            }
+            List<String> parts = new ArrayList<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                if (SKIPPED_ATTRIBUTE_KEYS.contains(key) || key.endsWith("Keys")) {
+                    continue;
+                }
+                String label = attributeLabel(key);
+                if (label == null) {
+                    continue;
+                }
+                String text = formatAttributeValue(entry.getValue());
+                if (notBlank(text)) {
+                    parts.add(label + "：" + text);
+                }
+            }
+            return String.join("；", parts);
+        }
+        return String.valueOf(value).trim();
+    }
+
+    private void appendResultDetails(List<String> details, Object value) {
+        if (value instanceof List<?> list) {
+            for (Object raw : list) {
+                if (raw instanceof Map<?, ?> row) {
+                    String line = formatResultRow(row);
+                    if (notBlank(line)) {
+                        details.add("关键结果：" + line);
+                    }
+                } else {
+                    String text = formatAttributeValue(raw);
+                    if (notBlank(text)) {
+                        details.add("关键结果：" + text);
+                    }
+                }
+            }
+            return;
+        }
+        String text = formatAttributeValue(value);
+        if (notBlank(text)) {
+            details.add("关键结果：" + text);
+        }
+    }
+
+    private String formatResultRow(Map<?, ?> row) {
+        String dataset = firstText(row, "datasetName");
+        String metric = firstText(row, "metricName");
+        String method = firstText(row, "method", "methodName");
+        String result = firstText(row, "value", "score", "result");
+        String baseline = firstText(row, "baseline", "baselineValue");
+        String comparison = firstText(row, "comparison", "note");
+        StringBuilder builder = new StringBuilder();
+        List<String> labels = new ArrayList<>();
+        if (notBlank(dataset)) {
+            labels.add(dataset);
+        }
+        if (notBlank(metric)) {
+            labels.add(metric);
+        }
+        if (!labels.isEmpty()) {
+            builder.append(String.join(" · ", labels)).append("：");
+        }
+        builder.append(notBlank(method) ? method : "方法未说明");
+        if (notBlank(result)) {
+            builder.append(" 达到 ").append(result);
+        }
+        List<String> extra = new ArrayList<>();
+        if (notBlank(baseline)) {
+            extra.add("对照 " + baseline);
+        }
+        if (notBlank(comparison)) {
+            extra.add(comparison);
+        }
+        if (!extra.isEmpty()) {
+            builder.append("（").append(String.join("；", extra)).append("）");
+        }
+        return builder.toString();
+    }
+
+    private String firstText(Map<?, ?> map, String... keys) {
+        for (String key : keys) {
+            String text = textOf(map, key);
+            if (notBlank(text)) {
+                return text;
+            }
+        }
+        return "";
+    }
+
+    private String textOf(Map<?, ?> map, String key) {
+        Object value = map.get(key);
+        if (value == null) {
+            return "";
+        }
+        String text = formatAttributeValue(value);
+        return text == null ? "" : text;
+    }
+
+    private String joinDistinctText(String summary, String content) {
+        boolean hasSummary = notBlank(summary);
+        boolean hasContent = notBlank(content);
+        if (hasSummary && hasContent) {
+            String summaryText = summary.trim();
+            String contentText = content.trim();
+            return contentText.contains(summaryText) ? contentText : summaryText + "\n" + contentText;
+        }
+        if (hasContent) {
+            return content.trim();
+        }
+        return hasSummary ? summary.trim() : null;
+    }
+
+    private String upper(String value) {
+        return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
     }
 
     private List<Map<String, Object>> toReportEvidence(

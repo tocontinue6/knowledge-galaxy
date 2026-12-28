@@ -609,7 +609,13 @@ async function handleMoveConfirm(folderId: number): Promise<void> {
           </ul>
         </div>
 
-        <StateWrapper :loading="loading" :error="errorMessage" :empty="isEmpty" @retry="loadFiles">
+        <StateWrapper
+          v-if="!readingFilter || !isEmpty"
+          :loading="loading"
+          :error="errorMessage"
+          :empty="isEmpty && !readingFilter"
+          @retry="loadFiles"
+        >
           <template #loading>
             <LoadingSkeleton :rows="6" />
           </template>

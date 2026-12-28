@@ -33,7 +33,7 @@ const emit = defineEmits<{
 }>()
 
 const STATUS_TEXT: Record<string, string> = {
-  STREAMING: '生成中',
+  STREAMING: '思考中',
   WAITING_CONFIRMATION: '等待确认',
   CANCELLED: '已停止',
   FAILED: '生成失败',

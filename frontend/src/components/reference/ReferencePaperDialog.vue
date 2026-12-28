@@ -679,7 +679,7 @@ async function handleSearch(): Promise<void> {
       type: result.errorCount > 0 ? 'warning' : 'success',
       text:
         result.errorCount > 0
-          ? `${noticeText}部分文献的数据源暂时不可用，可稍后点击「核对文献」补全。`
+          ? `${noticeText}部分文献的数据源暂时不可用，可稍后点击「文献校验」补全。`
           : noticeText,
     }
     applyDefaultSelection()
@@ -1893,7 +1893,7 @@ function clearStoredScreeningTask(): void {
                 :disabled="busy && !searching"
                 @click="handleSearch"
               >
-                {{ searchedCount > 0 ? '核对文献' : '学术检索' }}
+                {{ searchedCount > 0 ? '文献校验' : '学术检索' }}
               </el-button>
               <el-button
                 :loading="searchingKnowledge"
@@ -2597,7 +2597,7 @@ function clearStoredScreeningTask(): void {
                     <span class="confirm-hint">尚未学术检索，请先执行「学术检索」确定匹配关系。</span>
                   </div>
                   <div v-else-if="matchState(item) === 'failed'" class="confirm-row">
-                    <span class="confirm-hint">无可靠候选，暂不可选择；可稍后核对文献。</span>
+                    <span class="confirm-hint">无可靠候选，暂不可选择；可稍后文献校验。</span>
                   </div>
 
                 </div>

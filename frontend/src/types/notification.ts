@@ -8,10 +8,18 @@ export type NotificationType =
   | 'GROUP_EXIT'
   | 'RESOURCE_SHARED'
   | 'QUOTA_ALERT'
+  | 'PAPER_GRAPH'
+  | 'PAPER_MAINLINE'
   | 'SYSTEM'
 
 /** 通知业务对象类型：GROUP 指向小组，SHARE 指向分享记录，FILE 指向文献文件 */
-export type NotificationBusinessType = 'GROUP' | 'GROUP_APPLICATION' | 'SHARE' | 'FILE'
+export type NotificationBusinessType =
+  | 'GROUP'
+  | 'GROUP_APPLICATION'
+  | 'SHARE'
+  | 'FILE'
+  | 'PAPER_GRAPH'
+  | 'PAPER_MAINLINE'
 
 /** 站内通知，字段与后端 NotificationResponse 一一对应 */
 export interface NotificationItem {

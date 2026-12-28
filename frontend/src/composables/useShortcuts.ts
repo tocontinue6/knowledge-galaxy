@@ -1,7 +1,10 @@
 import { reactive } from 'vue'
 
 /** 可配置的快捷键动作：新增动作时在此登记，设置页会自动渲染对应配置项 */
-export type ShortcutActionId = 'reader.toggleAssistant' | 'reader.toggleOutline'
+export type ShortcutActionId =
+  | 'reader.toggleAssistant'
+  | 'reader.toggleOutline'
+  | 'graph.toggleDetailPanel'
 
 export interface ShortcutActionMeta {
   id: ShortcutActionId
@@ -9,6 +12,8 @@ export interface ShortcutActionMeta {
   description: string
   /** 默认组合键，序列化格式为 Ctrl+Alt+Key */
   defaultKeys: string
+  /** 生效页面分组，设置页按分组展示 */
+  group: 'reader' | 'graph'
 }
 
 export interface ShortcutBinding {
@@ -28,12 +33,21 @@ export const SHORTCUT_ACTIONS: ShortcutActionMeta[] = [
     label: '打开 / 关闭 AI 助手',
     description: '在任意页面打开统一 AI 助手抽屉；主窗口打开时收起回抽屉，科研助手页聚焦输入框',
     defaultKeys: 'Alt+A',
+    group: 'reader',
   },
   {
     id: 'reader.toggleOutline',
     label: '打开 / 关闭文献目录',
     description: '在文献阅读页切换左侧目录面板，便于快速跳转章节',
     defaultKeys: 'Alt+O',
+    group: 'reader',
+  },
+  {
+    id: 'graph.toggleDetailPanel',
+    label: '打开 / 关闭详情面板',
+    description: '在单篇论文知识图谱页切换右侧详情面板显示，便于查看完整画布',
+    defaultKeys: 'Alt+P',
+    group: 'graph',
   },
 ]
 

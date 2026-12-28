@@ -79,6 +79,13 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
+/** 从色板 tint 中提取高亮底色的透明度，用于按批注整体控制透明度，避免重叠矩形叠加变深 */
+export function annotationTintAlpha(color: string | null | undefined): number {
+  const match = annotationColorOf(color).tint.match(/rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([\d.]+)\s*\)/i)
+  const alpha = match ? Number(match[1]) : 0.32
+  return Number.isFinite(alpha) ? Math.min(Math.max(alpha, 0), 1) : 0.32
+}
+
 /** 颜色解析：支持 hex 与历史枚举名；未知值回落到默认黄色，保证渲染不丢样式 */
 export function annotationColorOf(color: string | null | undefined): AnnotationColorOption {
   const raw = (color ?? '').trim()

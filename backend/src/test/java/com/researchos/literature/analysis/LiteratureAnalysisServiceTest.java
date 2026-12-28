@@ -104,7 +104,7 @@ class LiteratureAnalysisServiceTest {
                 List.of(new PaperGraphDetailResponse.EvidenceItem(20L, 3L, null, "DIRECT",
                         "PARAGRAPH", null, 2, "引言", "原文证据", null, null, false)));
         when(paperGraphReviewService.getFormal(10L, 1L, 7L, "USER")).thenReturn(graph);
-        AnnotationResponse annotation = new AnnotationResponse(1L, 1L, 2, "高亮原文",
+        AnnotationResponse annotation = new AnnotationResponse(1L, 1L, 2, "问题内容",
                 "我的批注", "YELLOW", "HIGHLIGHT", "LOCAL", "LOCAL_ONLY",
                 List.of(), null, List.of(), null, null, null, null, null, null, null, null,
                 null, null);
@@ -129,16 +129,22 @@ class LiteratureAnalysisServiceTest {
         assertThat(result).isEqualTo(expected);
         @SuppressWarnings("unchecked")
         Map<String, Object> content = (Map<String, Object>) contentCaptor.getValue();
-        assertThat(content).containsKeys("graphInfo", "researchBackground", "researchMethods",
-                "experimentalResults", "limitationsAndFuture", "semanticRelations", "annotations");
+        assertThat(content).containsKeys("paperTitle", "researchBackground", "researchMethods",
+                "experimentalDesign", "paperConclusions");
+        assertThat(content).doesNotContainKeys("graphInfo", "semanticRelations", "annotations");
         Map<?, ?> background = (Map<?, ?>) content.get("researchBackground");
-        List<?> items = (List<?>) background.get("items");
-        assertThat(items).hasSize(1);
-        Map<?, ?> item = (Map<?, ?>) items.get(0);
-        assertThat(item.get("title")).isEqualTo("问题一");
-        assertThat(item.get("claimNature")).isEqualTo("作者明确陈述");
-        assertThat((List<?>) item.get("evidenceItems")).hasSize(1);
-        assertThat((List<?>) content.get("annotations")).hasSize(1);
+        assertThat(background.get("overview")).isEqualTo("背景概述");
+        List<?> points = (List<?>) background.get("points");
+        assertThat(points).hasSize(1);
+        Map<?, ?> point = (Map<?, ?>) points.get(0);
+        assertThat(point.get("title")).isEqualTo("问题一");
+        assertThat(point.get("claimNature")).isEqualTo("作者明确陈述");
+        assertThat((String) point.get("text")).contains("问题内容");
+        assertThat((List<?>) point.get("evidenceItems")).hasSize(1);
+        List<?> backgroundAnnotations = (List<?>) background.get("annotations");
+        assertThat(backgroundAnnotations).hasSize(1);
+        assertThat(((Map<?, ?>) backgroundAnnotations.get(0)).get("quote")).isEqualTo("问题内容");
+        assertThat(content).doesNotContainKey("extraAnnotations");
         verifyNoInteractions(modelResolver, platformModelClient, promptTemplates);
     }
 

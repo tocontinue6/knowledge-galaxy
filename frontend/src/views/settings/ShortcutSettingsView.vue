@@ -19,17 +19,22 @@ import type { ShortcutActionId } from '@/composables/useShortcuts'
 /** 正在录制新组合键的动作，为空表示未录制 */
 const recordingActionId = ref<ShortcutActionId | null>(null)
 
-/** 列表行由动作定义与当前配置组合，修改后自动刷新 */
-const rows = computed(() =>
-  SHORTCUT_ACTIONS.map((action) => {
-    const binding = shortcutSettings.bindings[action.id]
-    return {
-      ...action,
-      enabled: binding.enabled,
-      tokens: formatShortcutKeys(binding.keys).split(' + '),
-    }
-  }),
-)
+/** 列表按生效页面分组，由动作定义与当前配置组合，修改后自动刷新 */
+const shortcutGroups = computed(() => {
+  const buildRows = (group: 'reader' | 'graph') =>
+    SHORTCUT_ACTIONS.filter((action) => action.group === group).map((action) => {
+      const binding = shortcutSettings.bindings[action.id]
+      return {
+        ...action,
+        enabled: binding.enabled,
+        tokens: formatShortcutKeys(binding.keys).split(' + '),
+      }
+    })
+  return [
+    { id: 'reader', title: '阅读页快捷键', rows: buildRows('reader') },
+    { id: 'graph', title: '知识图谱快捷键', rows: buildRows('graph') },
+  ].filter((group) => group.rows.length > 0)
+})
 
 function handleEnabledChange(value: boolean | string | number): void {
   setShortcutsEnabled(Boolean(value))
@@ -141,10 +146,15 @@ async function handleResetAll(): Promise<void> {
       </div>
     </el-card>
 
-    <el-card shadow="never" class="settings-card shortcut-card">
-      <template #header>阅读页快捷键</template>
+    <el-card
+      v-for="(group, groupIndex) in shortcutGroups"
+      :key="group.id"
+      shadow="never"
+      class="settings-card shortcut-card"
+    >
+      <template #header>{{ group.title }}</template>
       <el-alert
-        v-if="!shortcutSettings.enabled"
+        v-if="groupIndex === 0 && !shortcutSettings.enabled"
         class="off-alert"
         title="快捷键总开关已关闭，以下配置暂不生效"
         type="warning"
@@ -154,7 +164,7 @@ async function handleResetAll(): Promise<void> {
 
       <ul class="shortcut-list">
         <li
-          v-for="row in rows"
+          v-for="row in group.rows"
           :key="row.id"
           class="shortcut-item"
           :class="{ 'is-recording': recordingActionId === row.id, 'is-disabled': !row.enabled }"
@@ -198,11 +208,11 @@ async function handleResetAll(): Promise<void> {
           </div>
         </li>
       </ul>
-
-      <p class="footnote">
-        快捷键仅在文献阅读页生效；在输入框、文本域或可编辑区域中不会触发。若某个组合在浏览器中无响应，可能已被浏览器或系统占用，请更换。
-      </p>
     </el-card>
+
+    <p class="footnote">
+      快捷键仅在对应页面生效；在输入框、文本域或可编辑区域中不会触发。若某个组合在浏览器中无响应，可能已被浏览器或系统占用，请更换。
+    </p>
   </section>
 </template>
 
@@ -338,7 +348,7 @@ async function handleResetAll(): Promise<void> {
 }
 
 .footnote {
-  margin: var(--space-3) 0 0;
+  margin: 0 2px;
   font-size: var(--font-size-xs);
   line-height: 1.7;
   color: var(--color-text-tertiary);

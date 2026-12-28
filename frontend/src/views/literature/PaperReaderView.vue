@@ -89,7 +89,27 @@ const evidenceSourceKind = computed(() => queryText(route.query.sourceKind) || '
 /** 从单篇论文图谱证据跳转进入时，返回按钮回到对应图谱与论文 */
 const fromPaperGraph = computed(() => queryText(route.query.from) === 'paper-graph')
 const fromGlobalGraph = computed(() => queryText(route.query.fromGlobal) === '1')
-const backLabel = computed(() => (fromPaperGraph.value ? '返回图谱' : '返回文献列表'))
+/** 从科研助手引用进入时，返回按钮回到原科研助手会话 */
+const fromAssistant = computed(() => queryText(route.query.from) === 'assistant')
+const assistantConversationId = computed(() => {
+  const value = Number(queryText(route.query.conversationId))
+  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
+})
+/** 从知识库知识详情定位原文进入时，返回按钮回到原知识详情 */
+const fromKnowledge = computed(() => queryText(route.query.from) === 'knowledge')
+const sourceKnowledgeId = computed(() => {
+  const value = Number(queryText(route.query.knowledgeId))
+  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
+})
+const backLabel = computed(() => {
+  if (fromKnowledge.value) {
+    return '返回知识详情'
+  }
+  if (fromAssistant.value) {
+    return '返回科研助手'
+  }
+  return fromPaperGraph.value ? '返回图谱' : '返回文献列表'
+})
 const hasEvidenceRequest = computed(() =>
   Boolean(
     queryText(route.query.evidence) ||
@@ -877,8 +897,33 @@ function fitWidth(): void {
   zoom.value = 1
 }
 
-/** 从图谱证据进入时返回图谱；否则从项目文献页返回项目文献，或返回全局文献列表 */
+/** 从科研助手进入时返回原会话；从知识库进入时返回知识详情；从图谱证据进入时返回图谱；否则返回项目文献或全局文献列表 */
 function backToLiterature(): void {
+  if (fromKnowledge.value) {
+    if (sourceKnowledgeId.value > 0) {
+      void router.push({
+        name: 'knowledge-detail',
+        params: { id: String(sourceKnowledgeId.value) },
+        query: projectId.value > 0 ? { projectId: String(projectId.value) } : {},
+      })
+    } else if (projectId.value > 0) {
+      void router.push({ name: 'project-knowledge', params: { id: String(projectId.value) } })
+    } else {
+      void router.push({ name: 'knowledge' })
+    }
+    return
+  }
+  if (fromAssistant.value) {
+    if (assistantConversationId.value > 0) {
+      void router.push({
+        name: 'assistant-conversation',
+        params: { conversationId: String(assistantConversationId.value) },
+      })
+    } else {
+      void router.push({ name: 'assistant' })
+    }
+    return
+  }
   if (fromPaperGraph.value) {
     const project = projectId.value
     const paper = paperId.value

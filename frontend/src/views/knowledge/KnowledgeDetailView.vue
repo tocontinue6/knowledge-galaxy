@@ -124,15 +124,30 @@ async function handleRemove(): Promise<void> {
   }
 }
 
-/** 来源证据跳转阅读器，pageNumber 为 PDF 物理页序号 */
+/** 来源证据跳转阅读器，pageNumber 为 PDF 物理页序号，并携带摘录与知识来源用于高亮和返回 */
 function openSourcePage(source: KnowledgeSource): void {
   if (source.pageNumber === null) {
     return
   }
+  const quote = (source.evidenceText ?? '').trim().slice(0, 160)
+  const query: Record<string, string> = {
+    page: String(source.pageNumber),
+    nature: 'DIRECT',
+    sourceKind: source.evidenceType || 'PARAGRAPH',
+    from: 'knowledge',
+    knowledgeId: String(knowledgeId.value),
+    evidence: `knowledge-${source.id}`,
+  }
+  if (projectId.value > 0) {
+    query.projectId = String(projectId.value)
+  }
+  if (quote) {
+    query.quote = quote
+  }
   void router.push({
     name: 'literature-read',
     params: { paperId: source.paperId },
-    query: { page: String(source.pageNumber) },
+    query,
   })
 }
 

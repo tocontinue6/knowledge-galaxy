@@ -31,6 +31,7 @@ public class EffectiveModelResolver {
     private final AiPreferenceService aiPreferenceService;
     private final ConversationMapper conversationMapper;
     private final ProjectMapper projectMapper;
+    private final PlatformModelAccessService platformAccessService;
 
     public EffectiveModelResolver(ModelProfileService profileService,
                                   ModelClientFactory clientFactory,
@@ -38,7 +39,8 @@ public class EffectiveModelResolver {
                                   ModelProperties platformProperties,
                                   AiPreferenceService aiPreferenceService,
                                   ConversationMapper conversationMapper,
-                                  ProjectMapper projectMapper) {
+                                  ProjectMapper projectMapper,
+                                  PlatformModelAccessService platformAccessService) {
         this.profileService = profileService;
         this.clientFactory = clientFactory;
         this.platformClient = platformClient;
@@ -46,6 +48,7 @@ public class EffectiveModelResolver {
         this.aiPreferenceService = aiPreferenceService;
         this.conversationMapper = conversationMapper;
         this.projectMapper = projectMapper;
+        this.platformAccessService = platformAccessService;
     }
 
     /**
@@ -78,7 +81,7 @@ public class EffectiveModelResolver {
         if (accountDefault != null) {
             return fromProfile(accountDefault);
         }
-        return platform();
+        return platformFor(userId);
     }
 
     /** 只取档案编号：null 表示平台默认，便于写入运行与任务快照。 */
@@ -152,14 +155,19 @@ public class EffectiveModelResolver {
             return offline(modelProfileId);
         }
         if (modelProfileId == null) {
-            return platform();
+            return platformFor(userId);
         }
         return fromProfile(profileService.requireUsable(userId, modelProfileId));
     }
 
-    /** 平台默认模型：供主模型失败时自动回退使用。 */
-    public ResolvedModel platformDefault() {
-        return platform();
+    /** 当前用户是否允许使用平台默认模型（白名单演示账号） */
+    public boolean canUsePlatformModel(Long userId) {
+        return platformAccessService.isAllowed(userId);
+    }
+
+    /** 平台默认模型：供主模型失败时自动回退使用，仅白名单账号可用。 */
+    public ResolvedModel platformDefault(Long userId) {
+        return platformFor(userId);
     }
 
     /** 平台默认模型标识：无 Key 或 provider=mock 时显式标注离线，避免误认为真实调用。 */
@@ -181,7 +189,8 @@ public class EffectiveModelResolver {
                 profile.getOutputPriceMicros() == null ? 0L : profile.getOutputPriceMicros(), false);
     }
 
-    private ResolvedModel platform() {
+    private ResolvedModel platformFor(Long userId) {
+        platformAccessService.requireAllowed(userId);
         return new ResolvedModel(null, platformModelName(), platformProperties.getProvider(),
                 platformClient, PLATFORM,
                 platformProperties.getInputPriceMicros(), platformProperties.getOutputPriceMicros(),

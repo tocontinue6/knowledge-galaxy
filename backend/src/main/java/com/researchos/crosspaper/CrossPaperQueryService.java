@@ -381,6 +381,9 @@ public class CrossPaperQueryService {
                     }
                     log.warn("跨论文对照分析第 {} 次输出无法解析 entityId={}", attempt, entity.getId());
                 } catch (RuntimeException ex) {
+                    if (ex instanceof BusinessException business) {
+                        throw business;
+                    }
                     lastError = ex;
                     log.warn("跨论文对照分析第 {} 次模型调用失败 entityId={}: {}",
                             attempt, entity.getId(), ex.getMessage());

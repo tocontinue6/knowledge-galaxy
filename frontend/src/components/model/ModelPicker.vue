@@ -26,6 +26,8 @@ interface Props {
   status?: ModelStatusItem[]
   /** 弹出面板方向：输入区向上弹出，顶部导航栏向下弹出 */
   placement?: 'top-start' | 'bottom-end' | 'bottom-start'
+  /** 当前账号是否允许使用平台模型（仅演示账号） */
+  platformAllowed?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -35,6 +37,7 @@ const props = withDefaults(defineProps<Props>(), {
   catalog: () => [],
   status: () => [],
   placement: 'top-start',
+  platformAllowed: true,
 })
 const emit = defineEmits<{
   'update:modelValue': [value: number]
@@ -139,6 +142,9 @@ function catalogOf(modelName: string): ModelCatalogItem | null {
 }
 
 const platformItems = computed<PickerItem[]>(() => {
+  if (!props.platformAllowed) {
+    return []
+  }
   const items: PickerItem[] = [{
     key: 'platform-default',
     id: 0,
@@ -194,10 +200,11 @@ const hasDefault = computed(() =>
 )
 
 const currentLabel = computed(() => {
+  const fallbackLabel = props.platformAllowed ? '平台默认模型' : '未配置自有模型'
   if (!props.modelValue) {
-    return '平台默认模型'
+    return fallbackLabel
   }
-  return props.profiles.find((profile) => profile.id === props.modelValue)?.name ?? '平台默认模型'
+  return props.profiles.find((profile) => profile.id === props.modelValue)?.name ?? fallbackLabel
 })
 
 watch(flatItems, () => {
@@ -384,7 +391,15 @@ function healthClass(item: PickerItem): string {
         <button type="button" class="state-action" @click="emit('retry')">重试</button>
       </div>
       <div v-else-if="flatItems.length === 0" class="picker-state">
-        <p>{{ keyword ? '没有匹配的模型' : '还没有可用模型' }}</p>
+        <p>
+          {{
+            keyword
+              ? '没有匹配的模型'
+              : platformAllowed
+                ? '还没有可用模型'
+                : '当前账号需配置自有模型 API Key 才能使用 AI 功能'
+          }}
+        </p>
         <button
           type="button"
           class="state-action"

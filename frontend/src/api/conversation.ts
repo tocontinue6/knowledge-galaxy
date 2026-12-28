@@ -171,12 +171,14 @@ export function sendMessage(
   modelProfileId?: number | null,
   selection?: SelectionContext | null,
   contextNote?: string | null,
+  contextPaperIds?: number[] | null,
 ): Promise<SendMessageResult> {
   const payload: {
     content: string
     modelProfileId?: number
     selection?: SelectionContext
     contextNote?: string
+    contextPaperIds?: number[]
   } = { content }
   if (modelProfileId) {
     payload.modelProfileId = modelProfileId
@@ -186,6 +188,9 @@ export function sendMessage(
   }
   if (contextNote && contextNote.trim()) {
     payload.contextNote = contextNote.trim()
+  }
+  if (contextPaperIds && contextPaperIds.length > 0) {
+    payload.contextPaperIds = [...new Set(contextPaperIds)]
   }
   return http.post<SendMessageResult>(`/v1/conversations/${conversationId}/messages`, payload)
 }

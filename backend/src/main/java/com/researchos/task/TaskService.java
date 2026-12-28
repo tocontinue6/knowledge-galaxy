@@ -61,6 +61,9 @@ public class TaskService {
         task.setMaxRetry(3);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("解析任务已创建 taskId={} fileId={}", task.getId(), fileId);
         return task;
@@ -101,6 +104,9 @@ public class TaskService {
         task.setMaxRetry(2);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("摘要任务已创建 taskId={} paperId={}", task.getId(), paperId);
         return task;
@@ -166,6 +172,9 @@ public class TaskService {
         task.setMaxRetry(maxRetry);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("{} 任务已创建 taskId={} businessId={}", taskType, task.getId(), businessId);
         return task;
@@ -204,6 +213,9 @@ public class TaskService {
         task.setMaxRetry(2);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("知识抽取任务已创建 taskId={} paperId={}", task.getId(), paperId);
         return task;
@@ -237,6 +249,9 @@ public class TaskService {
         task.setMaxRetry(3);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("单篇论文图谱解析任务已创建 taskId={} projectId={} paperId={}",
                 task.getId(), projectId, paperId);
@@ -271,6 +286,9 @@ public class TaskService {
         task.setMaxRetry(2);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("研究主线生成任务已创建 taskId={} projectId={} paperId={}",
                 task.getId(), projectId, paperId);
@@ -309,6 +327,9 @@ public class TaskService {
         }
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("候选论文 AI 精筛任务已创建 taskId={} projectId={} paperId={} candidateCount={}",
                 task.getId(), projectId, paperId, candidateIds == null ? "ALL" : candidateIds.size());
@@ -343,6 +364,9 @@ public class TaskService {
         task.setMaxRetry(2);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("基础研究信息提取任务已创建 taskId={} projectId={} paperId={}",
                 task.getId(), projectId, paperId);
@@ -384,6 +408,9 @@ public class TaskService {
         task.setMaxRetry(2);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("研究关系分析任务已创建 taskId={} projectId={} corePaperId={} relatedPaperId={}",
                 task.getId(), projectId, corePaperId, relatedPaperId);
@@ -408,6 +435,9 @@ public class TaskService {
         task.setMaxRetry(2);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("跨论文知识关联任务已创建 taskId={} crossTaskId={} projectId={}",
                 task.getId(), crossTaskId, projectId);
@@ -439,6 +469,9 @@ public class TaskService {
         task.setMaxRetry(1);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("Zotero 导入任务已创建 taskId={} jobId={} projectId={}", task.getId(), jobId, projectId);
         return task;
@@ -465,6 +498,9 @@ public class TaskService {
         task.setMaxRetry(1);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("Zotero 同步任务已创建 taskId={} integrationId={}", task.getId(), integrationId);
         return task;
@@ -507,6 +543,9 @@ public class TaskService {
         task.setMaxRetry(2);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("项目图谱构建任务已创建 taskId={} projectId={} versionId={}",
                 task.getId(), projectId, versionId);
@@ -538,6 +577,9 @@ public class TaskService {
         task.setMaxRetry(1);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("图谱投影回填任务已创建 taskId={} projectId={}", task.getId(), projectId);
         return task;
@@ -586,6 +628,9 @@ public class TaskService {
         task.setMaxRetry(2);
         task.setCreatedBy(userId);
         task.setUpdatedBy(userId);
+        if (task.getClientIp() == null) {
+            task.setClientIp(com.researchos.common.util.ClientIpContext.current());
+        }
         taskMapper.insert(task);
         log.info("向量任务已创建 taskId={} projectId={} paperId={}", task.getId(), projectId, businessId);
         return task;

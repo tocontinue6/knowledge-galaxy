@@ -43,6 +43,11 @@ public class EmbeddingService {
             return 0;
         }
         EmbeddingClient embeddingClient = clientResolver.resolve(userId);
+        if (embeddingClient == null) {
+            log.info("用户 {} 未配置向量模型且不可使用平台向量 Key，跳过向量生成 projectId={}",
+                    userId, projectId);
+            return 0;
+        }
         if (businessId != null && businessId > 0) {
             return embedPaper(embeddingClient, projectId, businessId);
         }

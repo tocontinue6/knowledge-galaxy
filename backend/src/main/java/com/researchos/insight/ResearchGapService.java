@@ -217,6 +217,8 @@ public class ResearchGapService {
         String raw;
         try {
             raw = modelClient.complete(promptTemplates.researchGap(), userPrompt);
+        } catch (BusinessException ex) {
+            throw ex;
         } catch (RuntimeException ex) {
             throw new BusinessException(ResultCode.MODEL_CALL_FAILED, "模型调用失败，请稍后重试");
         }

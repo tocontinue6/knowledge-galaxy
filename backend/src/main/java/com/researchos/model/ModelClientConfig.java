@@ -19,7 +19,9 @@ public class ModelClientConfig {
     private static final Logger log = LoggerFactory.getLogger(ModelClientConfig.class);
 
     @Bean
-    public ModelClient modelClient(ModelProperties properties, ModelCallLogService modelCallLogService) {
+    public ModelClient modelClient(ModelProperties properties, ModelCallLogService modelCallLogService,
+                                   PlatformModelAccessService accessService,
+                                   PlatformIpQuotaService quotaService) {
         String provider = properties.getProvider() == null ? "mock" : properties.getProvider().trim();
         boolean real = !"mock".equalsIgnoreCase(provider);
         boolean hasKey = properties.getApiKey() != null && !properties.getApiKey().isBlank();
@@ -35,8 +37,9 @@ public class ModelClientConfig {
             }
             delegate = new MockModelClient();
         }
-        // 统一包装调用日志：平台模型 modelProfileId 为空
-        return new InstrumentedModelClient(delegate, modelCallLogService, properties, null);
+        // 统一包装调用日志：平台模型 modelProfileId 为空；外层再包访问控制与按 IP 日额度守卫
+        ModelClient instrumented = new InstrumentedModelClient(delegate, modelCallLogService, properties, null);
+        return new PlatformModelGuardClient(instrumented, accessService, quotaService, properties);
     }
 
     /**

@@ -173,10 +173,10 @@ public class RetrievalService {
         }
         int limit = Math.max(1, Math.min(topK, MAX_TOP_K));
         int candidateLimit = limit * CANDIDATE_FACTOR;
-        // 查询向量与建库向量必须同源：按用户解析其选定的向量档案
+        // 查询向量与建库向量必须同源：按用户解析其选定的向量档案；无可用向量模型时降级关键词检索
         EmbeddingClient embeddingClient = clientResolver.resolve(userId);
 
-        boolean vectorReady = vectorStore.hasVectors(projectId);
+        boolean vectorReady = embeddingClient != null && vectorStore.hasVectors(projectId);
         float[] queryVector = null;
         if (vectorReady) {
             try {
@@ -210,8 +210,19 @@ public class RetrievalService {
             KnowledgeItem item = match.item();
             Candidate candidate = Candidate.fromKnowledge(item);
             candidate.keywordScore = match.score();
-            candidate.vectorScore = queryVector == null ? 0 : knowledgeVector(queryVector, item, embeddingClient);
+            candidate.vectorScore = queryVector == null || embeddingClient == null
+                    ? 0 : knowledgeVector(queryVector, item, embeddingClient);
             candidates.put("KNOWLEDGE:" + item.getId(), candidate);
+        }
+        // 聚焦单篇文献时，关键词/向量未命中（如“总结这篇论文”这类泛问句）也补该文献前若干分块，避免误判资料不足
+        if (paperIdFilter != null && candidates.values().stream()
+                .noneMatch(candidate -> "CHUNK".equals(candidate.type)
+                        && paperIdFilter.equals(candidate.paperId))) {
+            for (ChunkHit hit : keywordStore.chunksByPaper(paperIdFilter, limit)) {
+                Candidate candidate = candidates.computeIfAbsent("CHUNK:" + hit.getChunkId(),
+                        key -> Candidate.fromChunk(hit));
+                candidate.keywordScore = Math.max(candidate.keywordScore, 0.5d);
+            }
         }
 
         List<RetrievalItem> items = candidates.values().stream()

@@ -2,6 +2,8 @@ package com.researchos.model;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.researchos.common.exception.BusinessException;
+import com.researchos.common.result.ResultCode;
 import com.researchos.model.dto.AiPreferenceResponse;
 import com.researchos.model.mapper.UserAiPreferenceMapper;
 import org.slf4j.Logger;
@@ -21,10 +23,13 @@ public class AiPreferenceService {
 
     private final UserAiPreferenceMapper mapper;
     private final ModelProperties modelProperties;
+    private final PlatformModelAccessService platformAccessService;
 
-    public AiPreferenceService(UserAiPreferenceMapper mapper, ModelProperties modelProperties) {
+    public AiPreferenceService(UserAiPreferenceMapper mapper, ModelProperties modelProperties,
+                               PlatformModelAccessService platformAccessService) {
         this.mapper = mapper;
         this.modelProperties = modelProperties;
+        this.platformAccessService = platformAccessService;
     }
 
     /** 当前是否强制离线演示 */
@@ -38,19 +43,27 @@ public class AiPreferenceService {
         UserAiPreference row = find(userId);
         boolean demoMode = row == null ? defaultDemoMode() : isOn(row.getDemoMode());
         boolean manual = row != null && isOn(row.getManualOverride());
-        boolean fallback = row != null && isOn(row.getFallbackEnabled());
+        boolean platformAllowed = platformAccessService.isAllowed(userId);
+        boolean fallback = platformAllowed && row != null && isOn(row.getFallbackEnabled());
         return new AiPreferenceResponse(demoMode, manual, fallback, platformProvider(),
-                defaultDemoMode());
+                defaultDemoMode(), platformAllowed);
     }
 
-    /** 主模型失败时是否自动回退平台模型，默认关闭。 */
+    /** 主模型失败时是否自动回退平台模型，默认关闭；非白名单账号始终不可回退到平台 Key。 */
     public boolean fallbackEnabled(Long userId) {
+        if (!platformAccessService.isAllowed(userId)) {
+            return false;
+        }
         UserAiPreference row = find(userId);
         return row != null && isOn(row.getFallbackEnabled());
     }
 
     /** 用户切换自动回退开关，不改动演示模式与手动设置标记。 */
     public AiPreferenceResponse setFallbackEnabled(Long userId, boolean enabled) {
+        if (enabled && !platformAccessService.isAllowed(userId)) {
+            throw new BusinessException(ResultCode.MODEL_PROFILE_UNAVAILABLE,
+                    PlatformModelAccessService.DENIED_MESSAGE);
+        }
         UserAiPreference row = find(userId);
         if (row == null) {
             try {

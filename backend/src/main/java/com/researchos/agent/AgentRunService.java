@@ -61,6 +61,7 @@ public class AgentRunService {
         run.setUserId(userId);
         run.setAgentType(agentType);
         run.setModelProfileId(modelProfileId);
+        run.setClientIp(com.researchos.common.util.ClientIpContext.current());
         run.setInputText(inputText);
         run.setStatus("PENDING");
         run.setCurrentStage("CREATED");

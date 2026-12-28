@@ -143,6 +143,8 @@ public class PaperSelectionService {
         String raw;
         try {
             raw = modelClient.complete(systemPrompt, userPrompt);
+        } catch (BusinessException ex) {
+            throw ex;
         } catch (RuntimeException ex) {
             log.warn("阅读器 AI 处理失败 paperId={} action={} fullText={} cause={}",
                     paperId, action, fullTextAsk, ex.getMessage());

@@ -164,6 +164,7 @@ const {
   loading: loadingProfiles,
   selectedProfileId,
   demoMode,
+  platformAllowed,
   catalog: modelCatalog,
   modelStatus,
   error: modelStoreError,
@@ -859,12 +860,16 @@ async function handleSend(): Promise<void> {
     const conversationId = activeId.value ?? (await ensureConversation(content))
     // 阅读器抽屉携带选区上下文；主窗口/页面提问不带选区
     const selection = isDrawer.value && hasPaperContext.value ? assistant.currentSelection() : null
+    const contextPaperIds = contextAttachments.value
+      .filter((item) => item.type === 'paper')
+      .map((item) => item.id)
     await sendMessage(
       conversationId,
       content,
       selectedProfileId.value || null,
       selection,
       buildContextNote() || null,
+      contextPaperIds,
     )
     await loadMessages(conversationId)
     await loadConversationsQuiet()
@@ -2615,6 +2620,7 @@ onMounted(async () => {
               :profiles="modelProfiles"
               :loading="loadingProfiles"
               :demo-mode="demoMode"
+              :platform-allowed="platformAllowed"
               :catalog="modelCatalog"
               :status="modelStatus"
               :error="modelStoreError"

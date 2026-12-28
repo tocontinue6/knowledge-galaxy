@@ -465,6 +465,7 @@ public class ZoteroWebApiClient {
 
     /**
      * 下载附件二进制（PDF 等）：支持 OAuth 与 API Key 凭证；
+     * Zotero 附件接口通常返回 302 跳转到对象存储下载地址，需跟随重定向且不向外部存储转发 API Key；
      * 超过 maxBytes 直接拒绝，429/5xx/网络异常最多重试 3 次。
      */
     public byte[] downloadBytes(ZoteroCredential credential, String path, long maxBytes) {
@@ -474,10 +475,8 @@ public class ZoteroWebApiClient {
         String baseUrl = trimTrailingSlash(properties.getApiBaseUrl()) + path;
         int maxAttempts = 3;
         for (int attempt = 1; ; attempt++) {
-            HttpRequest request = buildApiDownloadRequest(credential, baseUrl);
             try {
-                HttpResponse<byte[]> response = httpClient.send(request,
-                        HttpResponse.BodyHandlers.ofByteArray());
+                HttpResponse<byte[]> response = sendDownloadFollowingRedirects(credential, baseUrl);
                 int status = response.statusCode();
                 if (status >= 200 && status < 300) {
                     byte[] body = response.body();
@@ -511,12 +510,42 @@ public class ZoteroWebApiClient {
         }
     }
 
-    private HttpRequest buildApiDownloadRequest(ZoteroCredential credential, String baseUrl) {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl))
+    /** 跟随 301/302/303/307/308 重定向下载附件，最多 5 跳；跨域名跳转不携带 Zotero 凭证头 */
+    private HttpResponse<byte[]> sendDownloadFollowingRedirects(ZoteroCredential credential, String initialUrl)
+            throws IOException, InterruptedException {
+        URI original = URI.create(initialUrl);
+        URI current = original;
+        HttpResponse<byte[]> response = null;
+        for (int hop = 0; hop <= 5; hop++) {
+            boolean sameHost = current.getHost() != null
+                    && current.getHost().equalsIgnoreCase(original.getHost());
+            HttpRequest request = buildApiDownloadRequest(credential, current.toString(), sameHost);
+            response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            int status = response.statusCode();
+            boolean redirect = status == 301 || status == 302 || status == 303
+                    || status == 307 || status == 308;
+            if (!redirect) {
+                return response;
+            }
+            String location = response.headers().firstValue("Location").orElse(null);
+            if (location == null || location.isBlank()) {
+                return response;
+            }
+            current = current.resolve(location.trim());
+            log.info("Zotero 附件下载重定向 hop={} status={} host={}", hop + 1, status, current.getHost());
+        }
+        return response;
+    }
+
+    private HttpRequest buildApiDownloadRequest(ZoteroCredential credential, String url, boolean includeCredential) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofMillis(properties.getHttpTimeoutMs()))
-                .header("Zotero-API-Version", API_VERSION)
                 .header("Accept", "application/pdf, */*")
                 .GET();
+        if (!includeCredential) {
+            return builder.build();
+        }
+        builder.header("Zotero-API-Version", API_VERSION);
         // 同 get：OAUTH1 凭证使用 tokenSecret 作为 Zotero-API-Key
         if (ZoteroCredential.TYPE_API_KEY.equals(credential.type())) {
             if (credential.apiKey() == null || credential.apiKey().isBlank()) {

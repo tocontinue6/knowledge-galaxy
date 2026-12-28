@@ -26,6 +26,15 @@ public final class ModelErrorMapper {
         String lower = raw.toLowerCase();
         Integer status = httpStatus(raw);
 
+        if (fallbackCode == ResultCode.MODEL_PROFILE_UNAVAILABLE) {
+            String message = raw.isBlank() ? "模型档案不可用" : raw;
+            return new MappedError(ResultCode.MODEL_PROFILE_UNAVAILABLE, message,
+                    "请在 AI 设置中配置并启用你自己的模型 API Key", false);
+        }
+        if (lower.contains("平台 api 额度") || lower.contains("今日平台 api 额度")) {
+            return new MappedError(ResultCode.QUOTA_EXCEEDED, raw.isBlank() ? "当前 IP 今日平台 API 额度已用尽" : raw,
+                    "请明日再试，或配置你自己的模型 API Key", false);
+        }
         if (fallbackCode == ResultCode.QUOTA_EXCEEDED || lower.contains("额度不足")) {
             return new MappedError(ResultCode.QUOTA_EXCEEDED, "平台 AI 额度不足",
                     "请充值，或切换到 BYOK 模型后重试", false);

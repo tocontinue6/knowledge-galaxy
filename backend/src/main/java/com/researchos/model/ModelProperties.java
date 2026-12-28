@@ -22,6 +22,12 @@ public class ModelProperties {
     private long inputPriceMicros = 0;
     /** 平台默认模型的每千输出 token 价格（微分），仅用于用量预估展示 */
     private long outputPriceMicros = 0;
+    /** 平台向量模型每千输入 token 价格（微分，默认 0.5 元/百万 = 500） */
+    private long embeddingInputPriceMicros = 500;
+    /** 允许使用平台 API Key 的账号邮箱，逗号分隔；默认仅演示账号 */
+    private String platformAllowedEmails = "demo@research.local";
+    /** 平台 API Key 单 IP 每日消费上限（微元，默认 1 元 = 1000000；0 表示不限制） */
+    private long platformIpDailyLimitMicros = 1_000_000L;
     /** 单次输出上限：结构化摘要与多文献比较输出较长，避免 JSON 被截断 */
     private int maxTokens = 16384;
     /**
@@ -116,5 +122,29 @@ public class ModelProperties {
 
     public void setEnableThinking(boolean enableThinking) {
         this.enableThinking = enableThinking;
+    }
+
+    public long getEmbeddingInputPriceMicros() {
+        return embeddingInputPriceMicros;
+    }
+
+    public void setEmbeddingInputPriceMicros(long embeddingInputPriceMicros) {
+        this.embeddingInputPriceMicros = embeddingInputPriceMicros;
+    }
+
+    public String getPlatformAllowedEmails() {
+        return platformAllowedEmails;
+    }
+
+    public void setPlatformAllowedEmails(String platformAllowedEmails) {
+        this.platformAllowedEmails = platformAllowedEmails;
+    }
+
+    public long getPlatformIpDailyLimitMicros() {
+        return platformIpDailyLimitMicros;
+    }
+
+    public void setPlatformIpDailyLimitMicros(long platformIpDailyLimitMicros) {
+        this.platformIpDailyLimitMicros = platformIpDailyLimitMicros;
     }
 }

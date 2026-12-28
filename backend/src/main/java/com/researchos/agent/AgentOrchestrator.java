@@ -20,6 +20,7 @@ import com.researchos.agent.dto.RunContext;
 import com.researchos.citation.CitationService;
 import com.researchos.common.exception.BusinessException;
 import com.researchos.common.result.ResultCode;
+import com.researchos.common.util.ClientIpContext;
 import com.researchos.common.util.JsonUtils;
 import com.researchos.conversation.Message;
 import com.researchos.conversation.dto.CitationResponse;
@@ -125,6 +126,7 @@ public class AgentOrchestrator {
             return;
         }
         try {
+            ClientIpContext.set(run.getClientIp());
             // 调用日志上下文：Agent 运行线程池没有安全上下文，显式写入用户与运行编号
             ModelCallContext.open(run.getUserId(), runId, null, "CHAT");
             agentRunService.markRunning(runId, "PLANNING");
@@ -149,6 +151,9 @@ public class AgentOrchestrator {
             ToolContext context = new ToolContext(runId, run.getProjectId(),
                     runContext == null ? null : runContext.paperId(),
                     run.getUserId(), roleCode, run.getInputText());
+            if (runContext != null && runContext.contextPaperIds() != null) {
+                context.setContextPaperIds(runContext.contextPaperIds());
+            }
             Map<String, Object> trace = new LinkedHashMap<>();
             runTools(run, context, restatement, execution, trace);
             if (!context.hasUserOverview()) {
@@ -195,10 +200,11 @@ public class AgentOrchestrator {
                 qa = generateAnswer(run, context, execution.client(), restatement, runContext, bundle,
                         memoryInjection.block(), annotationBlock);
             } catch (RuntimeException ex) {
-                // 主模型失败时，按用户开关自动回退平台默认重跑一次
-                if (canFallback(execution) && aiPreferenceService.fallbackEnabled(run.getUserId())) {
+                // 主模型失败时，按用户开关自动回退平台默认重跑一次；仅白名单账号可回退到平台 Key
+                if (canFallback(execution) && modelResolver.canUsePlatformModel(run.getUserId())
+                        && aiPreferenceService.fallbackEnabled(run.getUserId())) {
                     log.warn("主模型失败，自动回退平台模型 runId={} cause={}", runId, ex.getMessage());
-                    execution = modelResolver.platformDefault();
+                    execution = modelResolver.platformDefault(run.getUserId());
                     fallback = true;
                     qa = generateAnswer(run, context, execution.client(), restatement, runContext, bundle,
                             memoryInjection.block(), annotationBlock);
@@ -270,6 +276,7 @@ public class AgentOrchestrator {
             eventPublisher.finish(runId);
         } finally {
             ModelCallContext.clear();
+            ClientIpContext.clear();
         }
     }
 
@@ -347,8 +354,22 @@ public class AgentOrchestrator {
     }
 
     private Long paperIdAt(ToolContext context, int index) {
+        List<Long> focusIds = context.getContextPaperIds();
+        if (index < focusIds.size()) {
+            return focusIds.get(index);
+        }
+        int target = index - focusIds.size();
         List<Paper> papers = context.getPapers();
-        return papers.size() > index ? papers.get(index).getId() : null;
+        for (Paper paper : papers) {
+            if (focusIds.contains(paper.getId())) {
+                continue;
+            }
+            if (target == 0) {
+                return paper.getId();
+            }
+            target--;
+        }
+        return null;
     }
 
     /** 工具轨迹摘要：只取可读的标量指标，不推送完整结果 */
@@ -541,6 +562,10 @@ public class AgentOrchestrator {
         appendSelectionBlock(prompt, runContext);
         prompt.append("用户问题：")
                 .append(restatement.isEmpty() ? safe(run.getInputText()) : restatement.restatedText());
+        if (runContext != null && runContext.contextNote() != null
+                && !runContext.contextNote().isBlank()) {
+            prompt.append("\n\n").append(runContext.contextNote());
+        }
         if (!restatement.isEmpty()) {
             prompt.append("\n\n术语重述（回答中请用「术语」标注下列被重述的术语）：\n")
                     .append(restatement.contextBlock());

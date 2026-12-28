@@ -22,6 +22,7 @@ import com.researchos.conversation.mapper.MessageMapper;
 import com.researchos.knowledge.KnowledgeService;
 import com.researchos.knowledge.dto.KnowledgeResponse;
 import com.researchos.knowledge.dto.KnowledgeSourceInput;
+import com.researchos.literature.PaperService;
 import com.researchos.memory.service.MemoryExtractionService;
 import com.researchos.model.EffectiveModelResolver;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -29,9 +30,14 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 对话用例：发送消息、重新生成、保存为知识、确认写操作。
@@ -43,6 +49,8 @@ public class ChatService {
 
     private static final int TITLE_MAX_CHARS = 30;
     private static final int MAX_SELECTION_CHARS = 4000;
+    private static final int MAX_CONTEXT_PAPERS = 20;
+    private static final Pattern CONTEXT_NOTE_PAPER_PATTERN = Pattern.compile("文献\\s*#\\s*(\\d+)");
 
     private final ConversationService conversationService;
     private final ConversationMapper conversationMapper;
@@ -56,6 +64,7 @@ public class ChatService {
     private final AuditService auditService;
     private final EffectiveModelResolver modelResolver;
     private final MemoryExtractionService memoryExtractionService;
+    private final PaperService paperService;
 
     public ChatService(ConversationService conversationService, ConversationMapper conversationMapper,
                        MessageMapper messageMapper, AgentRunService agentRunService,
@@ -63,7 +72,7 @@ public class ChatService {
                        KnowledgeService knowledgeService, CitationService citationService,
                        @Qualifier("agentExecutor") ThreadPoolTaskExecutor agentExecutor,
                        AuditService auditService, EffectiveModelResolver modelResolver,
-                       MemoryExtractionService memoryExtractionService) {
+                       MemoryExtractionService memoryExtractionService, PaperService paperService) {
         this.conversationService = conversationService;
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
@@ -76,6 +85,7 @@ public class ChatService {
         this.auditService = auditService;
         this.modelResolver = modelResolver;
         this.memoryExtractionService = memoryExtractionService;
+        this.paperService = paperService;
     }
 
     public SendMessageResponse send(Long conversationId, Long userId, String roleCode,
@@ -104,10 +114,23 @@ public class ChatService {
             return startRun(conversation, userMessage, null, userId, roleCode, modelProfileId,
                     IntentDetector.SELECTION_ASK, runContextJson);
         }
-        // 输入框「+」添加的论文/项目作为本轮附加参考资料说明，只进入模型输入，不污染用户消息正文
+        // 输入框「+」添加的论文作为结构化上下文进入 RunContext，说明文本仅进入回答提示词
         String contextNote = request.contextNote() == null ? null : request.contextNote().trim();
+        if (contextNote != null && contextNote.isEmpty()) {
+            contextNote = null;
+        }
+        List<Long> contextPaperIds = resolveContextPaperIds(conversation, userId, roleCode,
+                request.contextPaperIds(), contextNote);
+        Long boundPaperId = conversation.getProjectId() == null ? conversation.getPaperId() : null;
+        String contextJson = null;
+        if (!contextPaperIds.isEmpty() || contextNote != null || boundPaperId != null) {
+            RunContext context = new RunContext(null, boundPaperId, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, contextPaperIds,
+                    contextNote);
+            contextJson = JsonUtils.toJson(context);
+        }
         return startRun(conversation, userMessage, null, userId, roleCode, modelProfileId,
-                null, null, contextNote == null || contextNote.isEmpty() ? null : contextNote);
+                null, contextJson, contextNote);
     }
 
     public RegenerateResponse regenerate(Long messageId, Long userId, String roleCode) {
@@ -124,12 +147,45 @@ public class ChatService {
         messageMapper.updateById(patch);
 
         Long modelProfileId = null;
+        AgentRun oldRun = null;
         if (oldMessage.getAgentRunId() != null) {
-            AgentRun oldRun = agentRunService.requireOwned(oldMessage.getAgentRunId(), userId);
+            oldRun = agentRunService.requireOwned(oldMessage.getAgentRunId(), userId);
             modelProfileId = oldRun.getModelProfileId();
         }
+        // 重新生成沿用原运行的附加论文（兼容历史运行把「【本轮附加参考资料】」拼在 input_text 的情况）
+        RunContext oldContext = oldRun == null ? null : JsonUtils.fromJson(oldRun.getContextJson(), RunContext.class);
+        String contextNote = oldContext == null ? null : oldContext.contextNote();
+        List<Long> requestedPaperIds = oldContext == null ? null : oldContext.contextPaperIds();
+        if (oldRun != null && oldRun.getInputText() != null && userMessage.getContent() != null
+                && oldRun.getInputText().startsWith(userMessage.getContent())) {
+            String remainder = oldRun.getInputText().substring(userMessage.getContent().length()).trim();
+            if (remainder.startsWith("【本轮附加参考资料】")) {
+                contextNote = remainder;
+                if (requestedPaperIds == null || requestedPaperIds.isEmpty()) {
+                    requestedPaperIds = parseContextPaperIds(remainder);
+                }
+            }
+        }
+        List<Long> contextPaperIds = resolveContextPaperIds(conversation, userId, roleCode,
+                requestedPaperIds, contextNote);
+        Long boundPaperId = conversation.getProjectId() == null ? conversation.getPaperId() : null;
+        RunContext regenerateContext = null;
+        if (oldContext != null && oldContext.selectionText() != null
+                && !oldContext.selectionText().isBlank()) {
+            regenerateContext = new RunContext(null, oldContext.paperId(), oldContext.pageFrom(),
+                    oldContext.pageTo(), oldContext.selectionText(), null, null, null, null, null,
+                    null, null, oldContext.paragraphIndex(), oldContext.charOffset(),
+                    oldContext.titlePath(), null, null, contextPaperIds, contextNote);
+        } else if (!contextPaperIds.isEmpty() || contextNote != null || boundPaperId != null) {
+            regenerateContext = new RunContext(null, boundPaperId, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, contextPaperIds,
+                    contextNote);
+        }
+        String contextJson = regenerateContext == null ? null : JsonUtils.toJson(regenerateContext);
+        String agentType = regenerateContext != null && regenerateContext.selectionText() != null
+                ? IntentDetector.SELECTION_ASK : null;
         SendMessageResponse response = startRun(conversation, userMessage, oldMessage.getId(), userId,
-                roleCode, modelProfileId);
+                roleCode, modelProfileId, agentType, contextJson, contextNote);
         return new RegenerateResponse(response.userMessageId(), response.assistantMessageId(),
                 response.runId());
     }
@@ -224,15 +280,20 @@ public class ChatService {
                                          String contextNote) {
         Message assistant = insertMessage(conversation.getId(), "ASSISTANT", "", "STREAMING", null,
                 parentMessageId);
-        String runInput = contextNote == null
-                ? userMessage.getContent()
-                : userMessage.getContent() + "\n\n" + contextNote;
+        // run.input_text 只保存用户正文；附加参考资料存入 RunContext，避免污染检索词
+        String runInput = userMessage.getContent();
         String effectiveAgentType = agentType != null
                 ? agentType : intentDetector.detect(userMessage.getContent());
         AgentRun run = agentRunService.createRun(conversation.getProjectId(), conversation.getId(),
                 userId, effectiveAgentType, modelProfileId, runInput);
         if (contextJson != null) {
             agentRunService.saveContext(run.getId(), contextJson);
+        } else if (contextNote != null) {
+            RunContext context = new RunContext(null,
+                    conversation.getProjectId() == null ? conversation.getPaperId() : null,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null,
+                    null, null, null, contextNote);
+            agentRunService.saveContext(run.getId(), JsonUtils.toJson(context));
         }
 
         Message patch = new Message();
@@ -251,6 +312,47 @@ public class ChatService {
         updateConversation(conversation, userMessage.getContent(), userId);
         agentExecutor.execute(() -> orchestrator.execute(run.getId(), roleCode));
         return new SendMessageResponse(userMessage.getId(), assistant.getId(), run.getId());
+    }
+
+    /** 解析并校验本轮聚焦论文：优先结构化 ID，兼容历史 contextNote 中的「文献 #34」 */
+    private List<Long> resolveContextPaperIds(Conversation conversation, Long userId, String roleCode,
+                                              List<Long> requested, String contextNote) {
+        LinkedHashSet<Long> ids = new LinkedHashSet<>();
+        if (requested != null) {
+            requested.stream().filter(Objects::nonNull).filter(id -> id > 0).forEach(ids::add);
+        }
+        if (ids.isEmpty() && contextNote != null) {
+            ids.addAll(parseContextPaperIds(contextNote));
+        }
+        if (ids.isEmpty() && conversation.getPaperId() != null) {
+            ids.add(conversation.getPaperId());
+        }
+        List<Long> valid = new ArrayList<>();
+        for (Long id : ids) {
+            if (valid.size() >= MAX_CONTEXT_PAPERS) {
+                break;
+            }
+            if (paperService.canAccess(id, userId, roleCode)) {
+                valid.add(id);
+            }
+        }
+        return valid;
+    }
+
+    private List<Long> parseContextPaperIds(String contextNote) {
+        List<Long> ids = new ArrayList<>();
+        Matcher matcher = CONTEXT_NOTE_PAPER_PATTERN.matcher(contextNote);
+        while (matcher.find()) {
+            try {
+                long id = Long.parseLong(matcher.group(1));
+                if (id > 0 && !ids.contains(id)) {
+                    ids.add(id);
+                }
+            } catch (NumberFormatException ignored) {
+                // 忽略异常编号
+            }
+        }
+        return ids;
     }
 
     private Message insertMessage(Long conversationId, String role, String content, String status,

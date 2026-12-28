@@ -49,11 +49,13 @@ public class ModelProfileService {
     private final ProjectMapper projectMapper;
     private final TaskService taskService;
     private final AiPreferenceService aiPreferenceService;
+    private final PlatformModelAccessService platformAccessService;
 
     public ModelProfileService(ModelProfileMapper mapper, SecretCipher secretCipher,
                                ModelClientFactory clientFactory, AuditService auditService,
                                ProjectMapper projectMapper, TaskService taskService,
-                               AiPreferenceService aiPreferenceService) {
+                               AiPreferenceService aiPreferenceService,
+                               PlatformModelAccessService platformAccessService) {
         this.mapper = mapper;
         this.secretCipher = secretCipher;
         this.clientFactory = clientFactory;
@@ -61,12 +63,20 @@ public class ModelProfileService {
         this.projectMapper = projectMapper;
         this.taskService = taskService;
         this.aiPreferenceService = aiPreferenceService;
+        this.platformAccessService = platformAccessService;
     }
 
     public List<ModelProfileResponse> list(Long userId) {
+        boolean platformAllowed = platformAccessService.isAllowed(userId);
         List<ModelProfile> rows = mapper.selectList(new LambdaQueryWrapper<ModelProfile>()
-                .and(wrapper -> wrapper.eq(ModelProfile::getUserId, PLATFORM_OWNER)
-                        .or().eq(ModelProfile::getUserId, userId))
+                .and(wrapper -> {
+                    if (platformAllowed) {
+                        wrapper.eq(ModelProfile::getUserId, PLATFORM_OWNER).or()
+                                .eq(ModelProfile::getUserId, userId);
+                    } else {
+                        wrapper.eq(ModelProfile::getUserId, userId);
+                    }
+                })
                 .eq(ModelProfile::getDeleted, 0L)
                 .orderByDesc(ModelProfile::getIsDefault)
                 .orderByDesc(ModelProfile::getId));
@@ -645,6 +655,11 @@ public class ModelProfileService {
                 && (row.getUserId() == PLATFORM_OWNER || row.getUserId().equals(userId));
         if (!visible) {
             throw new BusinessException(ResultCode.FORBIDDEN, "无权访问该模型档案");
+        }
+        if (row.getUserId() != null && row.getUserId() == PLATFORM_OWNER
+                && !platformAccessService.isAllowed(userId)) {
+            throw new BusinessException(ResultCode.MODEL_PROFILE_UNAVAILABLE,
+                    PlatformModelAccessService.DENIED_MESSAGE);
         }
         return row;
     }

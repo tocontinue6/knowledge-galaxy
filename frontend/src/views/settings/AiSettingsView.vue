@@ -51,6 +51,7 @@ const {
   demoMode,
   fallbackEnabled,
   defaultDemoMode,
+  platformAllowed,
 } = storeToRefs(modelStore)
 const demoModeSaving = ref(false)
 const fallbackSaving = ref(false)
@@ -659,12 +660,17 @@ onMounted(() => {
           <div class="demo-mode-text">
             <p class="demo-mode-title">主模型失败自动回退平台</p>
             <p class="demo-mode-desc">
-              BYOK 主模型调用失败时，自动用平台默认模型重跑一次；回答会标注已回退，平台调用按次扣额度。
+              {{
+                platformAllowed
+                  ? 'BYOK 主模型调用失败时，自动用平台默认模型重跑一次；回答会标注已回退，平台调用按次扣额度。'
+                  : '平台 API Key 仅对演示账号开放，当前账号不可回退到平台模型；请使用自己的模型 API Key。'
+              }}
             </p>
           </div>
           <el-switch
             :model-value="fallbackEnabled"
             :loading="fallbackSaving"
+            :disabled="!platformAllowed"
             @update:model-value="handleFallbackChange"
           />
         </div>

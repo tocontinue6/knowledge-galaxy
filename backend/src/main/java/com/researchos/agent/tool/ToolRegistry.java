@@ -23,7 +23,9 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -405,6 +407,7 @@ public class ToolRegistry {
     private ToolResult searchPapers(ToolContext context, Map<String, Object> args) {
         String query = ToolArgs.text(args, "query");
         Long paperId = ToolArgs.longValue(args, "paperId");
+        String effectiveQuery = query == null ? context.getQuery() : query;
         RetrievalPreviewResponse preview;
         if (context.getProjectId() == null) {
             Long boundPaperId = context.getPaperId();
@@ -413,16 +416,55 @@ public class ToolRegistry {
                     return ToolResult.fail("当前会话仅允许检索绑定的文献");
                 }
                 preview = retrievalService.previewForPaper(boundPaperId, context.getUserId(),
-                        context.getRoleCode(), query == null ? context.getQuery() : query, 6);
+                        context.getRoleCode(), effectiveQuery, 6);
             } else {
                 // 全局对话：检索当前用户可访问的全部文献与已审核知识
                 preview = retrievalService.previewForUser(context.getUserId(), context.getRoleCode(),
-                        query == null ? context.getQuery() : query, 6);
+                        effectiveQuery, 6);
             }
         } else {
-            preview = retrievalService.preview(context.getProjectId(),
-                    context.getUserId(), context.getRoleCode(),
-                    query == null ? context.getQuery() : query, 6, paperId);
+            List<Long> focusIds = resolveFocusPaperIds(context, paperId);
+            if (focusIds.isEmpty()) {
+                preview = retrievalService.preview(context.getProjectId(), context.getUserId(),
+                        context.getRoleCode(), effectiveQuery, 6, null);
+            } else if (focusIds.size() == 1) {
+                preview = previewFocusedPaper(context, focusIds.get(0), effectiveQuery);
+                if (preview == null) {
+                    preview = retrievalService.preview(context.getProjectId(), context.getUserId(),
+                            context.getRoleCode(), effectiveQuery, 6, null);
+                }
+            } else {
+                List<RetrievalItem> mergedItems = new ArrayList<>();
+                StringBuilder mergedContext = new StringBuilder();
+                String mode = "KEYWORD_ONLY";
+                boolean degraded = true;
+                boolean vectorReady = false;
+                for (Long focusId : focusIds) {
+                    RetrievalPreviewResponse one = previewFocusedPaper(context, focusId, effectiveQuery);
+                    if (one == null) {
+                        continue;
+                    }
+                    mergedItems.addAll(one.items());
+                    if (!one.context().isBlank()) {
+                        mergedContext.append(one.context()).append("\n\n");
+                    }
+                    mode = one.mode();
+                    degraded = one.degraded();
+                    vectorReady = vectorReady || one.vectorReady();
+                }
+                if (mergedItems.isEmpty()) {
+                    preview = retrievalService.preview(context.getProjectId(), context.getUserId(),
+                            context.getRoleCode(), effectiveQuery, 6, null);
+                } else {
+                    List<RetrievalItem> top = mergedItems.stream()
+                            .distinct()
+                            .sorted(Comparator.comparingDouble(RetrievalItem::score).reversed())
+                            .limit(6)
+                            .toList();
+                    preview = new RetrievalPreviewResponse(effectiveQuery, mode, degraded, vectorReady, 6,
+                            0L, top, mergedContext.toString().trim());
+                }
+            }
         }
         context.setRetrievalItems(preview.items());
         context.setRetrievalContext(preview.context());
@@ -433,6 +475,33 @@ public class ToolRegistry {
         }
         return ToolResult.ok(map("hitCount", preview.items().size(), "mode", preview.mode()),
                 map("items", preview.items()));
+    }
+
+    /** 工具显式 paperId 优先，其次本轮附加/会话聚焦论文；去重并限制数量 */
+    private List<Long> resolveFocusPaperIds(ToolContext context, Long paperId) {
+        LinkedHashSet<Long> ids = new LinkedHashSet<>();
+        if (paperId != null) {
+            ids.add(paperId);
+        } else if (context.getContextPaperIds() != null) {
+            context.getContextPaperIds().stream()
+                    .filter(java.util.Objects::nonNull)
+                    .filter(id -> id > 0)
+                    .forEach(ids::add);
+        }
+        return new ArrayList<>(ids);
+    }
+
+    /** 聚焦论文检索：项目内文献按项目权限与论文过滤；其他可访问文献按单篇权限检索 */
+    private RetrievalPreviewResponse previewFocusedPaper(ToolContext context, Long paperId, String query) {
+        if (paperInProject(paperId, context.getProjectId())) {
+            return retrievalService.preview(context.getProjectId(), context.getUserId(),
+                    context.getRoleCode(), query, 6, paperId);
+        }
+        if (paperService.canAccess(paperId, context.getUserId(), context.getRoleCode())) {
+            return retrievalService.previewForPaper(paperId, context.getUserId(),
+                    context.getRoleCode(), query, 6);
+        }
+        return null;
     }
 
     private ToolResult getCitationEvidence(ToolContext context, Map<String, Object> args) {

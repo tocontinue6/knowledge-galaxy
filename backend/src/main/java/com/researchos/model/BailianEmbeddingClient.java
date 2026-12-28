@@ -19,12 +19,13 @@ import java.util.Map;
 
 /**
  * 阿里云百炼（OpenAI 兼容）Embedding 真实实现。
- * text-embedding-v4 单批最多 25 条，内部按批切分；维度写入即锁定，变更需全量重建。
+ * text-embedding-v4 单次请求最多 10 条（超出会返回 batch size invalid），内部按 10 条切分；
+ * 维度写入即锁定，变更需全量重建。
  */
 public class BailianEmbeddingClient implements EmbeddingClient {
 
     private static final Logger log = LoggerFactory.getLogger(BailianEmbeddingClient.class);
-    private static final int MAX_BATCH_SIZE = 25;
+    private static final int MAX_BATCH_SIZE = 10;
 
     private final ModelProperties properties;
     private final HttpClient httpClient;

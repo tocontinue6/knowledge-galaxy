@@ -96,6 +96,8 @@ export interface AiPreference {
   platformProvider: string
   /** 平台未配置真实模型时默认开启演示模式 */
   defaultDemoMode: boolean
+  /** 当前账号是否允许使用服务端平台模型 API Key（仅演示账号） */
+  platformAllowed: boolean
 }
 
 /** 保存前连通性测试入参；apiKey 为空且 profileId 非空时使用已存密钥 */

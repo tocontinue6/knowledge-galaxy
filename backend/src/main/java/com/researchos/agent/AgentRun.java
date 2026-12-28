@@ -21,6 +21,8 @@ public class AgentRun {
     private Long userId;
     private String agentType;
     private Long modelProfileId;
+    /** 发起请求的客户端 IP，用于平台 API 按 IP 日额度 */
+    private String clientIp;
     /** 后台文档任务编号；同步问答为空 */
     private Long taskId;
     private String inputText;
@@ -81,6 +83,14 @@ public class AgentRun {
 
     public void setModelProfileId(Long modelProfileId) {
         this.modelProfileId = modelProfileId;
+    }
+
+    public String getClientIp() {
+        return clientIp;
+    }
+
+    public void setClientIp(String clientIp) {
+        this.clientIp = clientIp;
     }
 
     public Long getTaskId() {

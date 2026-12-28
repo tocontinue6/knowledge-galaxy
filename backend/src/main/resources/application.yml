@@ -139,6 +139,12 @@ app:
     # 平台默认模型单价（微分/千 token），仅用于用量预估展示
     input-price-micros: ${MODEL_INPUT_PRICE_MICROS:0}
     output-price-micros: ${MODEL_OUTPUT_PRICE_MICROS:0}
+    # 平台向量模型单价（微分/千 token，默认 0.5 元/百万 token = 500）
+    embedding-input-price-micros: ${MODEL_EMBEDDING_INPUT_PRICE_MICROS:500}
+    # 平台 API Key 允许使用的账号邮箱（逗号分隔，默认仅演示账号）；其他账号只能使用自有 BYOK 模型
+    platform-allowed-emails: ${PLATFORM_ALLOWED_EMAILS:demo@research.local}
+    # 平台 API Key 单 IP 每日消费上限（微元，默认 1 元 = 1000000；0=不限制）
+    platform-ip-daily-limit-micros: ${PLATFORM_IP_DAILY_LIMIT_MICROS:1000000}
     max-tokens: ${MODEL_MAX_TOKENS:16384}
     enable-thinking: ${MODEL_ENABLE_THINKING:false}
   payment:

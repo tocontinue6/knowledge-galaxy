@@ -1,5 +1,6 @@
 package com.researchos.task;
 
+import com.researchos.common.util.ClientIpContext;
 import com.researchos.agent.document.DocumentArtifactService;
 import com.researchos.crosspaper.CrossPaperMatchService;
 import com.researchos.file.StoredFile;
@@ -131,6 +132,7 @@ public class TaskWorker {
     }
 
     private void execute(TaskRecord task) {
+        ClientIpContext.set(task.getClientIp());
         try {
             if ("PARSE".equals(task.getTaskType())) {
                 parseFile(task);
@@ -209,6 +211,8 @@ public class TaskWorker {
             } else if ("KNOWLEDGE".equals(task.getTaskType())) {
                 updatePaperKnowledgeStatus(task.getBusinessId(), "FAILED", task.getUserId());
             }
+        } finally {
+            ClientIpContext.clear();
         }
     }
 

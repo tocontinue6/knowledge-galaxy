@@ -35,6 +35,8 @@ export const useModelStore = defineStore('model', () => {
   const modelStatus = ref<ModelStatusItem[]>([])
   const platformProvider = ref('')
   const defaultDemoMode = ref(false)
+  /** 当前账号是否允许使用平台默认模型与服务端平台 Key（仅演示账号） */
+  const platformAllowed = ref(true)
   const preferenceLoaded = ref(false)
   const preferenceLoading = ref(false)
 
@@ -131,6 +133,7 @@ export const useModelStore = defineStore('model', () => {
     fallbackEnabled.value = preference.fallbackEnabled
     platformProvider.value = preference.platformProvider
     defaultDemoMode.value = preference.defaultDemoMode
+    platformAllowed.value = preference.platformAllowed ?? true
     preferenceLoaded.value = true
   }
 
@@ -157,6 +160,7 @@ export const useModelStore = defineStore('model', () => {
     modelStatus,
     platformProvider,
     defaultDemoMode,
+    platformAllowed,
     preferenceLoaded,
     preferenceLoading,
     defaultProfile,

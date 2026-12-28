@@ -99,6 +99,8 @@ public class CitationIntentService {
         try {
             raw = modelClient.complete(promptTemplates.citationIntent(),
                     buildPrompt(paper, pending));
+        } catch (BusinessException ex) {
+            throw ex;
         } catch (RuntimeException ex) {
             throw new BusinessException(ResultCode.MODEL_CALL_FAILED, "模型调用失败，请稍后重试");
         }

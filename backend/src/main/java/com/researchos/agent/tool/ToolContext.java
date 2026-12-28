@@ -29,6 +29,8 @@ public class ToolContext {
     private List<RetrievalItem> retrievalItems = List.of();
     private String retrievalContext = "";
     private List<Paper> papers = List.of();
+    /** 本轮输入框附加/会话聚焦的论文编号，检索与工具规划优先围绕这些论文 */
+    private List<Long> contextPaperIds = List.of();
     private List<KnowledgeItem> knowledgeItems = List.of();
     private List<EvidenceItem> evidenceItems = List.of();
     /** 全局对话（未绑定项目/论文）时当前用户可访问数据的概览文本，供回答数量/清单类问题 */
@@ -95,6 +97,14 @@ public class ToolContext {
 
     public void setPapers(List<Paper> papers) {
         this.papers = papers == null ? List.of() : papers;
+    }
+
+    public List<Long> getContextPaperIds() {
+        return contextPaperIds;
+    }
+
+    public void setContextPaperIds(List<Long> contextPaperIds) {
+        this.contextPaperIds = contextPaperIds == null ? List.of() : contextPaperIds;
     }
 
     public List<KnowledgeItem> getKnowledgeItems() {

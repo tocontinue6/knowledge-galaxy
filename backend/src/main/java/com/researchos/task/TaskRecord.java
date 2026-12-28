@@ -20,6 +20,8 @@ public class TaskRecord {
     private Long businessId;
     /** 任务创建时的模型档案快照，NULL=平台默认；重试沿用，避免默认变更影响进行中任务 */
     private Long modelProfileId;
+    /** 发起请求的客户端 IP，用于平台 API 按 IP 日额度 */
+    private String clientIp;
     private String status;
     /** PAPER_GRAPH 最后完成的阶段；失败重试时从下一阶段继续 */
     private String currentStage;
@@ -85,6 +87,14 @@ public class TaskRecord {
 
     public void setModelProfileId(Long modelProfileId) {
         this.modelProfileId = modelProfileId;
+    }
+
+    public String getClientIp() {
+        return clientIp;
+    }
+
+    public void setClientIp(String clientIp) {
+        this.clientIp = clientIp;
     }
 
     public String getStatus() {

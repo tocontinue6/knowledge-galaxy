@@ -1,6 +1,8 @@
 package com.researchos.agent.answer;
 
 import com.researchos.agent.dto.ClaimView;
+import com.researchos.agent.evidence.EvidenceBundle;
+import com.researchos.agent.evidence.EvidenceItem;
 import com.researchos.citation.CitationService.ModelCitation;
 import com.researchos.common.util.JsonUtils;
 import com.researchos.retrieval.dto.RetrievalItem;
@@ -12,10 +14,9 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 回答解析（只做容错解析与 DTO 转换，不做裁决）：
- * 1) 解析 answer / claims / citations；
- * 2) 引用 chunkId 为空时按 quote 逐字匹配本次召回分块回填；找不到不匹配原文时不再回填（交由服务端丢弃）；
- * 3) 断言类型与引用有效性、FACT 降级等统一由 {@link AnswerValidator} 裁决。
+ * 回答解析：容错提取 answer / claims / citations，并做两项服务端校验：
+ * 1) FACT 断言必须至少指向一个原文分块，否则降级为 SYNTHESIS；
+ * 2) 引用只接受本次召回的分块，模型未给 chunkId 时按 paperId/页码/引文回填。
  * 解析失败返回 null，由调用方退化为纯文本，不影响主链路。
  */
 @Component
@@ -23,7 +24,8 @@ public class AnswerParser {
 
     private static final int MAX_CLAIMS = 12;
 
-    public AnswerPayload parse(String raw, List<RetrievalItem> retrievalItems, int promptChars) {
+    public AnswerPayload parse(String raw, EvidenceBundle bundle,
+                               List<RetrievalItem> retrievalItems, int promptChars) {
         if (raw == null) {
             return null;
         }
@@ -46,7 +48,7 @@ public class AnswerParser {
             return null;
         }
         List<ModelCitation> citations = parseCitations(parsed.get("citations"), retrievalItems);
-        List<ClaimView> claims = parseClaims(parsed.get("claims"));
+        List<ClaimView> claims = parseClaims(parsed.get("claims"), bundle);
         return new AnswerPayload(answer, claims, citations, promptChars);
     }
 
@@ -63,7 +65,7 @@ public class AnswerParser {
             Long chunkId = toLong(map.get("chunkId"));
             Long relationId = toLong(map.get("relationId"));
             if (chunkId == null && relationId == null) {
-                // 模型被要求输出 chunkId=null，由服务端按引文逐字匹配本次召回分块回填
+                // 新提示词要求模型输出 chunkId=null，由服务端按 paperId/页码/引文回填真实分块
                 chunkId = resolveChunkId(map, quote, retrievalItems);
             }
             if (chunkId == null && relationId == null) {
@@ -75,7 +77,7 @@ public class AnswerParser {
         return citations;
     }
 
-    private List<ClaimView> parseClaims(Object node) {
+    private List<ClaimView> parseClaims(Object node, EvidenceBundle bundle) {
         if (!(node instanceof List<?> list)) {
             return List.of();
         }
@@ -90,7 +92,12 @@ public class AnswerParser {
             }
             String kind = normalizeKind(map.get("kind"));
             List<Integer> refs = toIntList(map.get("evidenceRefs"));
-            claims.add(new ClaimView(text, kind, refs, false));
+            boolean downgraded = false;
+            if ("FACT".equals(kind) && !hasChunkRef(refs, bundle)) {
+                kind = "SYNTHESIS";
+                downgraded = true;
+            }
+            claims.add(new ClaimView(text, kind, refs, downgraded));
             if (claims.size() >= MAX_CLAIMS) {
                 break;
             }
@@ -98,45 +105,17 @@ public class AnswerParser {
         return claims;
     }
 
-    /**
-     * 引用分块回填：quote 必须能在本次召回分块原文中逐字匹配（确定性规范化后包含）；
-     * 仅 paperId/页码一致而 quote 不匹配时不再回填（旧的不可靠 fallback 已移除）。
-     */
-    private Long resolveChunkId(Map<?, ?> node, String quote, List<RetrievalItem> retrievalItems) {
-        if (retrievalItems == null || retrievalItems.isEmpty()) {
-            return null;
+    private boolean hasChunkRef(List<Integer> refs, EvidenceBundle bundle) {
+        if (bundle == null || refs.isEmpty()) {
+            return false;
         }
-        String normalizedQuote = QuoteNormalizer.normalize(quote);
-        if (normalizedQuote.isEmpty()) {
-            return null;
-        }
-        Long paperId = toLong(node.get("paperId"));
-        Integer pageNumber = toInt(node.get("pageNumber"));
-        Long samePaperMatch = null;
-        for (RetrievalItem item : retrievalItems) {
-            if (!"CHUNK".equals(item.type()) || item.chunkId() == null) {
-                continue;
-            }
-            if (paperId != null && item.paperId() != null && !paperId.equals(item.paperId())) {
-                continue;
-            }
-            if (!QuoteNormalizer.normalize(item.text()).contains(normalizedQuote)) {
-                continue;
-            }
-            if (pageNumber != null && pageNumber.equals(item.pageNumber())) {
-                return item.chunkId();
-            }
-            if (samePaperMatch == null) {
-                samePaperMatch = item.chunkId();
-            }
-        }
-        return samePaperMatch;
+        return refs.stream().anyMatch(ref -> bundle.kindOf(ref) == EvidenceItem.Kind.CHUNK);
     }
 
     private String normalizeKind(Object value) {
         String kind = value == null ? "" : String.valueOf(value).trim().toUpperCase(Locale.ROOT);
         return switch (kind) {
-            case "FACT", "SYNTHESIS", "INFERENCE", "HYPOTHESIS" -> kind;
+            case "FACT", "SYNTHESIS", "INFERENCE" -> kind;
             default -> "SYNTHESIS";
         };
     }
@@ -153,6 +132,38 @@ public class AnswerParser {
             }
         }
         return result;
+    }
+
+    private Long resolveChunkId(Map<?, ?> node, String quote, List<RetrievalItem> retrievalItems) {
+        if (retrievalItems == null || retrievalItems.isEmpty()) {
+            return null;
+        }
+        Long paperId = toLong(node.get("paperId"));
+        Integer pageNumber = toInt(node.get("pageNumber"));
+        String normalizedQuote = normalizeText(quote);
+        Long fallback = null;
+        for (RetrievalItem item : retrievalItems) {
+            if (!"CHUNK".equals(item.type()) || item.chunkId() == null) {
+                continue;
+            }
+            if (paperId != null && item.paperId() != null && !paperId.equals(item.paperId())) {
+                continue;
+            }
+            if (pageNumber != null && item.pageNumber() != null && !pageNumber.equals(item.pageNumber())) {
+                continue;
+            }
+            if (!normalizedQuote.isEmpty() && normalizeText(item.text()).contains(normalizedQuote)) {
+                return item.chunkId();
+            }
+            if (fallback == null) {
+                fallback = item.chunkId();
+            }
+        }
+        return fallback;
+    }
+
+    private String normalizeText(String text) {
+        return text == null ? "" : text.replaceAll("\\s+", " ").trim();
     }
 
     private Long toLong(Object value) {

@@ -1,7 +1,5 @@
 package com.researchos.agent.evidence;
 
-import com.researchos.agent.task.EvidenceBudgetProfile;
-import com.researchos.agent.task.TaskPolicy;
 import com.researchos.agent.tool.ToolContext;
 import com.researchos.knowledge.KnowledgeItem;
 import com.researchos.retrieval.dto.RetrievalItem;
@@ -13,12 +11,12 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 证据融合：去重、四类计数、编号类型、充分性评估（含 PARTIAL 冲突）、预算截断与外部预算档案。
+ * 证据融合：去重、四类计数、编号类型、证据不足判定、方向冲突与预算截断。
  */
 class EvidenceFusionServiceTest {
 
     private final EvidenceProperties properties = new EvidenceProperties();
-    private final EvidenceFusionService service = new EvidenceFusionService(properties, new EvidenceAssessor());
+    private final EvidenceFusionService service = new EvidenceFusionService(properties);
 
     @Test
     void shouldDedupeAndRenderFourKinds() {
@@ -36,9 +34,6 @@ class EvidenceFusionServiceTest {
                 .contains("[2] 知识")
                 .contains("[R1] 关系")
                 .contains("AUTHOR_DEFINED");
-        assertThat(bundle.assessment().status()).isEqualTo(EvidenceStatus.SUFFICIENT);
-        assertThat(bundle.assessment().assessmentVersion()).isEqualTo("v1");
-        assertThat(bundle.assessment().citationAvailable()).isTrue();
     }
 
     @Test
@@ -50,14 +45,11 @@ class EvidenceFusionServiceTest {
 
         assertThat(bundle.count("chunk")).isZero();
         assertThat(bundle.insufficient()).isTrue();
-        assertThat(bundle.assessment().status()).isEqualTo(EvidenceStatus.INSUFFICIENT);
-        assertThat(bundle.assessment().insufficientReasons())
-                .contains(EvidenceAssessment.REASON_NO_ORIGINAL_CHUNK);
         assertThat(bundle.isEmpty()).isFalse();
     }
 
     @Test
-    void shouldDetectBidirectionalConflictAndMarkPartial() {
+    void shouldDetectBidirectionalConflict() {
         ToolContext context = context();
         context.setRetrievalItems(List.of(chunk()));
         context.addEvidenceItems(List.of(
@@ -68,11 +60,6 @@ class EvidenceFusionServiceTest {
 
         assertThat(bundle.conflicts()).hasSize(1);
         assertThat(bundle.conflicts().get(0).pairKey()).isEqualTo("5:6");
-        assertThat(bundle.assessment().status()).isEqualTo(EvidenceStatus.PARTIAL);
-        assertThat(bundle.assessment().conflictDetected()).isTrue();
-        assertThat(bundle.assessment().insufficientReasons())
-                .contains(EvidenceAssessment.REASON_CONFLICT);
-        assertThat(bundle.insufficient()).isFalse();
     }
 
     @Test
@@ -87,32 +74,6 @@ class EvidenceFusionServiceTest {
         assertThat(bundle.count("chunk")).isZero();
         assertThat(bundle.truncated()).isTrue();
         assertThat(bundle.insufficient()).isTrue();
-    }
-
-    @Test
-    void explicitProfileDrivesBudgetInsteadOfProperties() {
-        EvidenceBudgetProfile tinyChunkProfile = new EvidenceBudgetProfile("QA", 6000, 10, 1800,
-                1200, 600, 1, 0.02);
-        ToolContext context = context();
-        context.setRetrievalItems(List.of(chunk()));
-
-        EvidenceBundle bundle = service.fuse(context, tinyChunkProfile, TaskPolicy.QA_DEFAULT);
-
-        assertThat(bundle.count("chunk")).isZero();
-        assertThat(bundle.truncated()).isTrue();
-        assertThat(bundle.assessment().budgetTruncated()).isTrue();
-    }
-
-    @Test
-    void projectDataQueryOverviewIsSufficientWithoutChunk() {
-        ToolContext context = new ToolContext(1L, 10L, 20L, "USER", "项目里有多少篇文献？");
-        context.setUserOverview("项目数据概览（当前项目）：文献 3 篇；已审核知识 2 条。");
-
-        EvidenceBundle bundle = service.fuse(context);
-
-        assertThat(bundle.count("chunk")).isZero();
-        assertThat(bundle.assessment().status()).isEqualTo(EvidenceStatus.SUFFICIENT);
-        assertThat(bundle.insufficient()).isFalse();
     }
 
     private ToolContext context() {

@@ -272,20 +272,6 @@ public class AgentRunService {
         saveContext(runId, JsonUtils.toJson(current.withMemories(memoryIds)));
     }
 
-    /** 保存任务分类快照（可选字段）：只存分类结果 JSON，保留其余上下文，兼容历史数据 */
-    public void saveTaskClassification(Long runId, String classificationJson) {
-        if (runId == null || classificationJson == null || classificationJson.isBlank()) {
-            return;
-        }
-        AgentRun run = runMapper.selectById(runId);
-        if (run == null) {
-            return;
-        }
-        RunContext base = parseContext(run.getContextJson());
-        RunContext current = base == null ? RunContext.EMPTY : base;
-        saveContext(runId, JsonUtils.toJson(current.withTaskClassification(classificationJson)));
-    }
-
     public RunContext parseContext(String contextJson) {
         if (contextJson == null || contextJson.isBlank()) {
             return null;

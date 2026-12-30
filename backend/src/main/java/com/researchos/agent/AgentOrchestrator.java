@@ -1,9 +1,7 @@
 package com.researchos.agent;
 
 import com.researchos.agent.answer.AnswerParser;
-import com.researchos.agent.answer.AnswerValidator;
 import com.researchos.agent.answer.AnswerPayload;
-import com.researchos.agent.answer.ValidatedAnswer;
 import com.researchos.agent.evidence.EvidenceBundle;
 import com.researchos.agent.evidence.EvidenceFusionService;
 import com.researchos.agent.evidence.EvidenceItem;
@@ -13,18 +11,6 @@ import com.researchos.agent.plan.PlanRequest;
 import com.researchos.agent.plan.RuleAgentPlanner;
 import com.researchos.agent.plan.ToolPlan;
 import com.researchos.agent.plan.ToolPlanStep;
-import com.researchos.agent.task.AnswerPolicy;
-import com.researchos.agent.task.ClassificationOutcome;
-import com.researchos.agent.task.ExecutionPolicy;
-import com.researchos.agent.task.PlanMode;
-import com.researchos.agent.task.TaskClassification;
-import com.researchos.agent.task.TaskClassificationContext;
-import com.researchos.agent.task.TaskClassificationRequest;
-import com.researchos.agent.task.TaskClassifier;
-import com.researchos.agent.task.TaskPolicy;
-import com.researchos.agent.task.TaskStrategy;
-import com.researchos.agent.task.TaskStrategyResolver;
-import com.researchos.agent.task.TaskType;
 import com.researchos.agent.tool.IntentDetector;
 import com.researchos.agent.tool.ToolContext;
 import com.researchos.agent.tool.ToolRegistry;
@@ -96,9 +82,6 @@ public class AgentOrchestrator {
     private final AiPreferenceService aiPreferenceService;
     private final ModelCatalogService modelCatalogService;
     private final MemoryContextService memoryContextService;
-    private final TaskClassifier taskClassifier;
-    private final TaskStrategyResolver taskStrategyResolver;
-    private final AnswerValidator answerValidator;
 
     public AgentOrchestrator(AgentRunService agentRunService,
                              com.researchos.agent.mapper.AgentRunMapper runMapper,
@@ -111,10 +94,7 @@ public class AgentOrchestrator {
                              AgentPlanCoordinator planCoordinator,
                              ExecutionProperties executionProperties,
                              EvidenceFusionService evidenceFusionService, AnswerParser answerParser,
-                             MemoryContextService memoryContextService,
-                             TaskClassifier taskClassifier,
-                             TaskStrategyResolver taskStrategyResolver,
-                             AnswerValidator answerValidator) {
+                             MemoryContextService memoryContextService) {
         this.agentRunService = agentRunService;
         this.runMapper = runMapper;
         this.messageMapper = messageMapper;
@@ -133,9 +113,6 @@ public class AgentOrchestrator {
         this.aiPreferenceService = aiPreferenceService;
         this.modelCatalogService = modelCatalogService;
         this.memoryContextService = memoryContextService;
-        this.taskClassifier = taskClassifier;
-        this.taskStrategyResolver = taskStrategyResolver;
-        this.answerValidator = answerValidator;
     }
 
     public void execute(Long runId, String roleCode) {
@@ -170,21 +147,6 @@ public class AgentOrchestrator {
             // 规划与回答共用同一模型快照；档案不可用时在这里提前失败，避免工具执行后才发现
             EffectiveModelResolver.ResolvedModel execution = resolveExecution(run);
 
-            // 任务分类：规则优先，复杂/模糊/多目标请求可由模型有限辅助（受配置开关控制）
-            ClassificationOutcome classificationOutcome =
-                    classifyTask(run, runContext, restatement, execution);
-            TaskClassification classification = classificationOutcome.classification();
-            TaskStrategy taskStrategy = taskStrategyResolver.resolve(classification);
-            TaskPolicy taskPolicy = taskStrategyResolver.taskPolicy(classification.taskType());
-            ExecutionPolicy executionPolicy =
-                    taskStrategyResolver.executionPolicy(classification.taskType());
-            publish(runId, "task_classified", map(
-                    "taskType", classification.taskType().name(),
-                    "objective", classification.objective(),
-                    "complexity", classification.complexity(),
-                    "source", classification.source().name(),
-                    "status", classification.status().name()));
-
             publish(runId, "agent_status", map("stage", "RUNNING", "label", "调用工具"));
             ToolContext context = new ToolContext(runId, run.getProjectId(),
                     runContext == null ? null : runContext.paperId(),
@@ -193,11 +155,6 @@ public class AgentOrchestrator {
                 context.setContextPaperIds(runContext.contextPaperIds());
             }
             Map<String, Object> trace = new LinkedHashMap<>();
-            Map<String, Object> taskSnapshot = taskPayload(classification,
-                    classificationOutcome.triggerSignals(), executionPolicy, taskStrategy.planMode());
-            trace.put("task", taskSnapshot);
-            // RunContext 可选快照：写入 context_json，历史数据缺字段按 null 处理
-            agentRunService.saveTaskClassification(runId, JsonUtils.toJson(taskSnapshot));
             runTools(run, context, restatement, execution, trace);
             if (!context.hasUserOverview()) {
                 // 保证项目/全局/单篇对话始终带有范围数据概览，避免数量/清单类问题被误判为资料不足
@@ -209,8 +166,7 @@ public class AgentOrchestrator {
 
             agentRunService.updateStage(runId, "FUSING");
             publish(runId, "agent_status", map("stage", "FUSING", "label", "融合证据"));
-            EvidenceBundle bundle = evidenceFusionService.fuse(context,
-                    taskStrategy.evidenceProfile(), taskPolicy);
+            EvidenceBundle bundle = evidenceFusionService.fuse(context);
             publishEvidence(runId, bundle);
             trace.put("evidence", evidencePayload(bundle));
             agentRunService.saveAgentTrace(runId, trace);
@@ -228,8 +184,9 @@ public class AgentOrchestrator {
             agentRunService.updateStage(runId, "GENERATING");
             publish(runId, "agent_status", map("stage", "GENERATING", "label", "生成回答"));
 
-            // 个人记忆只进入提示词，不进入证据包与引用；按任务分类结果匹配任务策略，运行记录只保存使用的记忆 ID
-            String memoryTaskType = classification.taskType().name();
+            // 个人记忆只进入提示词，不进入证据包与引用；选区提问按文档动作策略注入，运行记录只保存使用的记忆 ID
+            String memoryTaskType = IntentDetector.SELECTION_ASK.equals(run.getAgentType())
+                    ? IntentDetector.SELECTION_ASK : IntentDetector.QA;
             MemoryInjection memoryInjection = memoryContextService.assemble(run.getUserId(),
                     run.getProjectId(), memoryTaskType);
             String annotationBlock = memoryContextService.annotationBlock(run.getUserId(),
@@ -237,11 +194,11 @@ public class AgentOrchestrator {
             if (!memoryInjection.memoryIds().isEmpty()) {
                 agentRunService.saveMemoryIds(runId, memoryInjection.memoryIds());
             }
-            ValidatedAnswer validated;
+            AnswerPayload qa;
             boolean fallback = false;
             try {
-                validated = generateAnswer(run, context, execution.client(), restatement, runContext,
-                        bundle, memoryInjection.block(), annotationBlock, taskStrategy.answerPolicy());
+                qa = generateAnswer(run, context, execution.client(), restatement, runContext, bundle,
+                        memoryInjection.block(), annotationBlock);
             } catch (RuntimeException ex) {
                 // 主模型失败时，按用户开关自动回退平台默认重跑一次；仅白名单账号可回退到平台 Key
                 if (canFallback(execution) && modelResolver.canUsePlatformModel(run.getUserId())
@@ -249,14 +206,12 @@ public class AgentOrchestrator {
                     log.warn("主模型失败，自动回退平台模型 runId={} cause={}", runId, ex.getMessage());
                     execution = modelResolver.platformDefault(run.getUserId());
                     fallback = true;
-                    validated = generateAnswer(run, context, execution.client(), restatement,
-                            runContext, bundle, memoryInjection.block(), annotationBlock,
-                            taskStrategy.answerPolicy());
+                    qa = generateAnswer(run, context, execution.client(), restatement, runContext, bundle,
+                            memoryInjection.block(), annotationBlock);
                 } else {
                     throw ex;
                 }
             }
-            AnswerPayload qa = validated.payload();
             // 演示模式不扣平台额度；平台真实调用按原规则计次
             if ("PLATFORM".equals(execution.billSource()) && !execution.offline()) {
                 quotaService.consume(run.getUserId(), "CHAT", 1, "Agent 对话");
@@ -267,7 +222,6 @@ public class AgentOrchestrator {
             }
             publishClaims(runId, qa);
             trace.put("claims", claimsPayload(qa));
-            trace.put("validation", validationPayload(validated));
             agentRunService.saveAgentTrace(runId, trace);
 
             agentRunService.updateStage(runId, "VALIDATING");
@@ -276,6 +230,7 @@ public class AgentOrchestrator {
                     message.getId(), run.getProjectId(),
                     runContext == null ? null : runContext.paperId(), run.getUserId(), roleCode,
                     qa.citations(), items));
+            ensureSelectionCitation(run, message.getId(), runContext, citations);
             for (CitationResponse citation : citations) {
                 publish(runId, "citation", map(
                         "citationId", String.valueOf(citation.id()),
@@ -511,6 +466,23 @@ public class AgentOrchestrator {
         }
     }
 
+    /** 选区提问必须至少有一条来自所选文献的引用，缺失时补一条分块或段落证据 */
+    private void ensureSelectionCitation(AgentRun run, Long messageId, RunContext context,
+                                         List<CitationResponse> citations) {
+        if (context == null || context.paperId() == null || citations.stream()
+                .anyMatch(citation -> context.paperId().equals(citation.paperId()))) {
+            return;
+        }
+        CitationResponse extra = context.paragraphSelection()
+                ? citationService.ensureParagraphCitation(messageId, run.getProjectId(),
+                        context.paperId(), context.paperId(), context.paragraphIndex())
+                : citationService.ensurePaperCitation(messageId, run.getProjectId(),
+                        context.paperId(), context.paperId(), context.pageFrom(), context.pageTo());
+        if (extra != null) {
+            citations.add(extra);
+        }
+    }
+
     private ToolResult executeTool(AgentRun run, ToolContext context, String name,
                                    Map<String, Object> args) {
         if (agentRunService.isCancelled(run.getId())) {
@@ -582,10 +554,10 @@ public class AgentOrchestrator {
         agentRunService.saveContext(run.getId(), JsonUtils.toJson(base.withGlossary(restatement.hits())));
     }
 
-    private ValidatedAnswer generateAnswer(AgentRun run, ToolContext context, ModelClient client,
-                                           Restatement restatement, RunContext runContext,
-                                           EvidenceBundle bundle, String memoryBlock,
-                                           String annotationBlock, AnswerPolicy answerPolicy) {
+    private AnswerPayload generateAnswer(AgentRun run, ToolContext context, ModelClient client,
+                                         Restatement restatement, RunContext runContext,
+                                         EvidenceBundle bundle, String memoryBlock,
+                                         String annotationBlock) {
         StringBuilder prompt = new StringBuilder();
         appendSelectionBlock(prompt, runContext);
         prompt.append("用户问题：")
@@ -619,14 +591,13 @@ public class AgentOrchestrator {
         }
         String userPrompt = prompt.toString();
         String raw = client.complete(promptTemplates.qa(), userPrompt);
-        AnswerPayload parsed = answerParser.parse(raw, context.getRetrievalItems(),
+        AnswerPayload parsed = answerParser.parse(raw, bundle, context.getRetrievalItems(),
                 userPrompt.length());
         if (parsed == null) {
             String answer = raw == null || raw.isBlank() ? INSUFFICIENT_ANSWER : raw.trim();
-            return new ValidatedAnswer(new AnswerPayload(answer, List.of(), List.of(),
-                    userPrompt.length()), List.of(), false, false, false);
+            return new AnswerPayload(answer, List.of(), List.of(), userPrompt.length());
         }
-        return answerValidator.validate(parsed, bundle, context.getRetrievalItems(), answerPolicy);
+        return parsed;
     }
 
     /** 选区提问的原文与位置约束：PDF 用页码，DOCX 用标题路径/段落；回答必须基于所选文献 */
@@ -694,74 +665,6 @@ public class AgentOrchestrator {
         publish(run.getId(), "run_completed", map("messageId", String.valueOf(message.getId()),
                 "usage", Map.of()));
         eventPublisher.finish(run.getId());
-    }
-
-    /** 任务分类：模型客户端取自当前运行快照，离线或 mock 提供方不得发起模型调用；用量记 TASK_CLASSIFY */
-    private ClassificationOutcome classifyTask(AgentRun run, RunContext runContext,
-                                               Restatement restatement,
-                                               EffectiveModelResolver.ResolvedModel execution) {
-        String message = restatement.isEmpty() ? safe(run.getInputText()) : restatement.restatedText();
-        TaskClassificationRequest request = new TaskClassificationRequest(
-                message, conversationType(run, runContext), run.getProjectId(),
-                runContext == null ? null : runContext.paperId(),
-                runContext == null ? null : runContext.contextPaperIds(),
-                runContext != null && runContext.selectionText() != null
-                        && !runContext.selectionText().isBlank(),
-                run.getAgentType(), Map.of());
-        boolean offline = execution.offline() || "mock".equalsIgnoreCase(execution.provider());
-        ClassificationOutcome outcome = taskClassifier.classify(request,
-                new TaskClassificationContext(execution.client(), offline));
-        if (outcome.promptChars() > 0) {
-            recordModelUsage(run, execution, "TASK_CLASSIFY", estimateTokens(outcome.promptChars()),
-                    estimateTokens(outcome.completionChars()), false);
-        }
-        TaskClassification classification = outcome.classification();
-        log.info("任务分类 runId={} taskType={} source={} status={} degradedReason={} complexity={}",
-                run.getId(), classification.taskType(), classification.source(),
-                classification.status(), classification.degradedReason(), classification.complexity());
-        return outcome;
-    }
-
-    private String conversationType(AgentRun run, RunContext runContext) {
-        if (run.getProjectId() != null) {
-            return "PROJECT";
-        }
-        if (runContext != null && runContext.paperId() != null) {
-            return "PAPER";
-        }
-        return "GLOBAL";
-    }
-
-    /** 轨迹中的任务快照：含服务端策略字段（仅审计/回放可见，不进入 SSE 事件） */
-    private Map<String, Object> taskPayload(TaskClassification classification,
-                                            List<String> triggerSignals,
-                                            ExecutionPolicy executionPolicy, PlanMode planMode) {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("taskType", classification.taskType().name());
-        payload.put("subTasks", classification.subTasks().stream().map(TaskType::name).toList());
-        payload.put("objective", classification.objective());
-        payload.put("complexity", classification.complexity());
-        payload.put("source", classification.source().name());
-        payload.put("status", classification.status().name());
-        if (classification.degradedReason() != null) {
-            payload.put("degradedReason", classification.degradedReason().name());
-        }
-        payload.put("triggerSignals", triggerSignals);
-        payload.put("planMode", planMode.name());
-        payload.put("riskLevel", executionPolicy.riskLevel());
-        payload.put("requiresUserConfirmation", executionPolicy.requiresUserConfirmation());
-        return payload;
-    }
-
-    private Map<String, Object> validationPayload(ValidatedAnswer validated) {
-        List<Map<String, Object>> issues = validated.issues().stream()
-                .map(issue -> map("code", issue.code(), "severity", issue.severity().name(),
-                        "target", issue.target(), "message", issue.message()))
-                .toList();
-        return map("modified", validated.modified(),
-                "hasDroppedCitations", validated.hasDroppedCitations(),
-                "hasDowngradedClaims", validated.hasDowngradedClaims(),
-                "issues", issues);
     }
 
     /**
@@ -897,28 +800,8 @@ public class AgentOrchestrator {
                 "truncated", bundle.truncated(),
                 "budgetExhausted", bundle.budgetExhausted(),
                 "insufficient", bundle.insufficient(),
-                "assessment", assessmentPayload(bundle.assessment()),
                 "conflicts", conflicts,
                 "relations", relations);
-    }
-
-    /** 证据评估载荷（稳定字段 + v1 扩展字段）；旧字段 insufficient 恒等于 status == INSUFFICIENT */
-    private Map<String, Object> assessmentPayload(com.researchos.agent.evidence.EvidenceAssessment assessment) {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("status", assessment.status().name());
-        payload.put("evidenceCount", assessment.evidenceCount());
-        payload.put("originalChunkCount", assessment.originalChunkCount());
-        payload.put("knowledgeCount", assessment.knowledgeCount());
-        payload.put("relationCount", assessment.relationCount());
-        payload.put("relationEvidenceCount", assessment.relationEvidenceCount());
-        payload.put("retrievalSucceeded", assessment.retrievalSucceeded());
-        payload.put("citationAvailable", assessment.citationAvailable());
-        payload.put("conflictDetected", assessment.conflictDetected());
-        payload.put("budgetTruncated", assessment.budgetTruncated());
-        payload.put("insufficientReasons", assessment.insufficientReasons());
-        payload.put("missingEvidenceTypes", assessment.missingEvidenceTypes());
-        payload.put("assessmentVersion", assessment.assessmentVersion());
-        return payload;
     }
 
     /** 断言事件：正文之后的结论依据，前端按 FACT/SYNTHESIS/INFERENCE 分区展示 */

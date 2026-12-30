@@ -145,6 +145,40 @@ public class CitationService {
         return responses;
     }
 
+    /**
+     * 选区提问兜底：模型与召回回退都没给出所选文献的引用时，补一条该文献分块的引用，
+     * 优先选中页所在分块，保证回答至少有一条可跳回原文的引用。
+     */
+    public CitationResponse ensurePaperCitation(Long messageId, Long projectId, Long paperId,
+                                                Integer pageFrom, Integer pageTo) {
+        return ensurePaperCitation(messageId, projectId, null, paperId, pageFrom, pageTo);
+    }
+
+    public CitationResponse ensurePaperCitation(Long messageId, Long projectId, Long paperIdScope,
+                                                Long paperId, Integer pageFrom, Integer pageTo) {
+        List<PaperChunk> chunks = paperChunkMapper.selectList(new LambdaQueryWrapper<PaperChunk>()
+                .eq(PaperChunk::getPaperId, paperId)
+                .eq(PaperChunk::getDeleted, 0L)
+                .ge(pageFrom != null, PaperChunk::getPageNumber, pageFrom)
+                .le(pageTo != null, PaperChunk::getPageNumber, pageTo)
+                .orderByAsc(PaperChunk::getChunkIndex)
+                .last("LIMIT 1"));
+        if (chunks.isEmpty()) {
+            chunks = paperChunkMapper.selectList(new LambdaQueryWrapper<PaperChunk>()
+                    .eq(PaperChunk::getPaperId, paperId)
+                    .eq(PaperChunk::getDeleted, 0L)
+                    .orderByAsc(PaperChunk::getChunkIndex)
+                    .last("LIMIT 1"));
+        }
+        if (chunks.isEmpty()) {
+            return null;
+        }
+        PaperChunk chunk = chunks.get(0);
+        Validated validated = validateOne(projectId, paperIdScope, null, null, chunk.getId(),
+                truncate(chunk.getChunkText(), 160), 1d);
+        return validated == null ? null : persist(messageId, validated);
+    }
+
     private CitationResponse persist(Long messageId, Validated item) {
         Citation row = new Citation();
         row.setMessageId(messageId);
@@ -160,6 +194,32 @@ public class CitationService {
         return new CitationResponse(row.getId(), item.paperId(), item.paperTitle(),
                 item.chunkId(), item.pageNumber(), item.paragraphIndex(), item.evidenceText(),
                 row.getScore(), item.relationId(), item.evidenceType());
+    }
+
+    /** DOCX 选区兜底：按段落序号补一条该段落的分块引用 */
+    public CitationResponse ensureParagraphCitation(Long messageId, Long projectId, Long paperId,
+                                                    Integer paragraphIndex) {
+        return ensureParagraphCitation(messageId, projectId, null, paperId, paragraphIndex);
+    }
+
+    public CitationResponse ensureParagraphCitation(Long messageId, Long projectId, Long paperIdScope,
+                                                    Long paperId, Integer paragraphIndex) {
+        if (paragraphIndex == null) {
+            return null;
+        }
+        List<PaperChunk> chunks = paperChunkMapper.selectList(new LambdaQueryWrapper<PaperChunk>()
+                .eq(PaperChunk::getPaperId, paperId)
+                .eq(PaperChunk::getParagraphIndex, paragraphIndex)
+                .eq(PaperChunk::getDeleted, 0L)
+                .orderByAsc(PaperChunk::getChunkIndex)
+                .last("LIMIT 1"));
+        if (chunks.isEmpty()) {
+            return null;
+        }
+        PaperChunk chunk = chunks.get(0);
+        Validated validated = validateOne(projectId, paperIdScope, null, null, chunk.getId(),
+                truncate(chunk.getChunkText(), 160), 1d);
+        return validated == null ? null : persist(messageId, validated);
     }
 
     public List<CitationResponse> listByMessage(Long messageId) {

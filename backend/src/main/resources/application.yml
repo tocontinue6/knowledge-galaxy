@@ -61,12 +61,6 @@ app:
   # Agent 用量预算：超过阈值需要用户二次确认
   agent:
     usage-threshold-tokens: ${AGENT_USAGE_THRESHOLD_TOKENS:8000}
-    # 任务分类：规则优先；模型辅助默认关闭（先完成规则回归再按需开启）
-    task:
-      model-assist-enabled: ${AGENT_TASK_MODEL_ASSIST:false}
-      complexity-char-threshold: ${AGENT_TASK_COMPLEXITY_CHAR_THRESHOLD:60}
-      max-sub-tasks: ${AGENT_TASK_MAX_SUB_TASKS:3}
-      timeout-ms: ${AGENT_TASK_CLASSIFY_TIMEOUT_MS:3000}
   storage:
     # 环境隔离：默认按 APP_ENV 落到 database/storage/{dev|test|prod}
     root: ${STORAGE_ROOT:./database/storage/dev}
